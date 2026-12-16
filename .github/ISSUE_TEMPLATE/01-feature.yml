@@ -1,0 +1,57 @@
+name: "✨ 기능 개발"
+description: "새 기능의 요구사항과 예외 동작을 정의합니다."
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목 예시 · **[Feature] 녹음 목록에서 분석 상태 표시**
+        하나의 독립적인 작업을 다루고, 미정인 내용과 구현 제안은 확정된 요구사항과 구분하세요.
+        실제 녹음, 개인정보, 인증 정보는 제외하세요.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: "기능 개요"
+      description: "누가 어떤 기능을 사용할 수 있게 되나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: "개발 배경"
+      description: "어떤 상황에서 겪는 문제를 해결하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: "요구사항"
+      description: "사용자 행동과 시스템의 응답을 구체적으로 적으세요. 구현 제안은 구분하세요."
+    validations:
+      required: true
+  - type: textarea
+    id: field-4
+    attributes:
+      label: "예외 처리"
+      description: "잘못된 입력, 경계 조건, 실패 시 기대 동작을 적으세요."
+  - type: textarea
+    id: field-5
+    attributes:
+      label: "작업 범위"
+      description: "구현할 부분과 제외할 부분을 구분하세요."
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      description: "직접 확인할 수 있는 결과를 한 줄에 하나씩 체크리스트로 적으세요."
+      placeholder: |
+        - [ ] 분석 중인 녹음과 완료된 녹음이 각각 올바른 상태로 표시된다.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "참고 자료"
+      description: "관련 이슈, 확인한 파일 경로, 명세, 문서, 이미지 또는 미결정 사항을 남겨 주세요."
