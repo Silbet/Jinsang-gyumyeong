@@ -1,0 +1,36 @@
+name: 이슈 유형 라벨 지정
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-type-${{ github.event.issue.number }}
+
+jobs:
+  label:
+    if: github.event.action == 'opened' || github.event.changes.title != null
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const types = ['Feature', 'Fix', 'Design', 'Refactor', 'Style', 'Test', 'Docs', 'Chore']
+            const issue = { ...context.repo, issue_number: context.issue.number }
+            const api = github.rest.issues
+            const { data } = await api.get(issue)
+            const target = types.find(type => data.title.startsWith('[' + type + ']'))
+            if (!target) return
+
+            const labels = data.labels.map(label => label.name)
+            if (!labels.includes(target)) {
+              await api.addLabels({ ...issue, labels: [target] })
+            }
+            for (const name of labels) {
+              if (types.includes(name) && name !== target) {
+                await api.removeLabel({ ...issue, name })
+              }
+            }
