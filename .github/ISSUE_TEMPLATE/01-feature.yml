@@ -1,0 +1,52 @@
+name: "기능 요청"
+description: "사용자가 새로 할 수 있어야 하는 일을 정의합니다."
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목 예시 · **[Feature] 녹음 목록에서 처리 상태 표시**
+        확인되지 않은 내용은 미정으로 표시하고, 실제 녹음·개인정보·인증 정보는 제외하세요.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 사용자와 문제
+      description: 누가 어떤 상황에서 무엇을 하기 어려운가요?
+      placeholder: |
+        직원이 녹음을 여러 건 올리면 어느 녹음의 분석이 끝났는지 알기 어렵다.
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 기대 동작
+      description: 사용자의 행동과 그 뒤에 보여야 할 결과를 적어 주세요.
+      placeholder: |
+        목록을 열면 각 녹음에 분석 중, 완료, 실패 중 하나가 표시된다.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 작업 범위와 제외 사항
+      description: 변경할 부분과 이번 작업에서 건드리지 않을 부분을 구분하세요. 경계가 불분명하면 질문을 남겨 주세요.
+      placeholder: |
+        포함할 작업
+        제외할 작업
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건
+      description: 한 줄에 하나씩, 직접 확인할 수 있는 결과로 적어 주세요.
+      placeholder: |
+        - [ ] 분석 중인 녹음과 완료된 녹음이 섞여 있어도 각각의 상태가 보인다.
+        - [ ] 분석에 실패한 녹음에는 완료 표시가 나오지 않는다.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 참고 자료와 미결정 사항
+      description: 관련 이슈, 확인한 파일 경로, 명세, 선행 작업이나 결정이 필요한 질문을 남겨 주세요.

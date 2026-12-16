@@ -1,0 +1,53 @@
+name: "일반 작업"
+description: "문서, 리팩터링, 디자인, 개발 환경 등 작업 결과를 정의합니다."
+title: "[Chore] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목 예시 · **[Chore] 로컬 실행 절차 정리**
+        작업에 따라 [Docs], [Refactor], [Design], [Test] 등으로 접두사를 바꿔 주세요.
+        확인되지 않은 내용은 미정으로 표시하고, 실제 녹음·개인정보·인증 정보는 제외하세요.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 작업 배경
+      description: 지금 어떤 불편이나 위험이 있나요?
+      placeholder: |
+        새 팀원이 필수 환경 변수를 몰라 서버 실행에 실패한다.
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 산출물과 유지할 동작
+      description: 어디에 무엇이 남아야 하고 어떤 동작이 유지되어야 하나요?
+      placeholder: |
+        README에 실행 순서와 필수 환경 변수 이름을 정리한다. 기존 실행 명령은 유지한다.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 작업 범위와 제외 사항
+      description: 변경할 부분과 이번 작업에서 건드리지 않을 부분을 구분하세요. 경계가 불분명하면 질문을 남겨 주세요.
+      placeholder: |
+        포함할 작업
+        제외할 작업
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건
+      description: 한 줄에 하나씩, 직접 확인할 수 있는 결과로 적어 주세요.
+      placeholder: |
+        - [ ] 새로 복제한 환경에서 문서 순서대로 서버를 실행할 수 있다.
+        - [ ] 예시 설정에 실제 비밀값이 없다.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 참고 자료와 미결정 사항
+      description: 관련 이슈, 확인한 파일 경로, 명세, 선행 작업이나 결정이 필요한 질문을 남겨 주세요.
