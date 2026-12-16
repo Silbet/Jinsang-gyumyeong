@@ -1,0 +1,52 @@
+name: "📝 문서"
+description: "독자에게 필요한 문서와 검증 기준을 정의합니다."
+title: "[Docs] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목 예시 · **[Docs] README에 로컬 실행 절차 추가**
+        하나의 독립적인 작업을 다루고, 미정인 내용과 구현 제안은 확정된 요구사항과 구분하세요.
+        실제 녹음, 개인정보, 인증 정보는 제외하세요.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: "작성 목적"
+      description: "문서로 해결할 문제를 적으세요."
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: "대상 독자"
+      description: "개발자, 사용자, AI 에이전트 등 누가 읽나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: "대상 문서"
+      description: "새로 만들거나 수정할 파일 경로와 문서 위치를 적으세요."
+    validations:
+      required: true
+  - type: textarea
+    id: field-4
+    attributes:
+      label: "작성 내용"
+      description: "추가, 수정, 삭제할 내용을 구분하세요."
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      description: "직접 확인할 수 있는 결과를 한 줄에 하나씩 체크리스트로 적으세요."
+      placeholder: |
+        - [ ] 새로 복제한 환경에서 문서 순서대로 서버를 실행할 수 있다.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "참고 자료"
+      description: "관련 이슈, 확인한 파일 경로, 명세, 문서, 이미지 또는 미결정 사항을 남겨 주세요."

@@ -1,0 +1,60 @@
+name: "🎨 UI/UX 디자인"
+description: "화면과 사용자 상호작용의 변경 기준을 정의합니다."
+title: "[Design] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목 예시 · **[Design] 녹음 목록의 상태 배지 개선**
+        하나의 독립적인 작업을 다루고, 미정인 내용과 구현 제안은 확정된 요구사항과 구분하세요.
+        실제 녹음, 개인정보, 인증 정보는 제외하세요.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: "변경 목적"
+      description: "사용자가 겪는 어떤 불편을 개선하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: "대상 화면"
+      description: "대상 페이지와 컴포넌트를 적으세요."
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: "디자인 요구사항"
+      description: "레이아웃, 색상, 간격, 글꼴 등 적용할 기준을 적으세요."
+    validations:
+      required: true
+  - type: textarea
+    id: field-4
+    attributes:
+      label: "인터랙션"
+      description: "클릭, 키보드 조작, 화면 전환과 애니메이션을 설명하세요."
+  - type: textarea
+    id: field-5
+    attributes:
+      label: "상태별 UI"
+      description: "로딩, 빈 화면, 오류, 비활성화 상태를 설명하세요."
+  - type: textarea
+    id: field-6
+    attributes:
+      label: "반응형 요구사항"
+      description: "화면 크기에 따라 달라지는 배치와 확인할 너비를 적으세요."
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      description: "직접 확인할 수 있는 결과를 한 줄에 하나씩 체크리스트로 적으세요."
+      placeholder: |
+        - [ ] 너비 360px에서도 상태 배지와 녹음 제목이 겹치지 않는다.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "참고 자료"
+      description: "관련 이슈, 확인한 파일 경로, 명세, 문서, 이미지 또는 미결정 사항을 남겨 주세요."
