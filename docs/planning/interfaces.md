@@ -1,15 +1,15 @@
-# 연동 계약과 데이터 설계 검토안
+# 연동 계약과 데이터 설계
 
 최종 수정일: 2026-12-17 (KST)  
-**상태: API·ERD·아키텍처의 연동 검토안.** 문서에 있는 HTTP 경로, 필드, 상태 문자열, 데이터베이스 이름은 구현·배포가 확인된 것이 아니다. 사용자 동작은 기능 명세가 우선하며 전송 시점은 [D-001](decisions.md#d-001)을 따른다.
+**전송 전 검토는 확정, API·ERD의 세부 기술 규격은 연동 기준안.** HTTP 경로, 필드, 상태 문자열, 제품 이름이 구현·배포됐다는 뜻은 아니다. 전송의 필수 사용자 동작은 [D-001](decisions.md#d-001)을 따른다.
 
 ## 처리와 데이터 경계
 
-1. 브라우저에서 녹음한다. 폐기한 임시본은 서버에 남기지 않는다.
-2. 전송 시 원본은 비공개 객체 저장소에 저장하고 기록 식별자를 반환한다. 원본과 가공된 텍스트는 별도다.
-3. 기록 식별자로 분석을 접수한다. 기록 단위로 역할 확인·대본 버전·분석 시도·결과를 연결한다. 모델은 판정에 필요한 발언 근거를 반환하고 서버가 검증·판정한다.
+1. 브라우저에서 녹음한다. 직접 종료·시간 만료 모두 기기에서 대본을 만들고 화자·개인정보 가림을 검토한다. 폐기한 임시본은 서버에 남기지 않는다.
+2. 사용자의 명시적 전송에서만 원본 음성·녹음 시각·검토된 가림 대본을 등록한다. 원본은 비공개로 별도 저장하고 기록 식별자를 반환한다. 미검토·가림 이전 원문이나 복원 자료는 받지 않는다.
+3. 기록 식별자로 분석을 접수한다. 검토된 역할·가림 대본 버전·분석 시도·결과를 연결한다. 모델은 판정에 필요한 발언 근거를 반환하고 서버가 검증·판정한다.
 4. 회원별 기록에서 완료·유보·실패 구분, 원본 재생·다운로드, 선택한 범위 삭제를 제공한다. 한 기록에 최종 결과는 최대 하나다.
-5. 전송 전 검토안을 채택하면 기기 임시본은 명시적 전송 시점에만 서버 경계를 넘는다. 그 이전에는 기록 ID도 만들지 않는다.
+5. 명시적 전송 이전에는 서버 기록 ID를 만들지 않는다. 기기 처리 실패·미지원에서 앱 서버나 제3자 STT로 자동 우회 전송하지 않는다.
 
 ERD 검토안은 회원, 기록, 원본 메타데이터, 대본 버전과 발언, 분석 시도와 최종 결과, 근거와 건별 대화를 연관시킨다. 관계의 목적과 삭제 범위가 확정 사용자 정책을 만족하는지 확인한다. MySQL 예시 DDL과 비공개 객체 저장소 구성은 설계 자료이며 실제 제품·스키마 승인은 별도다. 별명 사전은 판정 등급이나 판정의 근거를 대체하지 않는다.
 
@@ -21,23 +21,23 @@ ERD 검토안은 회원, 기록, 원본 메타데이터, 대본 버전과 발언
 | --- | --- | --- | --- |
 | 가입·세션 종료·탈퇴 | `POST /members`, `POST /sessions`, `DELETE /sessions/current`, `DELETE /members/me` | 가입 201, 로그인 200, 로그아웃/탈퇴 204. 탈퇴는 일부만 정리했을 때 204 아님. | [FR-001–004](account-recording.md#fr-001) |
 | 비밀번호 변경·재설정 | `PATCH /members/me/password`, `POST /password-resets`, `POST /password-resets/confirm` | 변경/확인 204, 이메일 절차 접수 202. 만료·재사용 토큰 거절. | [FR-005–006](account-recording.md#fr-005) |
-| 원본 등록 → 최초 분석 | `POST /records` → `POST /records/{id}/analyses` | multipart `audio`·`recordedAt`, 저장 201로 `recordId`를 반환. 같은 ID 분석 접수 202. 검토안을 택하면 검토된 대본 파트 추가. | [FR-010](account-recording.md#fr-010), [FR-015](analysis.md#fr-015), [FR-033](history-chat.md#fr-033) |
+| 원본 등록 → 최초 분석 | `POST /records` → `POST /records/{id}/analyses` | multipart `audio`·`recordedAt`·`reviewedTranscript` 필수. 저장 201로 받은 `recordId`에서 분석 접수 202. | [FR-010](account-recording.md#fr-010), [FR-015](analysis.md#fr-015), [FR-033](history-chat.md#fr-033) |
 | 목록과 상세 | `GET /records`, `GET /records/{id}` | 소유권 확인, 최신순 목록과 상세 상태·결과/다음 단계. | [FR-029–031](history-chat.md#fr-029) |
-| 대본 조회·역할 확인 | `GET /records/{id}/transcript`, `PUT /records/{id}/roles` | 대본 버전·발언 ID·화자·출처, 직원과 고객을 동일 화자로 지정하지 않음. 역할 확인은 보완 횟수 미사용. 전송 전 검토안을 택한 신규 건에서는 기기에서 먼저 확인하며 이 API는 기존 흐름 호환용. | [FR-013–014](analysis.md#fr-013), [FR-021](analysis.md#fr-021) |
+| 대본 조회·역할 확인 | `GET /records/{id}/transcript`, `PUT /records/{id}/roles` | 대본 버전·발언 ID·화자·출처, 직원과 고객을 동일 화자로 지정하지 않음. 신규 건의 최초 역할 확인은 기기에서 한다. 서버의 역할 수정 경로는 기존 자료가 있을 때만 호환용으로 검토하며 신규 흐름의 사후 우회 용도가 아니다. | [FR-013–014](analysis.md#fr-013), [FR-021](analysis.md#fr-021) |
 | 보완·기술 재시도 | `POST /records/{id}/supplements`, `POST /records/{id}/retry` | 유보 건에 유효한 대본 버전과 수정 또는 맥락, 새 보완만 최대 2회. 재시도는 재시도 가능한 실패 건에서만. | [FR-016](analysis.md#fr-016), [FR-020–024](analysis.md#fr-020) |
 | 원본 재생·다운로드·삭제 | `GET /records/{id}/audio`, `DELETE /records/{id}/audio`, `DELETE /records/{id}` | 바이너리 재생·첨부 구분, 원본만 삭제 뒤 녹음 접근 불가, 전체 삭제 때 대화 포함. | [FR-032–036](history-chat.md#fr-032) |
 | 추가 질문·내역 | `POST /records/{id}/messages`, `GET /records/{id}/messages` | 완료된 소유 기록의 메시지 생성·시간순 조회. 별도 중복 `/chat` 경로를 가정하지 않음. | [FR-037–040](history-chat.md#fr-037) |
 
 ### 상태와 예외
 
-- `STORED`(원본 저장) → `PROCESSING`(처리) → `COMPLETED`(최종 결과)·`NEEDS_ROLE`(역할 확인)·`NEEDS_INFO`(유보)·`FAILED`(기술 실패)로 분기한다. `NEEDS_ROLE`은 기존 흐름에서 서버가 보낸 확인 상태다. 전송 전 검토안을 택한 신규 건에서 사전 확인을 생략하는 서버 우회 경로가 아니다. 반복 조회는 해당 기록에 한정한다. 최종 확정 후 추가 분석·보완은 차단한다.
+- `STORED`(원본 저장) → `PROCESSING`(처리) → `COMPLETED`(최종 결과)·`NEEDS_ROLE`(역할 확인)·`NEEDS_INFO`(유보)·`FAILED`(기술 실패)로 분기한다. `NEEDS_ROLE`은 이전 규격 호환용이다. 신규 건에 필요한 역할이 없거나 잘못됐으면 원본을 등록하기 전에 요청을 거절한다. 신규 건에서 먼저 보낸 뒤 역할을 정하는 경로를 만들지 않는다. 반복 조회는 해당 기록에 한정한다. 최종 확정 후 추가 분석·보완은 차단한다.
 - 이 안의 접수 응답은 202이며 접수 후 처리가 실패하면 **상세 응답** 상태가 `FAILED`다. 유보는 HTTP 오류가 아니다. 잘못된 입력·미인증·타인 기록·삭제된 파일·상태 충돌·파일 제한·일시 장애를 성공으로 표시하지 않는다.
 - 같은 전송의 응답만 유실되면 동일한 식별 키와 동일한 내용으로 재요청하는 안이다. 내용이 다른데 키가 동일하면 거절하며, 정당한 새 보완과 구별한다. 대본의 다른 기록·버전·화자 근거는 결과에 넣지 않는다.
 - 유보의 외부 표현과 종료 문구, 소유권 오류 공개 범위·코드, 인증 방식, 폴링 간격, 원본 형식·용량의 구체 계약은 검토 사항이다. 신규 정책을 이 문서의 예로 확정하지 않는다.
 
-### 전송 전 검토안의 요청 필드
+### 검토 완료 후 최초 요청 필드
 
-기존 `audio`와 `recordedAt`에 multipart `reviewedTranscript` JSON을 추가하는 안이다. `employeeSpeakerId`와 `customerSpeakerId`는 달라야 하고 `userSpeakerId`는 둘 중 하나여야 한다. `maskState`는 `REVIEWED`, `confirmedAt`은 검토 확인 시각이다. `contextRedacted`는 선택한 상황 설명의 가림본이다. 각 `turns` 항목은 `speakerId`, `seqNo`, `redactedText`, `origin`, `maskMode`, `startMs`, `endMs`를 가진다. 가림 해제용 자료와 미검토 대본은 보내지 않는다.
+최초 전송의 multipart에는 `audio`, `recordedAt`, `reviewedTranscript` JSON이 모두 필요하다. `employeeSpeakerId`와 `customerSpeakerId`는 달라야 하고 `userSpeakerId`는 둘 중 하나여야 한다. `maskState`는 `REVIEWED`, `confirmedAt`은 검토 확인 시각이다. `contextRedacted`는 선택한 상황 설명의 가림본이다. 각 `turns` 항목은 `speakerId`, `seqNo`, `redactedText`, `origin`, `maskMode`, `startMs`, `endMs`를 가진다. 가림 해제용 자료와 미검토 대본은 보내지 않는다. 이 요청의 원본 음성에는 가림이 적용되지 않는다고 전송 직전 사용자에게 알린다.
 
 ### 모델 응답 구조 예시
 
