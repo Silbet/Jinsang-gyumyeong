@@ -1,0 +1,7 @@
+spring:
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:mysql://127.0.0.1:${DB_PORT:3307}/${DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=3000&socketTimeout=5000
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}

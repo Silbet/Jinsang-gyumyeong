@@ -1,0 +1,50 @@
+:root {
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  color: #192e30;
+  background: #f4f7f4;
+  word-break: keep-all;
+}
+body { margin: 0; }
+main { width: min(600px, 88%); margin: clamp(32px, 11vh, 120px) auto; }
+header, footer, li, li span { display: flex; align-items: center; }
+header { gap: 10px; font-size: 19px; font-weight: 800; }
+header span {
+  color: #536965;
+  border-left: 1px solid #bccdc7;
+  padding-left: 12px;
+  margin-left: 2px;
+  font-size: 13px;
+  font-weight: 500;
+}
+section { margin: 44px 0 32px; }
+h1 { margin: 0; font-size: clamp(25px, 5vw, 34px); letter-spacing: -0.05em; }
+p { margin: 10px 0 0; color: #516360; line-height: 1.75; font-size: 15px; }
+ul {
+  list-style: none;
+  padding: 0 24px;
+  margin: 0;
+  border: 1px solid #dde7e2;
+  border-radius: 20px;
+  background: white;
+}
+li, footer { justify-content: space-between; gap: 12px; padding: 20px 0; }
+li + li { border-top: 1px solid #e6efeb; }
+li span { gap: 7px; font-weight: 600; font-size: 14px; color: #637375; }
+li span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+li .ok { color: #097254; }
+li .error { color: #b4401a; }
+small { display: block; margin-top: 4px; font-size: 13px; color: #5a6d6b; }
+button {
+  padding: 12px 20px;
+  cursor: pointer;
+  border: none;
+  border-radius: 12px;
+  background: #192e30;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: white;
+}
+button:hover { background: #235257; }
+button:focus-visible { outline: 3px solid #008d70; outline-offset: 4px; }
+button:disabled { cursor: wait; opacity: 0.55; }
