@@ -6,8 +6,8 @@ services:
     ports:
       - "127.0.0.1:${DB_PORT:-3307}:3306"
     environment:
-      MYSQL_DATABASE: ${DB_NAME:?Run node scripts/init.mjs}
-      MYSQL_USER: ${DB_USERNAME:?Run node scripts/init.mjs}
+      MYSQL_DATABASE: jinsang_dev
+      MYSQL_USER: jinsang_app
       MYSQL_PASSWORD: ${DB_PASSWORD:?Run node scripts/init.mjs}
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run node scripts/init.mjs}
       MYSQL_ROOT_HOST: localhost

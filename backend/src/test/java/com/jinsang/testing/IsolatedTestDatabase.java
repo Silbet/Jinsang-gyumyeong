@@ -31,5 +31,7 @@ public final class IsolatedTestDatabase {
         registry.add("spring.flyway.locations", () -> locations);
         registry.add("spring.flyway.clean-disabled", () -> true);
         registry.add("spring.jpa.hibernate.ddl-auto", () -> ddl);
+        registry.add("spring.jpa.open-in-view", () -> false);
+        registry.add("spring.jpa.properties.hibernate.type.java_time_use_direct_jdbc", () -> true);
     }
 }

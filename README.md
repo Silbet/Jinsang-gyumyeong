@@ -24,6 +24,8 @@ docker compose ps
 
 - `init.mjs`는 루트에 `.env`를 만들고 앱·관리자용 임의 비밀번호를 각각 생성합니다. 기존 파일은 덮어쓰지 않습니다. 값이 들어 있는 파일이나 `docker compose config` 전체 출력은 공유하지 마세요.
 - `db`가 **healthy**이면 다음 단계로 갑니다. 기존 PC의 MySQL(일반적으로 3306)과 분리한 3307 포트, 전용 볼륨을 씁니다. 기존 DB에 개발 스키마를 덮어쓰지 않습니다.
+- 일반 앱 실행은 `local` 프로필에서만 가능해요. `127.0.0.1:<DB_PORT>/jinsang_dev`와 해당 DB에만 권한이 있는 `jinsang_app`을 사용합니다. `DB_NAME`·`DB_USERNAME`은 기본값 그대로 두세요. 포트를 바꾸려면 루트 `.env`의 `DB_PORT`에 3306을 제외한 1~65535 사이의 사용하지 않는 값을 지정하고 기존에 내보낸 `DB_PORT`가 있다면 지우세요. 다른 DB가 아닌 이 프로젝트의 Docker 포트여야 합니다.
+- 기존 자동 생성 비밀번호는 그대로 쓸 수 있어요. 직접 지정하는 경우 `DB_PASSWORD`는 영문·숫자와 `._!@%+=:-`만 지원하고, 값 바깥의 한 쌍의 작은따옴표 또는 큰따옴표는 허용합니다. 루트 비밀번호는 백엔드가 사용하지 않습니다.
 
 **② 두 번째 창에서 백엔드를 실행합니다.**
 
@@ -33,7 +35,7 @@ cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-기본 프로필은 `local`입니다. 작업 디렉터리가 `backend/`여야 상위 폴더의 `.env`를 읽습니다. IDE에서도 이 경로를 작업 디렉터리로 지정하세요. Flyway가 마이그레이션을 적용하고 서버가 뜨면 [REST 연결 점검](http://127.0.0.1:8080/api/v1/health)을 열 수 있습니다.
+기본 프로필은 `local`입니다. 작업 디렉터리가 `backend/`여야 상위 폴더의 `.env`를 읽습니다. IDE에서도 이 경로를 작업 디렉터리로 지정하세요. 앱이 DB·Flyway 설정을 고정하므로 이전 작업에서 가져온 `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_JPA_*`, `SPRING_JTA_*`, `SPRING_SQL_INIT_*` 등의 값을 지우거나 새 터미널을 사용하세요. 일반 실행 중 충돌이 발견되면 연결하기 전에 중단합니다. Flyway가 같은 앱 연결로 기존 `jinsang_dev`에만 적용되며 스키마를 새로 만들지 않습니다. 서버가 뜨면 [REST 연결 점검](http://127.0.0.1:8080/api/v1/health)을 열 수 있습니다.
 
 **③ 세 번째 창에서 프론트엔드를 실행합니다.**
 
@@ -83,14 +85,15 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 ### DB 통합 테스트
 
-기본 `.\mvnw.cmd clean verify`는 H2에서 V1/health 회귀를 검사합니다. 별도 테스트 DB의 포트·계정·암호를 현재 터미널의 `JG_MYSQL_IT_PORT`, `JG_MYSQL_IT_USER`, `JG_MYSQL_IT_PASSWORD`에 지정하면 같은 명령으로 MySQL 검색도 검증합니다. `JG_MYSQL_IT_PORT`가 없을 때만 MySQL 통합 테스트를 건너뜁니다. 값이 비어 있거나 1~65535 범위의 정수가 아니면 접속 전에 실패합니다. 테스트는 기본 `.env`를 읽지 않으며, Flyway의 연결과 기본 스키마를 각각 H2의 `public` 또는 `127.0.0.1`의 `jinsang_it`로 고정합니다. Flyway는 다른 스키마를 자동 생성하지 않습니다. 운영 계정이나 운영 설정을 넘기지 마세요. 새 테스트 전용 터미널을 사용하고, `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_*`나 Java 실행 옵션이 테스트 연결 설정을 덮어쓰지 않는지 확인하세요. 테스트용 스키마와 해당 스키마 전용 계정을 미리 만들고, 테스트 종료 후 환경 변수 값을 지우세요. 운영 DB나 `jinsang_dev`에 테스트 데이터를 넣지 마세요.
+기본 `.\mvnw.cmd clean verify`는 일반 시작 보호와 H2의 V1/health 회귀를 검사합니다. 일반 앱에서 테스트 프로필을 활성화하는 대신 테스트 명령을 사용하세요. 별도 테스트 DB의 포트·계정·암호를 현재 터미널의 `JG_MYSQL_IT_PORT`, `JG_MYSQL_IT_USER`, `JG_MYSQL_IT_PASSWORD`에 지정하면 같은 명령으로 MySQL 검색도 검증합니다. `JG_MYSQL_IT_PORT`가 없을 때만 MySQL 통합 테스트를 건너뜁니다. 값이 비어 있거나 1~65535 범위의 정수가 아니면 접속 전에 실패합니다. 테스트는 기본 `.env`를 읽지 않습니다. 테스트 코드에 JDBC URL·계정과 Flyway의 연결·스키마를 지정해 H2의 `public` 또는 `127.0.0.1`의 `jinsang_it`를 사용합니다. Flyway는 다른 스키마를 자동 생성하지 않습니다. 운영 계정이나 운영 설정을 넘기지 마세요. 새 테스트 전용 터미널을 사용하고, `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_*`나 Java 실행 옵션이 테스트 연결 설정을 덮어쓰지 않는지 확인하세요. 테스트용 스키마와 해당 스키마 전용 계정을 미리 만들고, 테스트 종료 후 환경 변수 값을 지우세요. 운영 DB나 `jinsang_dev`에 테스트 데이터를 넣지 마세요.
 
 ## 문제가 생기면
 
 | 증상 | 확인할 부분 |
 | --- | --- |
 | Docker 엔진 연결 오류 | Docker Desktop이 완전히 시작된 뒤 `docker info`를 확인합니다. Compose 버전 조회만으로 엔진 실행 여부를 알 수는 없습니다. |
-| 포트 사용 중 | 3307 충돌은 루트 `.env`의 `DB_PORT`만 변경하고 DB와 백엔드를 재시작합니다. 8080·5173은 기존 프로세스의 용도를 확인하세요. |
+| 포트 사용 중 | 3307 충돌은 루트 `.env`의 `DB_PORT`를 바꿉니다. 루트에서 `docker compose up -d --wait --wait-timeout 240 db`를 다시 실행한 다음 백엔드를 재시작합니다. 단순 `restart`는 포트 매핑을 바꾸지 않습니다. 8080·5173은 기존 프로세스의 용도를 확인하세요. |
+| `Local database startup blocked` | `local` 프로필인지, `backend/`에서 실행했는지, 루트 `.env` 값과 상속된 Spring DB 설정을 확인합니다. 에러에 표시된 설정을 정리하고 정상이던 기존 DB에 연결 설정을 옮기지 마세요. |
 | 비밀번호 오류·DB 비정상 | `.env`와 최초 볼륨의 계정이 일치해야 합니다. 파일만 바꿔도 기존 DB 비밀번호는 바뀌지 않습니다. 원래 설정을 복구하고 관리자와 확인하세요. 볼륨을 삭제하지 마세요. |
 | Vue에서 API 오류 | 먼저 8080의 진단 주소를 확인합니다. 직접 접속이 되면 Vite 프록시와 5173을, 안 되면 DB 상태 및 백엔드 기동 로그를 확인하세요. 복구 후 **다시 확인**을 누릅니다. |
 | Maven·npm 실행 오류 | `JAVA_HOME`이 JDK를 가리키는지, `javac -version`과 `java -version`이 일치하는지 확인합니다. PowerShell에서 npm 스크립트가 차단되면 위의 `npm.cmd`를 사용합니다. |
@@ -106,5 +109,5 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 ### Windows 로컬 검증
 
 - Windows: JDK 17, Node.js 24.18.1, npm 11.16.0, Docker Compose 5.0.0, MySQL 8.4.13. 기존 MySQL 3306과 분리된 127.0.0.1:3307을 사용했습니다.
-- `mvnw.cmd clean verify`의 테스트 4건, `npm.cmd test` 3건 및 Vite 빌드를 확인했습니다. 실제 DB의 V1 마이그레이션과 8080 직통 및 5173 프록시 경유의 `/api/v1/health`가 모두 HTTP 200을 반환했습니다.
+- 실행 보호를 포함해 Windows에서 로컬 시작 설정 검증 42건, H2 5건, 전용 MySQL 통합 6건을 확인했습니다. `npm.cmd test` 3건 및 Vite 빌드, 새 Compose DB의 V1/V2 적용과 REST 직통·Vue 프록시 연결도 확인했습니다.
 - 첫 이미지 실행에서는 DB 초기화가 길어질 수 있어 Compose 시작 유예와 대기 시간을 늘렸습니다. 기존 개발용 볼륨에 재기동 시 준비 상태를 확인했습니다.
