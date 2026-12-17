@@ -1,5 +1,6 @@
 package com.jinsang.testing;
 
+import java.util.List;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
 /** Test-only DB settings that take priority over inherited datasource and Flyway variables. */
@@ -12,6 +13,7 @@ public final class IsolatedTestDatabase {
             String url,
             String user,
             String password,
+            String schema,
             String locations,
             String ddl) {
         registry.add("spring.datasource.url", () -> url);
@@ -23,6 +25,9 @@ public final class IsolatedTestDatabase {
         registry.add("spring.flyway.url", () -> url);
         registry.add("spring.flyway.user", () -> user);
         registry.add("spring.flyway.password", () -> password);
+        registry.add("spring.flyway.default-schema", () -> schema);
+        registry.add("spring.flyway.schemas", () -> List.of(schema));
+        registry.add("spring.flyway.create-schemas", () -> false);
         registry.add("spring.flyway.locations", () -> locations);
         registry.add("spring.flyway.clean-disabled", () -> true);
         registry.add("spring.jpa.hibernate.ddl-auto", () -> ddl);

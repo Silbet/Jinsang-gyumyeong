@@ -1,5 +1,6 @@
 package com.jinsang.health;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -7,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jinsang.testing.IsolatedTestDatabase;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,15 +30,31 @@ class HealthControllerTest {
     @DynamicPropertySource
     static void isolateDatabase(DynamicPropertyRegistry registry) {
         String url = "jdbc:h2:mem:jinsang_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
-        IsolatedTestDatabase.pin(registry, url, "sa", "", "classpath:db/migration", "none");
+        // With DATABASE_TO_LOWER, H2's built-in PUBLIC schema is named "public".
+        IsolatedTestDatabase.pin(registry, url, "sa", "", "public", "classpath:db/migration", "none");
     }
-
 
     @Autowired
     private MockMvc mvc;
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private Flyway flyway;
+
+    @Test
+    void migratesOnlyInTheH2DefaultSchema() {
+        var config = flyway.getConfiguration();
+        assertThat(config.getDefaultSchema()).isEqualTo("public");
+        assertThat(config.getSchemas()).containsExactly("public");
+        assertThat(config.isCreateSchemas()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '1'",
+                Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.schemata WHERE LOWER(schema_name) = 'review_other'",
+                Integer.class)).isZero();
+    }
 
     @Test
     void reportsReadyAfterMigration() throws Exception {

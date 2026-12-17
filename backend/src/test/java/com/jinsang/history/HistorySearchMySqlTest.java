@@ -12,6 +12,7 @@ import com.jinsang.testing.IsolatedTestDatabase;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,22 +27,35 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("mysql-it")
-@EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "[1-9][0-9]{0,4}")
+// Any present value enables the suite; validate syntax and range before connecting.
+@EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "(?s).*")
 class HistorySearchMySqlTest {
 
     @DynamicPropertySource
     static void isolateDatabase(DynamicPropertyRegistry registry) {
-        int port = Integer.parseInt(System.getenv("JG_MYSQL_IT_PORT"));
+        int port = validatePort(System.getenv("JG_MYSQL_IT_PORT"));
         String user = requiredTestVariable("JG_MYSQL_IT_USER");
         String password = requiredTestVariable("JG_MYSQL_IT_PASSWORD");
-        if (port < 1 || port > 65535 || "root".equalsIgnoreCase(user.trim())) {
-            throw new IllegalStateException("Use a valid local port and an account dedicated to jinsang_it");
+        if ("root".equalsIgnoreCase(user.trim())) {
+            throw new IllegalStateException("Use an account dedicated to jinsang_it, not root");
         }
         String url = "jdbc:mysql://127.0.0.1:" + port + "/jinsang_it"
                 + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
                 + "&connectTimeout=3000&socketTimeout=5000";
         String locations = "classpath:db/migration,classpath:db/mysql";
-        IsolatedTestDatabase.pin(registry, url, user, password, locations, "validate");
+        IsolatedTestDatabase.pin(registry, url, user, password, "jinsang_it", locations, "validate");
+    }
+
+    private static int validatePort(String value) {
+        String message = "JG_MYSQL_IT_PORT must be an integer from 1 to 65535";
+        if (value == null || !value.matches("[1-9][0-9]{0,4}")) {
+            throw new IllegalStateException(message);
+        }
+        int port = Integer.parseInt(value);
+        if (port > 65535) {
+            throw new IllegalStateException(message);
+        }
+        return port;
     }
 
     private static String requiredTestVariable(String name) {
@@ -60,6 +74,19 @@ class HistorySearchMySqlTest {
     @Autowired private AnalysisSessionRepository sessions;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager tx;
+    @Autowired private Flyway flyway;
+
+    @Test
+    void migratesOnlyInTheDedicatedMySqlSchema() {
+        var config = flyway.getConfiguration();
+        assertThat(config.getDefaultSchema()).isEqualTo("jinsang_it");
+        assertThat(config.getSchemas()).containsExactly("jinsang_it");
+        assertThat(config.isCreateSchemas()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("jinsang_it");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM jinsang_it.flyway_schema_history WHERE version IN ('1', '2')",
+                Integer.class)).isEqualTo(2);
+    }
 
     @Test
     @Transactional

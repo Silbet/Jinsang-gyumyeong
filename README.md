@@ -83,7 +83,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 ### DB 통합 테스트
 
-기본 `.\mvnw.cmd clean verify`는 H2에서 V1/health 회귀를 검사합니다. 별도 테스트 DB의 포트·계정·암호를 현재 터미널의 `JG_MYSQL_IT_PORT`, `JG_MYSQL_IT_USER`, `JG_MYSQL_IT_PASSWORD`에 지정하면 같은 명령으로 MySQL 검색도 검증합니다. 기본 테스트 설정은 `127.0.0.1`의 `jinsang_it`에 연결하고 기본 `.env`를 읽지 않습니다. 테스트의 JDBC·Flyway 연결은 테스트 코드가 H2 또는 로컬 전용 테스트 스키마로 고정합니다. 운영 계정이나 운영 설정을 넘기지 마세요. 새 테스트 전용 터미널을 사용하고, `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_*`나 Java 실행 옵션이 테스트 연결 설정을 덮어쓰지 않는지 확인하세요. 테스트용 스키마와 해당 스키마 전용 계정을 미리 만들고, 테스트 종료 후 환경 변수 값을 지우세요. 운영 DB나 `jinsang_dev`에 테스트 데이터를 넣지 마세요.
+기본 `.\mvnw.cmd clean verify`는 H2에서 V1/health 회귀를 검사합니다. 별도 테스트 DB의 포트·계정·암호를 현재 터미널의 `JG_MYSQL_IT_PORT`, `JG_MYSQL_IT_USER`, `JG_MYSQL_IT_PASSWORD`에 지정하면 같은 명령으로 MySQL 검색도 검증합니다. `JG_MYSQL_IT_PORT`가 없을 때만 MySQL 통합 테스트를 건너뜁니다. 값이 비어 있거나 1~65535 범위의 정수가 아니면 접속 전에 실패합니다. 테스트는 기본 `.env`를 읽지 않으며, Flyway의 연결과 기본 스키마를 각각 H2의 `public` 또는 `127.0.0.1`의 `jinsang_it`로 고정합니다. Flyway는 다른 스키마를 자동 생성하지 않습니다. 운영 계정이나 운영 설정을 넘기지 마세요. 새 테스트 전용 터미널을 사용하고, `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_*`나 Java 실행 옵션이 테스트 연결 설정을 덮어쓰지 않는지 확인하세요. 테스트용 스키마와 해당 스키마 전용 계정을 미리 만들고, 테스트 종료 후 환경 변수 값을 지우세요. 운영 DB나 `jinsang_dev`에 테스트 데이터를 넣지 마세요.
 
 ## 문제가 생기면
 
