@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jinsang.history.HistoryReadMapper">
+    <resultMap id="historyItem" type="com.jinsang.history.HistorySearchService$Item">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="saved_at" javaType="java.time.LocalDateTime"/>
+            <arg column="history_status" javaType="com.jinsang.history.HistorySearchService$Status"/>
+            <arg column="verdict" javaType="com.jinsang.history.HistorySearchService$Verdict"/>
+            <arg column="has_audio" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="search" resultMap="historyItem" useCache="false">
+        SELECT s.id, s.saved_at,
+               CASE WHEN s.status = 'LIMIT_REACHED' THEN 'NEEDS_INFO' ELSE s.status END AS history_status,
+               r.verdict,
+               EXISTS (SELECT 1 FROM audio_asset a WHERE a.session_id = s.id AND a.status = 'ACTIVE') AS has_audio
+          FROM analysis_session s
+          JOIN app_user u ON u.id = s.owner_id AND u.status = 'ACTIVE'
+          LEFT JOIN analysis_result r ON r.final_session_id = s.id AND s.status = 'COMPLETED'
+         WHERE s.owner_id = #{ownerId}
+           AND s.saved_at IS NOT NULL
+           AND s.status NOT IN ('RECEIVING', 'DELETING')
+        <if test="from != null">
+           AND s.saved_at &gt;= #{from}
+        </if>
+        <if test="until != null">
+           AND s.saved_at &lt; #{until}
+        </if>
+        <if test="status != null">
+            <choose>
+                <when test="status.name() == 'NEEDS_INFO'">
+           AND s.status IN ('NEEDS_INFO', 'LIMIT_REACHED')
+                </when>
+                <otherwise>
+           AND s.status = #{status}
+                </otherwise>
+            </choose>
+        </if>
+        <if test="verdict != null">
+           AND r.verdict = #{verdict}
+        </if>
+        <if test="afterTime != null">
+           AND (s.saved_at &lt; #{afterTime} OR (s.saved_at = #{afterTime} AND s.id &lt; #{afterId}))
+        </if>
+         ORDER BY s.saved_at DESC, s.id DESC
+         LIMIT #{limit}
+    </select>
+</mapper>

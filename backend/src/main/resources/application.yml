@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: jinsang-api
+  profiles:
+    default: local
+  jdbc:
+    template:
+      query-timeout: 3s
+
+mybatis:
+  configuration:
+    local-cache-scope: STATEMENT
+    default-statement-timeout: 3
+
+server:
+  address: 127.0.0.1
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never

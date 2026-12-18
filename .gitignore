@@ -1,0 +1,17 @@
+# Local configuration and generated files
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+.settings/
+.DS_Store
+Thumbs.db
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/

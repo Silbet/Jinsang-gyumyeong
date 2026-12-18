@@ -1,0 +1,113 @@
+name: Development checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'compose.yaml'
+      - 'scripts/**'
+      - '.github/workflows/development-checks.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'compose.yaml'
+      - 'scripts/**'
+      - '.github/workflows/development-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Java 21)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run startup safety and H2 tests
+        run: ./mvnw -B clean verify
+
+  frontend:
+    name: Frontend (Node.js 24)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  mysql:
+    name: MySQL 8.4 integration (isolated)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_DATABASE: jinsang_it
+          MYSQL_USER: jinsang_ci
+          # Disposable service credentials only. Never pass repository or development secrets.
+          MYSQL_PASSWORD: jinsang_ci_password
+          MYSQL_ROOT_PASSWORD: jinsang_ci_root_password
+          MYSQL_ROOT_HOST: localhost
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysql --protocol=TCP -h 127.0.0.1 -u jinsang_ci -pjinsang_ci_password jinsang_it -e 'SELECT 1'"
+          --health-interval=5s
+          --health-timeout=4s
+          --health-start-period=60s
+          --health-retries=24
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run dedicated MySQL suite
+        env:
+          JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
+          JG_MYSQL_IT_USER: jinsang_ci
+          JG_MYSQL_IT_PASSWORD: jinsang_ci_password
+        run: ./mvnw -B -Dtest=HistorySearchMySqlTest clean verify
+      - name: Require all MySQL cases to execute
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = Path("target/surefire-reports/TEST-com.jinsang.history.HistorySearchMySqlTest.xml")
+          suite = ET.parse(report).getroot()
+          counts = {key: int(suite.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}
+          if counts["tests"] < 6 or any(counts[key] for key in ("failures", "errors", "skipped")):
+              raise SystemExit(f"MySQL cases were not all executed successfully: {counts}")
+          print(f"MySQL integration: {counts['tests']} executed, no skips or failures")
+          PY
