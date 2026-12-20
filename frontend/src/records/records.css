@@ -1,4 +1,4 @@
-.shell-main:has(> .records) { align-content: start; padding-top: clamp(24px, 4vw, 48px); }
+.shell .shell-main:has(> .records) { align-content: start; padding-top: clamp(24px, 4vw, 48px); }
 .records {
   --ink: #163d34;
   --border: #dbe5dc;
