@@ -38,6 +38,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Download verified Maven distribution
+        run: ./mvnw --version || (sleep 5 && ./mvnw --version) || (sleep 15 && ./mvnw --version)
       - name: Run startup safety and H2 tests
         run: ./mvnw -B clean verify
 
@@ -92,6 +94,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Download verified Maven distribution
+        run: ./mvnw --version || (sleep 5 && ./mvnw --version) || (sleep 15 && ./mvnw --version)
       - name: Run dedicated MySQL suite
         env:
           JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
@@ -180,3 +184,30 @@ jobs:
             sleep 1
           done
           node scripts/smoke.mjs
+      - name: Verify the phone launcher on the runner's private Docker bridge
+        working-directory: .
+        run: |
+          set -euo pipefail
+          ip="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          tls="$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=development' -addext "subjectAltName=IP:$ip" \
+            -keyout "$tls/phone.key" -out "$tls/phone.crt"
+          node scripts/phone.mjs "$ip" "$tls/phone.crt" "$tls/phone.key" --check
+          setsid node scripts/phone.mjs "$ip" "$tls/phone.crt" "$tls/phone.key" > "$RUNNER_TEMP/phone.log" 2>&1 &
+          phone_pid=$!
+          trap 'kill -- "-$phone_pid" 2>/dev/null || true; docker compose stop db' EXIT
+          origin="https://$ip:8443"
+          read_page() {
+            curl --noproxy '*' --max-time 5 --cacert "$tls/phone.crt" --silent --fail "$origin$1"
+          }
+          for attempt in {1..180}; do
+            if read_page /api/v1/health | grep -q '"database":"UP"'; then
+              read_page / | grep -q '<div id="app">'
+              echo 'OK  Phone launcher, trusted IP certificate, Vue and MySQL'
+              exit 0
+            fi
+            if ! kill -0 "$phone_pid"; then break; fi
+            sleep 1
+          done
+          grep -E '^(Caused by:|Description:|Action:|\[ERROR\]|npm error)' "$RUNNER_TEMP/phone.log" | tail -10
+          exit 1
