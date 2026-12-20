@@ -6,6 +6,10 @@ spring:
   jdbc:
     template:
       query-timeout: 3s
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 30MB
 
 mybatis:
   configuration:
