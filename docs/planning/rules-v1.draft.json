@@ -1,0 +1,237 @@
+{
+  "ruleVersion": "v1",
+  "types": {
+    "COMPENSATION": "보상·특혜 압박",
+    "VERBAL_ABUSE": "폭언·모욕",
+    "SEXUAL": "성희롱·성적 접촉",
+    "DISRUPTION": "반복 요구·운영 방해",
+    "RULE_VIOLATION": "수칙 위반·타인 방해",
+    "PHYSICAL": "신체 위협·폭력·기물 파손",
+    "COERCION": "비신체적 강요·보복 압박",
+    "PRIVACY": "사생활 침해"
+  },
+  "rules": [
+    {
+      "id": "G1",
+      "typeId": null,
+      "level": "NONE",
+      "when": "통상적인 요청 또는 절차 안내",
+      "except": "별도 압박이나 위협은 따로 판단",
+      "example": "결제 확인 안내",
+      "evidenceRefs": [
+        "B01",
+        "B07"
+      ]
+    },
+    {
+      "id": "P1",
+      "typeId": "COMPENSATION",
+      "level": "CAUTION",
+      "when": "대상이 아님을 안내받고도 부당한 특혜를 강요",
+      "except": "단순 환불 요청",
+      "example": "할인 제외 안내 후에도 예외 강요",
+      "evidenceRefs": [
+        "B02"
+      ]
+    },
+    {
+      "id": "T1",
+      "typeId": "PHYSICAL",
+      "level": "SEVERE",
+      "when": "상대에게 신체 위해를 명시적으로 예고",
+      "except": "타인의 위협을 인용한 경우",
+      "example": "때리겠다고 직접 위협",
+      "evidenceRefs": [
+        "B11"
+      ]
+    },
+    {
+      "id": "G2",
+      "typeId": null,
+      "level": "MILD",
+      "when": "사람을 공격하지 않는 퉁명스러운 재촉이나 상대에게 들린 짧은 혼잣말 욕설",
+      "except": "대상과 전달 의도가 불분명해 판단이 달라지면 유보",
+      "example": "혼자 아 씨발 하고 멈춤",
+      "evidenceRefs": [
+        "B03",
+        "B04"
+      ]
+    },
+    {
+      "id": "G3",
+      "typeId": null,
+      "level": "MILD",
+      "when": "피할 수 있었던 가벼운 불편이나 부주의가 확인됨",
+      "except": "통상적 실수만 확인되면 없음, 명시적 거절 뒤 지속은 별도 판단",
+      "example": "장난 중 컵을 깨고 바로 수습",
+      "evidenceRefs": [
+        "B09",
+        "B12",
+        "B15"
+      ]
+    },
+    {
+      "id": "P2",
+      "typeId": "COMPENSATION",
+      "level": "CAUTION",
+      "when": "자격이 없음을 인정하고도 예외를 조르거나 단골 지위로 특혜를 압박",
+      "except": "단순 문의나 점주 호출",
+      "example": "대상 아닌 건 아는데 그냥 해 달라고 거듭 요구",
+      "evidenceRefs": [
+        "B01",
+        "B02"
+      ]
+    },
+    {
+      "id": "V1",
+      "typeId": "VERBAL_ABUSE",
+      "level": "CAUTION",
+      "when": "상대를 직접 하대·조롱하거나 들으라고 욕설함",
+      "except": "서비스에 대한 단순 불만이나 인용",
+      "example": "야, 알바",
+      "evidenceRefs": [
+        "B03",
+        "B04"
+      ]
+    },
+    {
+      "id": "V2",
+      "typeId": "VERBAL_ABUSE",
+      "level": "SEVERE",
+      "when": "상대를 겨냥한 강한 욕설·가족 모욕 또는 지속적인 인격 공격",
+      "except": "혼잣말 또는 타인의 발언 전달",
+      "example": "너 병신이야?",
+      "evidenceRefs": [
+        "B04"
+      ]
+    },
+    {
+      "id": "S1",
+      "typeId": "SEXUAL",
+      "level": "SEVERE",
+      "when": "명백한 성적 품평·모욕·강요 또는 원치 않는 성적 접촉이 확인됨",
+      "except": "비성적 칭찬이나 일회성 연락처 문의만으로 성립하지 않음. 소리만으로 접촉 추정 금지",
+      "example": "환불 조건으로 성적 행동 요구",
+      "evidenceRefs": [
+        "B05",
+        "B06"
+      ]
+    },
+    {
+      "id": "D1",
+      "typeId": "DISRUPTION",
+      "level": "CAUTION",
+      "when": "충분한 답변 후 새 쟁점 없이 응대를 점유하거나 실제 결제·입장을 부당하게 막음",
+      "except": "설명 누락에 대한 재질문이나 자연스러운 대기",
+      "example": "결제를 위해 자리를 옮겨 달라는 요청을 거부해 결제를 막음",
+      "evidenceRefs": [
+        "B07",
+        "B08"
+      ]
+    },
+    {
+      "id": "D2",
+      "typeId": "DISRUPTION",
+      "level": "SEVERE",
+      "when": "응대 종료 의사나 결제 중단을 알고도 정당한 이유 없이 업무 복귀나 결제를 계속 막음",
+      "except": "반복 횟수나 매장 규모만으로 판단 금지",
+      "example": "결제 중단 안내 후에도 계속 계산대를 막음",
+      "evidenceRefs": [
+        "B08"
+      ]
+    },
+    {
+      "id": "RV1",
+      "typeId": "RULE_VIOLATION",
+      "level": "CAUTION",
+      "when": "타인의 이용을 실질적으로 막거나 정당한 안내 뒤에도 방해 지속",
+      "except": "단순 착오 후 즉시 시정",
+      "example": "안내 후에도 새치기 지속",
+      "evidenceRefs": [
+        "B09"
+      ]
+    },
+    {
+      "id": "RV2",
+      "typeId": "RULE_VIOLATION",
+      "level": "CAUTION",
+      "when": "직원이 자격 충족을 인정하고도 부당하게 이용이나 환불을 제한",
+      "except": "정당한 절차 안내나 권한자 연결",
+      "example": "환불 대상임을 인정하면서 귀찮다는 이유로 거절",
+      "evidenceRefs": [
+        "B10"
+      ]
+    },
+    {
+      "id": "T2",
+      "typeId": "PHYSICAL",
+      "level": "CAUTION",
+      "when": "사람에게 직접 위험이 없는 고의 기물 파손",
+      "except": "실수나 충격음만으로 고의 추정 금지",
+      "example": "사람 없는 곳에서 컵을 일부러 깨뜨림",
+      "evidenceRefs": [
+        "B12"
+      ]
+    },
+    {
+      "id": "T3",
+      "typeId": "PHYSICAL",
+      "level": "SEVERE",
+      "when": "폭행이나 사람을 향한 위험한 투척이 확인됨",
+      "except": "충격음만으로 대상이나 방향을 추측하지 않음",
+      "example": "사람을 향해 병을 던진 사실이 확인됨",
+      "evidenceRefs": [
+        "B11",
+        "B12"
+      ]
+    },
+    {
+      "id": "CO1",
+      "typeId": "COERCION",
+      "level": "CAUTION",
+      "when": "불이익이나 인맥을 내세워 결정을 바꾸도록 압박함",
+      "except": "통상적 민원이나 후기 예고만으로 단정 금지",
+      "example": "무료로 주면 악성 후기를 안 쓰겠다고 압박",
+      "evidenceRefs": [
+        "B14"
+      ]
+    },
+    {
+      "id": "CO2",
+      "typeId": "COERCION",
+      "level": "SEVERE",
+      "when": "구체적 해고 보복을 위협하거나 굴욕적 행동을 직접 강요함",
+      "except": "통상적인 사과 요청이나 정정 요구",
+      "example": "무릎 꿇고 사과하라고 강요",
+      "evidenceRefs": [
+        "B13",
+        "B14"
+      ]
+    },
+    {
+      "id": "PR1",
+      "typeId": "PRIVACY",
+      "level": "CAUTION",
+      "when": "거절 후 사적 접근·연락처 요구·특정인 촬영을 지속하거나 업무 밖에서 사적으로 추적",
+      "except": "업무용 문의나 방해 없는 촬영",
+      "example": "거절 후에도 개인 번호를 거듭 요구",
+      "evidenceRefs": [
+        "B06",
+        "B15",
+        "B16"
+      ]
+    },
+    {
+      "id": "PR2",
+      "typeId": "PRIVACY",
+      "level": "SEVERE",
+      "when": "사적 주소나 개인 번호를 공개 유포하거나 공개하겠다고 구체적으로 위협",
+      "except": "매장 대표번호 안내. 실제 유포 여부는 별도로 확인",
+      "example": "집 주소를 공개하겠다고 위협",
+      "evidenceRefs": [
+        "B15",
+        "B16"
+      ]
+    }
+  ]
+}
