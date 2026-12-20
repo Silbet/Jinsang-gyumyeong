@@ -14,7 +14,7 @@
 | 양측 판별·심각도·유형·판단 유보 | [FR-017~020](planning/analysis.md#fr-017) | [판정 규칙](planning/analysis.md#판정-규칙) · [판단 신뢰성](planning/quality.md#nfr-009) · [검토 자료](planning/README.md#프로젝트와-검토-자료) |
 | 대본 확인·수정·상황 추가·재분석 | [FR-021~024](planning/analysis.md#fr-021) | [D-001 최초 검토와 보완](planning/decisions.md#d-001) |
 | 판정 요약·위로·근거·대응 조언 | [FR-025~028](planning/analysis.md#fr-025) | [D-002 별명 표기 상태](planning/decisions.md#d-002) · [별명 사전](planning/behavior-nicknames.md) |
-| 결과 저장·기록 목록·상세·삭제 | [FR-029~032](planning/history-chat.md#fr-029) | [접근 제어](planning/quality.md#nfr-003) · [삭제 범위](planning/quality.md#nfr-007) |
+| 결과 저장·기록 목록·상세·삭제 | [FR-029~032](planning/history-chat.md#fr-029) | [접근 제어](planning/quality.md#nfr-003) · [삭제 범위](planning/quality.md#nfr-007) · [로컬 기록 상세 API](record-detail-local.md) |
 | 원본 보관·재생·다운로드·삭제 | [FR-033~036](planning/history-chat.md#fr-033) | [원본 무결성](planning/quality.md#nfr-004) · [삭제 범위](planning/quality.md#nfr-007) |
 | 추가 질문·맥락·대화 저장·이어가기 | [FR-037~040](planning/history-chat.md#fr-037) | [접근 제어](planning/quality.md#nfr-003) |
 
