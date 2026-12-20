@@ -95,6 +95,12 @@ async function main() {
     const button = name => p.getByRole('button', { name, exact: true })
     const fits = async () => assert.equal(await p.evaluate(() =>
       document.documentElement.scrollWidth <= innerWidth + 1), true, 'mobile horizontal overflow')
+    const plays = async label => {
+      const player = p.getByLabel(label)
+      await player.evaluate(audio => audio.play(), undefined, { timeout: 8000 })
+      await p.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.05)
+      await player.evaluate(audio => audio.pause())
+    }
     const credentials = { email: randomUUID() + '@example.invalid', password: 'Test7-' + randomUUID() }
     const login = async () => {
       await p.locator('#email').fill(credentials.email)
@@ -102,6 +108,19 @@ async function main() {
       await button('로그인').click()
       await button('녹음 시작').waitFor()
     }
+    // 서버에 원본이 저장된 직후 최초 201 응답만 잃는 상황을 재현한다.
+    await p.addInitScript(() => {
+      const send = window.fetch.bind(window)
+      window.fetch = async (path, options) => {
+        const response = await send(path, options)
+        if (path === '/api/v1/records' && options.method === 'POST' && response.status === 201) {
+          window.fetch = send
+          await response.arrayBuffer()
+          throw new TypeError('synthetic lost response')
+        }
+        return response
+      }
+    })
     await p.goto(base)
     await button('로그인').waitFor()
     await shot('01-login')
@@ -157,6 +176,7 @@ async function main() {
     await p.getByText('아직 전송하지 않았어요').waitFor()
     await fits()
     await shot('04-consent')
+    await plays('녹음 미리 듣기')
     assert.equal(await button('전송하고 대본 만들기').isDisabled(), true)
     const download = p.waitForEvent('download')
     await p.getByText('기기에 저장').click()
@@ -165,19 +185,6 @@ async function main() {
     assert.equal(requests.length, 0)
     assert.equal(calls.length, 0)
     console.log('PASS real browser MediaRecorder, cancel, download and zero pre-consent record requests')
-    // 서버에 원본이 저장된 직후 최초 201 응답만 잃는 상황을 재현한다.
-    await p.evaluate(() => {
-      const send = window.fetch.bind(window)
-      window.fetch = async (path, options) => {
-        const response = await send(path, options)
-        if (path === '/api/v1/records' && options.method === 'POST' && response.status === 201) {
-          window.fetch = send
-          await response.arrayBuffer()
-          throw new TypeError('synthetic lost response')
-        }
-        return response
-      }
-    })
     await p.getByRole('checkbox').check()
     await button('전송하고 대본 만들기').click()
     await button('같은 녹음 다시 전송').waitFor()
@@ -209,6 +216,8 @@ async function main() {
     assert.equal(calls.at(-1), 'POST /v1/chat/completions')
     assert.equal(calls.length, 5)
     console.log('PASS stored original, STT and DELETE, resume, masking and verified result')
+    await plays('녹음 원본')
+    console.log('PASS browser playback before consent and from stored original')
     const original = p.waitForEvent('download')
     await p.getByText('원본 다운로드').click()
     assert.deepEqual(readFileSync(await (await original).path()), local)
@@ -217,7 +226,6 @@ async function main() {
     await button('내 기록').click()
     await p.locator('.entry').first().waitFor()
     await shot('07-history')
-    await p.locator('.entry').first().waitFor()
     assert.equal(await p.locator('.entry').count(), 1)
     await p.locator('.entry').first().click()
     await p.getByText('절차 확인을 주고받았어요.').waitFor()
@@ -235,4 +243,7 @@ async function main() {
     await browser.close()
   }
 }
-main().catch(error => { console.error(providerError || error); process.exitCode = 1 }).finally(() => server.close())
+main().catch(error => { console.error(providerError || error); process.exitCode = 1 }).finally(() => {
+  server.close()
+  server.closeAllConnections()
+})

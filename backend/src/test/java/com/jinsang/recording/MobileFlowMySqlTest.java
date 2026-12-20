@@ -2,6 +2,7 @@ package com.jinsang.recording;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -39,12 +40,15 @@ class MobileFlowMySqlTest {
     void mobileCaptureToPersistedResultOverHttps() throws Exception {
         var command = new ProcessBuilder("node", "../frontend/qa/mobile.cjs", Integer.toString(port));
         command.environment().remove("JG_MYSQL_IT_PASSWORD");
-        var process = command.inheritIO().start();
+        var report = Files.createTempFile("synthetic-flow-", ".log");
+        var process = command.redirectErrorStream(true).redirectOutput(report.toFile()).start();
         try {
             assertThat(process.waitFor(120, TimeUnit.SECONDS)).isTrue();
+            System.out.print(Files.readString(report));
             assertThat(process.exitValue()).isZero();
         } finally {
             if (process.isAlive()) process.destroyForcibly();
+            Files.deleteIfExists(report);
         }
     }
 }
