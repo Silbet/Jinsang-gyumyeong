@@ -1,59 +1,469 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { checkHealth } from './health.js'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import HealthStatus from './HealthStatus.vue'
+import { providers, providerStatus, beginSocial, readSocialOutcome, sessionCheckedSocialOutcome } from './social.js'
+import PasswordField from './PasswordField.vue'
+import PasswordReset from './PasswordReset.vue'
+import { readRememberedEmail, storeRememberedEmail } from './rememberedEmail.js'
+import { authRequest, authMessage, validPassword } from './auth.js'
 
-const state = ref('checking')
-const lastCheck = ref('')
-const messages = {
-  checking: ['연결을 확인하고 있어요', 'API를 통해 데이터베이스의 점검 값을 읽습니다.'],
-  ready: ['개발 환경이 준비됐어요', 'Vue에서 Spring Boot를 거쳐 MySQL의 점검 값을 읽었어요.'],
-  database: ['데이터베이스를 확인해 주세요', '서버는 응답했어요. MySQL 실행 상태와 마이그레이션을 확인하세요.'],
-  api: ['서버 응답을 확인할 수 없어요', '백엔드 실행 로그와 8080 포트, Vite 프록시 설정을 확인하세요.'],
+const diagnostic = new URLSearchParams(window.location.search).get('view') === 'health'
+const member = ref(null)
+const initialReset = diagnostic ? '' : new URLSearchParams(window.location.hash.slice(1)).get('reset')
+const resetToken = ref(initialReset || '')
+const resetForm = ref(null)
+const resetOpen = ref(initialReset !== null && initialReset !== '')
+if (initialReset !== null && initialReset !== '') {
+  const clean = new URL(window.location.href)
+  clean.hash = ''
+  window.history.replaceState(null, '', clean)
 }
-const services = computed(() => {
-  const pending = state.value === 'checking'
-  const offline = state.value === 'api'
-  return [
-    ['Vue', '웹 화면', '실행 중'],
-    ['Spring Boot', 'REST API', pending ? '확인 중' : offline ? '응답 오류' : '연결됨'],
-    ['MySQL', '데이터베이스', pending ? '확인 중' : offline ? '미확인' : state.value === 'database' ? '점검 필요' : '연결됨'],
-  ]
+const mode = ref('login')
+const state = ref('loading')
+const remembered = diagnostic ? '' : readRememberedEmail()
+const email = ref(remembered)
+const remember = ref(Boolean(remembered))
+const hideRevision = ref(0)
+const changeOpen = ref(false)
+const currentPassword = ref('')
+const currentField = ref(null)
+const password = ref('')
+const confirmation = ref('')
+const error = ref('')
+const errorField = ref('')
+const notice = ref('')
+const socialAvailability = ref({})
+const socialStatus = ref('loading')
+const socialConfigured = computed(() => Object.values(socialAvailability.value).some(Boolean))
+const socialPasswordField = ref(null)
+const socialTrigger = ref(null)
+const socialLink = ref('')
+const socialPassword = ref('')
+const socialMessage = ref('')
+const socialMessages = {
+  linked: '소셜 계정을 연결했어요. 다음부터 이 제공자로 로그인할 수 있어요.',
+  'signed-in': '연결한 소셜 계정으로 로그인했어요.',
+  'link-conflict': '이미 다른 계정에 연결되어 있거나 기존 연결과 일치하지 않아요.',
+  failed: '소셜 로그인을 완료하지 못했어요. 다시 시도해 주세요.',
+}
+const busy = ref(false)
+const emailField = ref(null)
+const passwordField = ref(null)
+const confirmationField = ref(null)
+const title = ref(null)
+const heading = computed(() => mode.value === 'signup' ? '계정을 만들어 볼까요?' : '다시 만나 반가워요')
+
+function clearError() {
+  error.value = ''
+  errorField.value = ''
+}
+
+function onEdit(field) {
+  if (!errorField.value || errorField.value === field
+      || field === 'password' && errorField.value === 'confirmation') clearError()
+}
+
+async function fieldError(field, message) {
+  const fields = { email: emailField, current: currentField, password: passwordField, confirmation: confirmationField }
+  error.value = message
+  errorField.value = field
+  await nextTick()
+  fields[field]?.value?.focus()
+}
+
+async function restore() {
+  if (diagnostic) return
+  state.value = 'loading'
+  clearError()
+  try {
+    member.value = await authRequest('/sessions/current')
+    state.value = 'ready'
+  } catch (e) {
+    if (e.status === 401) state.value = 'ready'
+    else {
+      state.value = 'unavailable'
+      error.value = authMessage(e)
+    }
+  }
+}
+
+async function switchMode(value, message = '') {
+  mode.value = value
+  hideRevision.value++
+  password.value = ''
+  confirmation.value = ''
+  clearError()
+  notice.value = message
+  await nextTick()
+  emailField.value?.focus()
+}
+
+async function openReset() {
+  hideRevision.value++
+  password.value = ''
+  confirmation.value = ''
+  clearError()
+  notice.value = ''
+  resetToken.value = ''
+  resetOpen.value = true
+  await nextTick()
+  resetForm.value?.focus()
+}
+
+async function closeReset(completed = false) {
+  resetToken.value = ''
+  resetOpen.value = false
+  if (completed) {
+    state.value = 'ready'
+    await returnToLogin('비밀번호를 재설정했어요. 새 비밀번호로 로그인해 주세요.')
+  } else {
+    if (state.value === 'loading') await restore()
+    await nextTick()
+    if (member.value) title.value?.focus()
+    else emailField.value?.focus()
+  }
+}
+
+async function submit() {
+  if (busy.value) return
+  hideRevision.value++
+  clearError()
+  notice.value = ''
+  const signup = mode.value === 'signup'
+  if (signup && !validPassword(password.value)) {
+    await fieldError('password', '비밀번호는 8~128자이며 영문과 숫자를 각각 하나 이상 포함해야 해요.')
+    return
+  }
+  if (signup && password.value !== confirmation.value) {
+    await fieldError('confirmation', '비밀번호가 서로 달라요. 확인 칸을 다시 입력해 주세요.')
+    return
+  }
+  busy.value = true
+  try {
+    const credentials = { email: email.value.trim(), password: password.value }
+    if (signup) {
+      await authRequest('/members', { method: 'POST', body: credentials })
+      busy.value = false
+      await switchMode('login', '가입했어요. 이메일과 비밀번호로 로그인해 주세요.')
+    } else {
+      member.value = await authRequest('/sessions', { method: 'POST', body: credentials })
+      storeRememberedEmail(remember.value, member.value.email)
+      password.value = ''
+      confirmation.value = ''
+      await nextTick()
+      title.value?.focus()
+    }
+  } catch (e) {
+    busy.value = false
+    const field = signup && { INVALID_EMAIL: 'email', DUPLICATE_EMAIL: 'email', INVALID_PASSWORD: 'password' }[e.code]
+    if (field) await fieldError(field, authMessage(e))
+    else error.value = authMessage(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function logout() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await authRequest('/sessions/current', { method: 'DELETE' })
+    await returnToLogin('로그아웃했어요.')
+  } catch (e) {
+    error.value = authMessage(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function setRemember(event) {
+  remember.value = event.target.checked
+  if (!remember.value) storeRememberedEmail(false, '')
+}
+
+function resetSocialLink() {
+  socialLink.value = ''
+  socialPassword.value = ''
+  socialTrigger.value = null
+  socialMessage.value = ''
+}
+
+async function returnToLogin(message) {
+  member.value = null
+  email.value = remember.value ? readRememberedEmail() : ''
+  await changeView(false)
+  busy.value = false
+  await switchMode('login', message)
+}
+
+async function changeView(open) {
+  resetSocialLink()
+  changeOpen.value = open
+  hideRevision.value++
+  currentPassword.value = ''
+  password.value = ''
+  confirmation.value = ''
+  clearError()
+  await nextTick()
+  if (open) currentField.value?.focus()
+  else title.value?.focus()
+}
+
+async function changePassword() {
+  if (busy.value) return
+  clearError()
+  hideRevision.value++
+  if (!validPassword(password.value)) {
+    await fieldError('password', '새 비밀번호는 8~128자이며 영문과 숫자가 각각 필요해요.')
+    return
+  }
+  if (password.value !== confirmation.value) {
+    await fieldError('confirmation', '새 비밀번호가 서로 달라요.')
+    return
+  }
+  busy.value = true
+  try {
+    await authRequest('/members/me/password', { method: 'PATCH',
+      body: { currentPassword: currentPassword.value, newPassword: password.value } })
+    await returnToLogin('비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.')
+  } catch (e) {
+    busy.value = false
+    if (e.status === 401) {
+      await returnToLogin('로그인 시간이 만료됐어요. 다시 로그인해 주세요.')
+    } else if (e.code === 'WRONG_CURRENT_PASSWORD') await fieldError('current', authMessage(e))
+    else if (e.code === 'SAME_PASSWORD' || e.code === 'INVALID_PASSWORD') await fieldError('password', authMessage(e))
+    else error.value = authMessage(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function refreshSocialStatus() {
+  socialStatus.value = 'loading'
+  socialAvailability.value = {}
+  try {
+    socialAvailability.value = await providerStatus()
+    socialStatus.value = 'ready'
+  } catch {
+    socialStatus.value = 'error'
+  }
+}
+
+async function openSocialLink(provider, trigger) {
+  resetSocialLink()
+  socialTrigger.value = trigger
+  socialLink.value = provider
+  socialPassword.value = ''
+  hideRevision.value++
+  await nextTick()
+  socialPasswordField.value?.focus()
+}
+
+async function closeSocialLink() {
+  const trigger = socialTrigger.value
+  resetSocialLink()
+  await nextTick()
+  trigger?.focus()
+}
+
+async function showSocialOutcome(restoration) {
+  const unavailable = '소셜 로그인·연결 결과를 확인하지 못했어요. 다시 시도해 주세요.'
+  try {
+    const outcome = await readSocialOutcome(); await restoration
+    socialMessage.value = socialMessages[sessionCheckedSocialOutcome(outcome, member.value)] ?? unavailable
+  } catch {
+    socialMessage.value = unavailable
+  }
+}
+
+async function socialStart(provider, mode) {
+  if (busy.value || !socialAvailability.value[provider]) return
+  busy.value = true
+  socialMessage.value = ''
+  hideRevision.value++
+  try {
+    const next = await beginSocial(provider, mode, socialPassword.value)
+    socialPassword.value = ''
+    window.location.assign(next)
+  } catch (e) {
+    if (mode === 'link' && e?.status === 401) {
+      await returnToLogin('로그인 시간이 만료됐어요. 다시 로그인해 주세요.')
+    } else {
+      socialMessage.value = e?.code === 'WRONG_CURRENT_PASSWORD' ? '현재 비밀번호를 확인해 주세요.'
+        : '소셜 연결을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => {
+  const restoration = resetOpen.value ? Promise.resolve() : restore()
+  if (resetOpen.value) nextTick(() => resetForm.value?.focus())
+  if (diagnostic) return
+  refreshSocialStatus()
+  const url = new URL(window.location.href)
+  const result = url.searchParams.get('social')
+  if (result === 'return') showSocialOutcome(restoration)
+  if (result !== null) {
+    url.searchParams.delete('social')
+    window.history.replaceState(null, '', url)
+  }
 })
-
-async function refresh() {
-  state.value = 'checking'
-  state.value = await checkHealth()
-  lastCheck.value = new Date().toLocaleTimeString('ko-KR')
-}
-
-onMounted(refresh)
 </script>
 
 <template>
-  <main>
-    <header>
-      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="10" fill="currentColor" />
-        <path d="M7 14v4m4-8v12m5-16v20m5-16v12m4-8v4" stroke="#d9ffac" stroke-width="2.4" stroke-linecap="round" />
-      </svg>
-      진상규명
-      <span>로컬 개발 환경</span>
+  <HealthStatus v-if="diagnostic" />
+  <div v-else class="shell">
+    <a class="skip" href="#main-content">본문으로 바로가기</a>
+    <header class="shell-header">
+      <a href="/" class="brand">
+        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+          <rect width="40" height="40" rx="14" fill="#163d34" />
+          <path d="M10 18v4m5-9v14m5-18v22m5-18v14m5-9v4" stroke="#cbf197" stroke-width="2.2" stroke-linecap="round" />
+        </svg>
+        <span>진상규명</span>
+      </a>
+      <button v-if="member" type="button" class="shell-link" :disabled="busy" @click="logout">로그아웃</button>
+      <a v-else class="shell-link" href="/?view=health">연결 상태</a>
     </header>
-    <section role="status">
-      <h1>{{ messages[state][0] }}</h1>
-      <p>{{ messages[state][1] }}</p>
-    </section>
-    <ul>
-      <li v-for="[service, description, status] in services" :key="service">
-        <div><strong>{{ service }}</strong><small>{{ description }}</small></div>
-        <span :class="{ ok: ['실행 중', '연결됨'].includes(status), error: ['응답 오류', '점검 필요'].includes(status) }">
-          {{ status }}
-        </span>
-      </li>
-    </ul>
-    <footer>
-      <small>{{ lastCheck ? '마지막 확인 ' + lastCheck : '최초 연결 중' }}</small>
-      <button type="button" :disabled="state === 'checking'" @click="refresh">다시 확인</button>
+
+    <main id="main-content" class="shell-main" tabindex="-1">
+      <p v-if="socialMessage" role="status" class="notice">{{ socialMessage }}</p>
+      <PasswordReset v-if="resetOpen" ref="resetForm" :token="resetToken"
+        @cancel="closeReset()" @completed="closeReset(true)" />
+      <section v-else-if="state === 'loading'" class="shell-card" aria-busy="true">
+        <h1>로그인 상태를 확인하고 있어요</h1>
+      </section>
+      <section v-else-if="state === 'unavailable'" class="shell-card">
+        <h1>서버 연결을 확인해 주세요</h1>
+        <p role="alert">{{ error }}</p>
+        <button type="button" class="primary" @click="restore">다시 확인</button>
+      </section>
+      <section v-else-if="member && changeOpen" class="shell-card home-card">
+        <h1>비밀번호 변경</h1>
+        <p>현재 비밀번호를 확인한 뒤 변경합니다. 변경하면 다시 로그인해야 해요.</p>
+        <p v-if="error" id="change-error" role="alert" class="alert">{{ error }}</p>
+        <form class="auth-form" :aria-busy="busy" @submit.prevent="changePassword">
+          <label for="change-current">현재 비밀번호</label>
+          <PasswordField id="change-current" toggle-label="현재 비밀번호 표시" ref="currentField" v-model="currentPassword" autocomplete="current-password"
+            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'current'"
+            :describedby="errorField === 'current' ? 'change-error' : undefined" @edit="onEdit('current')" />
+          <label for="change-new">새 비밀번호</label>
+          <PasswordField id="change-new" toggle-label="새 비밀번호 표시" ref="passwordField" v-model="password" autocomplete="new-password"
+            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'password'"
+            :describedby="errorField === 'password' ? 'change-error' : undefined" @edit="onEdit('password')" />
+          <label for="change-confirmation">새 비밀번호 확인</label>
+          <PasswordField id="change-confirmation" toggle-label="새 비밀번호 확인 표시" ref="confirmationField" v-model="confirmation" autocomplete="new-password"
+            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'confirmation'"
+            :describedby="errorField === 'confirmation' ? 'change-error' : undefined" @edit="onEdit('confirmation')" />
+          <button class="primary" type="submit" :disabled="busy">{{ busy ? '변경 중…' : '비밀번호 변경' }}</button>
+        </form>
+        <button class="inline-link" type="button" :disabled="busy" @click="changeView(false)">홈으로 돌아가기</button>
+      </section>
+      <section v-else-if="member" class="shell-card home-card">
+        <span class="eyebrow">나의 공간</span>
+        <h1 ref="title" tabindex="-1">상황을 차분히 돌아볼 수 있도록</h1>
+        <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
+        <div v-if="error" role="alert" class="alert">{{ error }}</div>
+        <div v-if="member.email" class="social-note">
+          <strong>소셜 계정 연결</strong>
+          <small>기존 이메일 계정에 소셜 계정을 직접 연결할 수 있어요.</small>
+          <div class="account-links">
+            <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
+              :disabled="busy || !socialAvailability[provider]"
+              @click="openSocialLink(provider, $event.currentTarget)">{{ label }} 연결</button>
+          </div>
+          <small v-if="socialStatus === 'ready' && !socialConfigured">외부 제공자 설정이 없어 연결할 수 없어요.</small>
+          <small v-if="socialStatus === 'loading'" role="status">소셜 제공자 상태를 확인하고 있어요.</small>
+          <div v-if="socialStatus === 'error'">
+            <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
+            <button class="inline-link" type="button" @click="refreshSocialStatus">제공자 상태 다시 확인</button>
+          </div>
+          <form v-if="socialLink" class="auth-form" @submit.prevent="socialStart(socialLink, 'link')">
+            <label for="link-password">{{ providers[socialLink] }} 연결을 위한 현재 비밀번호</label>
+            <PasswordField id="link-password" toggle-label="소셜 연결용 현재 비밀번호 표시" ref="socialPasswordField" v-model="socialPassword" autocomplete="current-password"
+              :revision="hideRevision" :disabled="busy" />
+            <button type="submit" :disabled="busy">{{ providers[socialLink] }} 연결 계속하기</button>
+            <button type="button" class="inline-link" :disabled="busy"
+              @click="closeSocialLink">취소</button>
+          </form>
+        </div>
+        <div class="account-links">
+          <button v-if="member.email" class="inline-link" type="button" :disabled="busy" @click="changeView(true)">비밀번호 변경</button>
+          <a href="/?view=health" class="inline-link">개발 환경 연결 상태</a>
+        </div>
+      </section>
+      <div v-else class="auth-layout">
+        <section class="intro">
+          <span class="eyebrow">대화 대응 도우미</span>
+          <h2>어려웠던 대화를<br />다시 정리할 때</h2>
+          <p>대화가 끝난 뒤 상황을 돌아보고 다음에 어떻게 대응할지 정리하는 공간이에요.</p>
+        </section>
+        <section class="shell-card">
+          <h1>{{ heading }}</h1>
+          <p>{{ mode === 'signup' ? '이메일과 비밀번호만 필요해요.' : '이메일로 로그인해 주세요.' }}</p>
+          <p v-if="notice" role="status" class="notice">{{ notice }}</p>
+          <p v-if="error" id="auth-error" role="alert" class="alert">{{ error }}</p>
+          <form class="auth-form" :aria-busy="busy" @submit.prevent="submit">
+            <label for="email">이메일</label>
+            <input id="email" ref="emailField" v-model="email" type="email" inputmode="email"
+              autocomplete="username" maxlength="254" required :disabled="busy" placeholder="name@example.com"
+              :aria-invalid="errorField === 'email' ? 'true' : undefined"
+              :aria-describedby="errorField === 'email' ? 'auth-error' : undefined" @input="onEdit('email')" />
+            <label for="password">비밀번호</label>
+            <PasswordField id="password" toggle-label="비밀번호 표시" ref="passwordField" v-model="password"
+              :revision="hideRevision" :disabled="busy" :invalid="errorField === 'password'"
+              :describedby="mode === 'signup' ? (errorField === 'password' ? 'password-help auth-error' : 'password-help') : undefined"
+              :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" @edit="onEdit('password')" />
+            <template v-if="mode === 'signup'">
+              <small id="password-help">8~128자, 영문과 숫자 각 1개 이상</small>
+              <label for="confirmation">비밀번호 확인</label>
+              <PasswordField id="confirmation" toggle-label="비밀번호 확인 표시" ref="confirmationField" v-model="confirmation" autocomplete="new-password"
+                :revision="hideRevision" :disabled="busy" :invalid="errorField === 'confirmation'"
+                :describedby="errorField === 'confirmation' ? 'auth-error' : undefined" @edit="onEdit('confirmation')" />
+            </template>
+            <div v-else class="remember-row">
+              <input id="remember-email" type="checkbox" :checked="remember" :disabled="busy" @change="setRemember" />
+              <label for="remember-email">이 기기에서 이메일 기억하기</label>
+            </div>
+            <button class="primary" type="submit" :disabled="busy">
+              {{ busy ? '확인 중…' : mode === 'signup' ? '가입하기' : '로그인' }}
+            </button>
+          </form>
+          <div class="social-note">
+            <strong>소셜 계정으로 시작하기</strong>
+            <small>처음이면 가입하고, 이미 사용한 계정이면 바로 로그인해요.</small>
+            <small>기존 이메일 계정과 연결하려면 먼저 이메일로 로그인해 주세요.</small>
+            <div class="account-links">
+              <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
+                :disabled="busy || !socialAvailability[provider]" @click="socialStart(provider, 'login')">
+                {{ label }}로 계속하기
+              </button>
+            </div>
+            <small v-if="socialStatus === 'ready' && !socialConfigured">외부 로그인 설정이 없어 이메일 로그인을 사용해 주세요.</small>
+          <small v-if="socialStatus === 'loading'" role="status">소셜 제공자 상태를 확인하고 있어요.</small>
+          <div v-if="socialStatus === 'error'">
+            <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
+            <button class="inline-link" type="button" @click="refreshSocialStatus">제공자 상태 다시 확인</button>
+          </div>
+          </div>
+          <div class="account-links">
+          <button v-if="mode === 'login'" type="button" class="inline-link" :disabled="busy"
+            @click="openReset">비밀번호를 잊으셨나요?</button>
+          <button type="button" class="inline-link" :disabled="busy"
+            @click="switchMode(mode === 'signup' ? 'login' : 'signup')">
+            {{ mode === 'signup' ? '이미 계정이 있어요' : '처음이신가요? 회원가입' }}
+          </button>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer class="shell-footer">
+      <span>진상규명</span><small>개발 미리보기 · 실제 음성이나 개인정보는 입력하지 마세요.</small>
     </footer>
-  </main>
+  </div>
 </template>
+
+<style scoped src="./shell.css"></style>
