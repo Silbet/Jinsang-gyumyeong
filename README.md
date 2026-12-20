@@ -4,7 +4,9 @@
 
 **Vue 3 → Spring Boot REST → MySQL** 연결을 확인하는 개발용 시작점입니다.
 
-현재 구현 범위는 연결 점검, JPA 저장 기반과 내부 기록 검색, [로컬 가입·로그인 및 공통 화면 검토본](docs/auth-local.md)입니다. V2가 팀 ERD의 9개 테이블 구조를 만들지만 녹음·업로드·분석·대화 기능과 API는 아직 구현하지 않았습니다. 실제 기능을 개발할 때도 [D-001](docs/planning/decisions.md#d-001)과 [D-003](docs/planning/decisions.md#d-003)에 따라 사용자의 명시적 외부 STT 동의 전에는 서버·외부로 음성을 전송하지 않으며, 전사 저장 직후 외부 삭제를 호출하고 수동 개인정보 가림 검토를 마친 대본(`REVIEWED`)만 판단 LLM으로 전달합니다.
+[휴대폰 실행과 검증 절차](docs/mobile-recording.md) · [회원과 로그인](docs/auth-local.md) · [기록 상세 API](docs/record-detail-local.md)
+
+이메일로 가입하고 로그인하면 녹음, 내 기록, 계정 화면을 사용할 수 있습니다. 녹음 후 기기에 저장하거나 폐기할 수 있고, 동의한 경우에만 서버에 원본을 보관하고 AssemblyAI로 전송합니다. 화자와 대본을 검토하고 개인정보를 직접 가린 뒤 분석하면 같은 화면에서 결과와 근거를 볼 수 있습니다. 외부 연동 설정이 없으면 해당 단계에서 멈추며 예시 결과를 대신 표시하지 않습니다.
 
 ## 처음 실행하기 · Windows PowerShell
 
@@ -71,7 +73,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 | Vue 3.5.47 · Vite 8.4.4 | `frontend/`에서 상대 경로 `/api` 사용. 개발 5173, 빌드 미리보기 4173 모두 8080으로 프록시합니다. 브라우저에 DB 비밀번호를 전달하지 않습니다. |
 | Spring Boot 3.5.16 | `backend/`에서 Java 17 대상으로 컴파일합니다. 로컬 서버는 127.0.0.1:8080에만 연결합니다. Maven Wrapper 3.3.4가 Maven 3.9.16의 SHA-256을 확인합니다. |
 | MySQL 8.4 | 127.0.0.1:3307 → 컨테이너 3306, DB `jinsang_dev`, 앱 계정 `jinsang_app`, UTF-8 4바이트(`utf8mb4`), 연결 시간대 UTC입니다. 관리자 비밀번호는 앱 로그인에 쓰지 않습니다. |
-| DB 변경 | Flyway는 `backend/src/main/resources/db/migration/`의 공용 V1과 `backend/src/main/resources/db/mysql/`의 MySQL 전용 V2를 적용합니다. 적용된 V1·V2는 수정하지 말고, 다음 변경은 용도에 맞는 경로에 `V3__설명.sql`로 추가합니다. 두 경로에서 버전 번호를 중복 사용하지 않습니다. |
+| DB 변경 | 공용 V1과 MySQL용 V2~V7을 순서대로 적용합니다. 기존 버전은 그대로 두고 후속 변경을 V8 이상으로 추가하세요. |
 
 - `GET /api/v1/health`는 단순 접속이 아니라 V1이 만든 `app_health_probe`의 한글·4바이트 문자를 직접 읽습니다. 정상은 HTTP 200 `{"status":"UP","database":"UP"}`입니다. 실행 중 DB가 끊기거나 값이 손상되면 HTTP 503 `{"status":"DOWN","database":"DOWN"}`입니다. 시작할 때 DB가 없으면 서버 자체가 시작되지 않을 수 있습니다.
 - 과제 필수는 Spring Boot REST와 Vue입니다. 이 프로젝트는 쓰기·엔티티에 Spring Data JPA를, 내부 「내 분석 기록 검색」 한 건에 MyBatis 3.0.5를 사용합니다. 연결 점검은 기존 Spring JDBC를 유지합니다. MySQL 운영 선정·인증·배포를 확정한 것은 아닙니다.
@@ -79,11 +81,11 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 ## JPA + MyBatis의 경계
 
-- [FR-029·030](docs/planning/history-chat.md#fr-029)과 [NFR-003](docs/planning/quality.md#nfr-003)의 기반만 구현했습니다. 로컬 가입·로그인과 상태 점검을 제외한 녹음·업로드·분석·기록 UI/API는 아직 없습니다. 향후 서버 인증으로 확인한 회원 번호를 내부 `HistorySearchService`에 전달해야 하며, 요청 본문·URL·커서의 회원 번호를 신뢰해서는 안 됩니다.
+- [FR-029·030](docs/planning/history-chat.md#fr-029)과 [NFR-003](docs/planning/quality.md#nfr-003)에 따라 세션의 활성 회원으로 기록을 조회합니다. 목록은 MyBatis, 대본·화자 검토는 JPA, 원본과 분석 결과의 원자적 저장은 Spring JDBC로 구현합니다.
 - JPA 저장소는 `analysis_session`의 관리 엔티티를 저장합니다. MyBatis는 조회 SQL 한 개입니다. 같은 DataSource와 JPA 트랜잭션을 공유합니다. 같은 트랜잭션에서 MyBatis 조회 전 JPA 변경을 읽어야 한다면 먼저 flush하세요.
 - 시간 범위는 저장 시각 UTC 기준 **이상 / 미만**이며 날짜·상태·최종 판정 필터는 선택입니다. 페이지 크기는 1~100이고 저장 시각, ID를 내림차순으로 사용합니다. 커서는 같은 회원과 검색 조건에서만 재사용합니다.
 - 삭제 중인 기록·회원과 미저장 건을 제외하고, 원본이 삭제 중이거나 없으면 보유 여부만 `false`로 반환합니다. 최종 판정은 완료 건의 FINAL 결과만 표시합니다. `LIMIT_REACHED`는 판정 없이 `NEEDS_INFO`로 읽습니다. 원본·대본·텍스트·파일 경로는 조회 대상이 아닙니다.
-- V1은 그대로 두고, MySQL 전용 V2는 팀 ERD v0.8의 신규 테이블과 제약을 **DDL만** 적용합니다. V1만 있던 로컬 DB에는 재시작 시 신규 도메인 테이블만 추가됩니다. 수동으로 만든 같은 이름의 테이블이나 실제 데이터가 이미 있다면 실행 전에 상태를 확인하세요. Hibernate는 테이블을 자동 수정하지 않고 매핑을 검증합니다. 기존 볼륨을 삭제하지 마세요.
+- V2는 팀 ERD의 기본 테이블, V3~V5는 인증, V6는 전사·검토 상태, V7은 비공개 녹음 저장 테이블을 추가합니다. Hibernate는 매핑만 검증합니다. 수동으로 만든 같은 이름의 테이블이 있으면 시작 전에 확인하고 기존 볼륨은 보존하세요.
 
 ### DB 통합 테스트
 
@@ -91,7 +93,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 ### GitHub Actions 검증
 
-개발 코드가 바뀐 main 대상 PR과 main 푸시에서는 백엔드 시작 보호·H2 검증과 프런트엔드 테스트·빌드를 실행합니다. 별도 MySQL 작업은 임시 8.4.13 서비스를 띄우고, 무작위 호스트 포트와 테스트 DB `jinsang_it` 전용 계정만 사용합니다. 저장소 비밀값이나 로컬 `.env`는 가져오지 않습니다. MySQL 테스트가 6건 미만 실행되거나 한 건이라도 건너뛰면 해당 작업은 실패합니다. 로컬 검증 결과와 Actions 결과는 구분해 확인하세요.
+개발 코드가 바뀐 main 대상 PR과 main 푸시에서 백엔드·H2와 프론트엔드 테스트·빌드를 실행합니다. MySQL 작업은 임시 8.4.13 서비스에 Flyway V1~V7을 적용합니다. 전용 계정과 무작위 호스트 포트로 격리한 통합 테스트, HTTPS 모바일 Chrome 녹음 테스트가 모두 실행돼야 성공합니다. 실제 회원 정보, 저장소 비밀값, 로컬 설정은 사용하지 않습니다.
 
 ## 문제가 생기면
 

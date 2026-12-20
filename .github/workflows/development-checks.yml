@@ -158,3 +158,25 @@ jobs:
           path: ${{ runner.temp }}/screens/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Start the ordinary local application and check Vite, Spring and Compose
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test ! -e .env
+          node scripts/init.mjs
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 240 db
+          (cd backend && exec java -jar target/jinsang-api-0.0.1-SNAPSHOT.jar) > "$RUNNER_TEMP/server.log" 2>&1 &
+          api_pid=$!
+          (cd frontend && exec node node_modules/vite/bin/vite.js) > "$RUNNER_TEMP/vite.log" 2>&1 &
+          vue_pid=$!
+          trap 'kill "$api_pid" "$vue_pid" 2>/dev/null || true; docker compose stop db' EXIT
+          for attempt in {1..60}; do
+            if curl --fail --silent -o /dev/null http://127.0.0.1:5173/api/v1/health; then break; fi
+            if ! kill -0 "$api_pid" || ! kill -0 "$vue_pid"; then
+              grep -E '^(Caused by:|Description:|Action:)' "$RUNNER_TEMP/server.log" | tail -6
+              exit 1
+            fi
+            sleep 1
+          done
+          node scripts/smoke.mjs

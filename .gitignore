@@ -15,3 +15,9 @@ backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/coverage/
+# Dev HTTPS keys and certificates
+*.pem
+*.p12
+*.pfx
+*.key
+*.crt
