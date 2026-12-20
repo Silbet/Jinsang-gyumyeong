@@ -1,5 +1,8 @@
 package com.jinsang.history;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jinsang.analysis.Judgment;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -19,7 +22,8 @@ class RecordDetailService {
                    EXISTS (SELECT 1 FROM audio_asset a WHERE a.session_id = s.id AND a.status = 'ACTIVE') AS has_audio,
                    t.version_no, t.user_speaker, t.employee_speaker, t.context_redacted, t.confirmed_at,
                    u.id AS turn_id, u.seq_no, u.speaker, u.redacted_text, u.origin, u.mask_mode, u.start_ms, u.end_ms,
-                   r.id AS result_id, r.verdict, r.employee_level, r.customer_level, r.summary, r.empathy_text
+                   r.id AS result_id, r.verdict, r.employee_level, r.customer_level, r.summary, r.empathy_text,
+                   r.prompt_version, r.assessments_json, r.response_json, d.missing_context_json
               FROM analysis_session s
               JOIN app_user m ON m.id = s.owner_id AND m.status = 'ACTIVE'
               LEFT JOIN analysis_result r
@@ -29,6 +33,9 @@ class RecordDetailService {
                 ON t.session_id = s.id AND t.mask_state = 'REVIEWED' AND t.confirmed_at IS NOT NULL
                AND ((s.status = 'COMPLETED' AND t.id = r.revision_id)
                  OR (s.status <> 'COMPLETED' AND t.version_no = s.current_version))
+              LEFT JOIN analysis_result d
+                ON s.status IN ('NEEDS_INFO','LIMIT_REACHED') AND d.revision_id = t.id
+               AND d.session_id = s.id AND d.status = 'SUCCEEDED' AND d.disposition = 'DEFERRED'
               LEFT JOIN utterance u ON u.revision_id = t.id AND u.review_status = 'CONFIRMED'
              WHERE s.owner_id = ? AND s.id = ? AND s.saved_at IS NOT NULL
                AND s.status NOT IN ('RECEIVING', 'DELETING')
@@ -37,7 +44,10 @@ class RecordDetailService {
 
     private final JdbcTemplate jdbc;
 
-    RecordDetailService(JdbcTemplate jdbc) {
+    private final ObjectMapper json;
+
+    RecordDetailService(JdbcTemplate jdbc, ObjectMapper json) {
+        this.json = json;
         this.jdbc = jdbc;
     }
 
@@ -57,9 +67,13 @@ class RecordDetailService {
             String employee = rows.getString("employee_speaker");
             String context = rows.getString("context_redacted");
             Instant confirmedAt = instant(rows, "confirmed_at");
+            boolean current = "review-v1".equals(rows.getString("prompt_version"));
+            var missing = read(rows.getString("missing_context_json"), Judgment.Missing.class);
             Result result = rows.getObject("result_id") == null ? null : new Result(
                     rows.getString("verdict"), rows.getString("employee_level"), rows.getString("customer_level"),
-                    rows.getString("summary"), rows.getString("empathy_text"));
+                    rows.getString("summary"), rows.getString("empathy_text"),
+                    current ? List.of(read(rows.getString("assessments_json"), Judgment.Finding[].class)) : List.of(),
+                    current ? read(rows.getString("response_json"), Judgment.Response.class) : null);
 
             List<Turn> turns = new ArrayList<>();
             do {
@@ -75,8 +89,17 @@ class RecordDetailService {
             }
             Transcript transcript = version == null ? null
                     : new Transcript(version, self, employee, context, confirmedAt, List.copyOf(turns));
-            return Optional.of(new Detail(id, status, recordedAt, savedAt, hasAudio, transcript, result));
+            return Optional.of(new Detail(id, status, recordedAt, savedAt, hasAudio, transcript, result, missing));
         }, ownerId, recordId);
+    }
+
+    private <T> T read(String raw, Class<T> type) {
+        if (raw == null) return null;
+        try {
+            return json.readValue(raw, type);
+        } catch (JsonProcessingException ex) {
+            throw new ResultNotReady();
+        }
     }
 
     private static Status status(String stored) {
@@ -93,7 +116,7 @@ class RecordDetailService {
     }
 
     record Detail(long recordId, Status status, Instant recordedAt, Instant savedAt, boolean hasAudio,
-                  Transcript transcript, Result result) {}
+                  Transcript transcript, Result result, Judgment.Missing missing) {}
 
     record Transcript(int version, String userSpeaker, String employeeSpeaker, String contextRedacted,
                       Instant confirmedAt, List<Turn> turns) {}
@@ -101,7 +124,8 @@ class RecordDetailService {
     record Turn(long turnId, int seqNo, String speaker, String redactedText, String origin, String maskMode,
                 Integer startMs, Integer endMs) {}
 
-    record Result(String verdict, String employeeLevel, String customerLevel, String summary, String empathy) {}
+    record Result(String verdict, String employeeLevel, String customerLevel, String summary, String empathy,
+                  List<Judgment.Finding> findings, Judgment.Response response) {}
 
     static final class ResultNotReady extends RuntimeException {}
 }

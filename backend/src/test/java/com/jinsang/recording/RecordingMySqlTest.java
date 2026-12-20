@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jinsang.analysis.Judgment;
+import com.jinsang.analysis.JudgmentClient;
 import com.jinsang.testing.IsolatedTestDatabase;
 import com.jinsang.transcript.Speaker;
 import com.jinsang.transcript.stt.SttClient;
@@ -50,6 +52,7 @@ class RecordingMySqlTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @MockitoBean SttClient stt;
+    @MockitoBean JudgmentClient judgments;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -98,6 +101,33 @@ class RecordingMySqlTest {
     }
 
     @Test
+    void distinguishesInvalidEvidenceFromDeferredJudgmentAndKeepsAudio() throws Exception {
+        var owner = login();
+        String body = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "가상 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "가상 안내", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW)).andExpect(status().isOk());
+        when(judgments.evaluate(any())).thenReturn(
+                new Judgment("READY", List.of(), "근거 없음", "가상", "가상", "가상", null, null),
+                new Judgment("NEEDS_INFO", null, null, null, null, null, "앞부분 누락", List.of("어떤 절차였나요?")));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")).andExpect(status().isBadGateway());
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.result").isEmpty()).andExpect(jsonPath("$.hasAudio").value(true));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")).andExpect(status().isOk());
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.result").isEmpty()).andExpect(jsonPath("$.missing.reason").value("앞부분 누락"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?", Integer.class, id))
+                .isEqualTo(1);
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
     void savesOnceAndRestoresAnOwnersReviewedConversation() throws Exception {
         var owner = login();
         var other = login();
@@ -129,6 +159,9 @@ class RecordingMySqlTest {
         mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("PENDING_REVIEW"))
                 .andExpect(jsonPath("$.transcript").isEmpty());
         mvc.perform(delete(path + "/audio").session(owner).header(HEADER, "1")).andExpect(status().isConflict());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REVIEW_REQUIRED"));
+        org.mockito.Mockito.verifyNoInteractions(judgments);
         for (int i = 0; i < 2; i++) {
             mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
                     .contentType("application/json").content(REVIEW)).andExpect(status().isOk())
@@ -138,9 +171,31 @@ class RecordingMySqlTest {
                 .contentType("application/json").content(REVIEW.replace("[가림]","후속 수정")))
                 .andExpect(status().isConflict());
         mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(1));
+        when(judgments.evaluate(any())).thenAnswer(call -> {
+            JudgmentClient.Conversation input = call.getArgument(0);
+            assertThat(input.turns().get(0).text()).isEqualTo("[가림]으로 접수했어요.");
+            assertThat(input.userRole()).isEqualTo("CUSTOMER");
+            var findings = input.turns().stream().map(line -> new Judgment.Finding(line.role(), Judgment.Level.NONE,
+                    null, List.of(line.id()), "통상적인 절차", null, null)).toList();
+            return new Judgment("READY", findings, "접수 확인", "수고했어요.", "확인하기", "확인했어요.", null, null);
+        });
+        mvc.perform(post(path + "/analyses").session(other).header(HEADER, "1")).andExpect(status().isNotFound());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        }
+        verify(judgments).evaluate(any());
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.result.verdict").value("NEITHER"))
+                .andExpect(jsonPath("$.result.findings.length()").value(2))
+                .andExpect(jsonPath("$.result.response.example").value("확인했어요."));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM analysis_evidence e JOIN analysis_result r ON r.id=e.result_id
+                WHERE r.session_id=?
+                """, Integer.class, id)).isEqualTo(2);
         mvc.perform(delete(path + "/audio").session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
         mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isNotFound());
         mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.hasAudio").value(false))
+                .andExpect(jsonPath("$.result.summary").value("접수 확인"))
                 .andExpect(jsonPath("$.transcript.turns[0].redactedText").value("[가림]으로 접수했어요."));
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
         mvc.perform(get(path).session(owner)).andExpect(status().isNotFound());

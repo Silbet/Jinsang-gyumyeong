@@ -56,7 +56,9 @@ class RecordDetailH2Test {
                 + "start_ms INT, end_ms INT, review_status VARCHAR(16))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_result (id BIGINT PRIMARY KEY, revision_id BIGINT, "
                 + "final_session_id BIGINT UNIQUE, status VARCHAR(16), disposition VARCHAR(16), verdict VARCHAR(8), "
-                + "employee_level VARCHAR(8), customer_level VARCHAR(8), summary VARCHAR(500), empathy_text TEXT)");
+                + "employee_level VARCHAR(8), customer_level VARCHAR(8), summary VARCHAR(500), empathy_text TEXT, "
+                + "session_id BIGINT, prompt_version VARCHAR(32), assessments_json TEXT, response_json TEXT, "
+                + "missing_context_json TEXT)");
         for (String table : new String[] {"analysis_result", "utterance", "transcript_revision", "audio_asset",
                 "analysis_session", "app_user"}) {
             jdbc.update("DELETE FROM " + table);
@@ -92,7 +94,7 @@ class RecordDetailH2Test {
                 """);
         jdbc.update("""
                 INSERT INTO analysis_result VALUES
-                    (120, 11, 100, 'SUCCEEDED', 'FINAL', 'NEITHER', 'NONE', 'MILD', '가상 판정', '가상 공감')
+                    (120, 11, 100, 'SUCCEEDED', 'FINAL', 'NEITHER', 'NONE', 'MILD', '가상 판정', '가상 공감', 100, NULL, NULL, NULL, NULL)
                 """);
     }
 
