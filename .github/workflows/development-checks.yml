@@ -138,6 +138,12 @@ jobs:
           JG_MYSQL_IT_PASSWORD: jinsang_ci_password
           JG_BROWSER_IT: 'true'
         run: |
+          if ! fc-list :lang=ko | grep -q .; then
+            mkdir -p "$HOME/.local/share/fonts"
+            (cd "$RUNNER_TEMP" && apt-get download fonts-noto-cjk && dpkg-deb -x fonts-noto-cjk*.deb fonts \
+              && cp fonts/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc "$HOME/.local/share/fonts/") || echo "Use runner fonts"
+          fi
+          export JG_QA_SCREENS="$RUNNER_TEMP/screens"
           export JG_TEST_TLS="$RUNNER_TEMP/tls"
           export JG_CHROME="$(command -v google-chrome)"
           export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
@@ -145,3 +151,10 @@ jobs:
             -Djavax.net.ssl.trustStorePassword=changeit test
           grep -q 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0' \
             target/surefire-reports/com.jinsang.recording.MobileFlowMySqlTest.txt
+      - name: Save synthetic mobile screens
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mobile-screens
+          path: ${{ runner.temp }}/screens/*.png
+          if-no-files-found: error
+          retention-days: 7

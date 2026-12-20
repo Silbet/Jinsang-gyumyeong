@@ -80,6 +80,11 @@ async function main() {
     const p = await context.newPage()
     p.setDefaultTimeout(12000)
     const failures = [], requests = []
+    const shot = async name => {
+      if (process.env.JG_QA_SCREENS) {
+        await p.screenshot({ fullPage: true, path: process.env.JG_QA_SCREENS + '/' + name + '.png' })
+      }
+    }
     p.on('pageerror', e => failures.push(e.message))
     p.on('request', r => {
       if (r.url().startsWith(base + '/api/v1/records')) requests.push(r.method() + ' ' + new URL(r.url()).pathname)
@@ -98,6 +103,8 @@ async function main() {
       await button('녹음 시작').waitFor()
     }
     await p.goto(base)
+    await button('로그인').waitFor()
+    await shot('01-login')
     await button('처음이신가요? 회원가입').click()
     await p.locator('#email').fill(credentials.email)
     await p.locator('#password').fill(credentials.password)
@@ -109,6 +116,35 @@ async function main() {
     await button('녹음 시작').waitFor()
     await fits()
     console.log('PASS signup, login, persisted session')
+    await shot('02-ready')
+    await p.setViewportSize({ width: 320, height: 640 })
+    await fits()
+    await p.setViewportSize({ width: 390, height: 844 })
+    await p.evaluate(() => {
+      const device = navigator.mediaDevices
+      const original = device.getUserMedia.bind(device)
+      device.getUserMedia = () => {
+        device.getUserMedia = original
+        return Promise.reject(new DOMException('Test', 'NotAllowedError'))
+      }
+    })
+    await button('녹음 시작').click()
+    await p.getByText(/마이크 접근을 허용/).waitFor()
+    await button('녹음 시작').click()
+    await p.getByText('00:01', { exact: true }).waitFor()
+    // 마이크로 실제로 녹음하되 테스트에서만 경과 시간 계산을 상한 너머로 옮긴다.
+    await p.evaluate(() => {
+      const now = performance.now.bind(performance)
+      performance.now = () => now() + 600001
+    })
+    await p.getByText('아직 전송하지 않았어요').waitFor()
+    await p.getByText(/10:00 ·/).waitFor()
+    await p.evaluate(() => { delete performance.now })
+    await button('녹음 폐기').click()
+    await button('폐기하기').click()
+    assert.equal(requests.length, 0)
+    assert.equal(calls.length, 0)
+    console.log('PASS permission denied, simulated time limit and discard')
     await button('녹음 시작').click()
     await button('녹음 취소').click()
     await button('계속 녹음').click()
@@ -116,9 +152,11 @@ async function main() {
     await button('폐기하기').click()
     await button('녹음 시작').click()
     await p.getByText('00:01', { exact: true }).waitFor()
+    await shot('03-recording')
     await button('녹음 완료').click()
     await p.getByText('아직 전송하지 않았어요').waitFor()
     await fits()
+    await shot('04-consent')
     assert.equal(await button('전송하고 대본 만들기').isDisabled(), true)
     const download = p.waitForEvent('download')
     await p.getByText('기기에 저장').click()
@@ -127,15 +165,33 @@ async function main() {
     assert.equal(requests.length, 0)
     assert.equal(calls.length, 0)
     console.log('PASS real browser MediaRecorder, cancel, download and zero pre-consent record requests')
+    // 서버에 원본이 저장된 직후 최초 201 응답만 잃는 상황을 재현한다.
+    await p.evaluate(() => {
+      const send = window.fetch.bind(window)
+      window.fetch = async (path, options) => {
+        const response = await send(path, options)
+        if (path === '/api/v1/records' && options.method === 'POST' && response.status === 201) {
+          window.fetch = send
+          await response.arrayBuffer()
+          throw new TypeError('synthetic lost response')
+        }
+        return response
+      }
+    })
     await p.getByRole('checkbox').check()
-    await button('전송하고 대본 만들기').dblclick()
+    await button('전송하고 대본 만들기').click()
+    await button('같은 녹음 다시 전송').waitFor()
+    assert.equal(calls.length, 0)
+    await button('같은 녹음 다시 전송').dblclick()
     await p.getByLabel('직원 화자').waitFor()
     assert.deepEqual(audio, local)
     assert.deepEqual(calls, ['POST /v2/upload', 'POST /v2/transcript', 'GET /v2/transcript/synthetic',
       'DELETE /v2/transcript/synthetic'])
-    assert.equal(requests.filter(x => x === 'POST /api/v1/records').length, 1)
+    assert.equal(requests.filter(x => x === 'POST /api/v1/records').length, 2)
     await p.reload()
     await button('내 기록').click()
+    await p.locator('.entry').first().waitFor()
+    assert.equal(await p.locator('.entry').count(), 1)
     await p.locator('.entry').first().click()
     await p.getByLabel('직원 화자').selectOption('A')
     await p.getByLabel('본인 화자').selectOption('A')
@@ -145,9 +201,11 @@ async function main() {
     await fits()
     assert.equal(await button('검토 완료하고 분석하기').isDisabled(), true)
     await p.getByRole('checkbox').check()
+    await shot('05-review')
     await button('검토 완료하고 분석하기').click()
     await p.getByRole('heading', { name: '진상 없음' }).waitFor()
     await fits()
+    await shot('06-result')
     assert.equal(calls.at(-1), 'POST /v1/chat/completions')
     assert.equal(calls.length, 5)
     console.log('PASS stored original, STT and DELETE, resume, masking and verified result')
@@ -157,6 +215,10 @@ async function main() {
     await button('로그아웃').click()
     await login()
     await button('내 기록').click()
+    await p.locator('.entry').first().waitFor()
+    await shot('07-history')
+    await p.locator('.entry').first().waitFor()
+    assert.equal(await p.locator('.entry').count(), 1)
     await p.locator('.entry').first().click()
     await p.getByText('절차 확인을 주고받았어요.').waitFor()
     await button('녹음만 삭제').click()
