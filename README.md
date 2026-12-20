@@ -1,6 +1,8 @@
 # 진상규명 | 로컬 개발 환경
 
-**Vue 3 → Spring Boot REST → MySQL** 연결을 확인하는 개발용 시작점입니다. [기획 목차](docs/planning/README.md)와 [협업 규칙](AGENTS.md)은 기존 문서를 따릅니다.
+[작업별 문서 인덱스](docs/README.md) · [기획 목차](docs/planning/README.md) · [협업 규칙](AGENTS.md)
+
+**Vue 3 → Spring Boot REST → MySQL** 연결을 확인하는 개발용 시작점입니다.
 
 현재 구현 범위는 연결 점검, JPA 저장 기반과 내부 기록 검색, [로컬 가입·로그인 및 공통 화면 검토본](docs/auth-local.md)입니다. V2가 팀 ERD의 9개 테이블 구조를 만들지만 녹음·업로드·분석·대화 기능과 API는 아직 구현하지 않았습니다. 실제 기능을 개발할 때도 [D-001](docs/planning/decisions.md#d-001)에 따라 기기에서 대본과 개인정보 가림을 검토하고, 명시적으로 동의하기 전에는 음성·대본을 전송하지 않습니다.
 
