@@ -75,7 +75,7 @@ public class HistorySearchService {
         }
     }
 
-    public enum Status { STORED, PROCESSING, NEEDS_ROLE, NEEDS_INFO, COMPLETED, FAILED }
+    public enum Status { STORED, TRANSCRIBING, PENDING_REVIEW, PROCESSING, NEEDS_ROLE, NEEDS_INFO, COMPLETED, FAILED }
 
     public enum Verdict { NEITHER, EMPLOYEE, CUSTOMER, BOTH }
 

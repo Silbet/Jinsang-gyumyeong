@@ -72,33 +72,28 @@ public class AnalysisSession {
         return ownerId == memberId;
     }
 
-    public boolean canModifyTranscript() {
-        return status == State.STORED || status == State.NEEDS_ROLE || status == State.NEEDS_INFO;
+    public boolean canModifyInitialTranscript() {
+        return status == State.PENDING_REVIEW || status == State.NEEDS_ROLE;
     }
 
-    public boolean canRunInitialStt() {
-        return status == State.STORED || status == State.FAILED;
-    }
-
-    public void markTranscriptReady(int versionNo) {
+    public void markPendingReview(int versionNo) {
         if (versionNo < 1) {
             throw new IllegalArgumentException("Transcript version must be >= 1");
         }
         this.currentVersion = versionNo;
+        this.status = State.PENDING_REVIEW;
         this.errorCode = null;
-        if (this.status == State.FAILED || this.status == State.NEEDS_ROLE) {
-            this.status = State.STORED;
-        }
     }
 
-    public void recordError(String code) {
+    public void markSttFailed(String code) {
         if (code == null || code.isBlank() || code.length() > 50) {
             throw new IllegalArgumentException("Invalid error code");
         }
+        this.status = State.FAILED;
         this.errorCode = code;
     }
 
     public enum State {
-        RECEIVING, STORED, PROCESSING, NEEDS_ROLE, NEEDS_INFO, COMPLETED, FAILED, LIMIT_REACHED, DELETING
+        RECEIVING, STORED, TRANSCRIBING, PENDING_REVIEW, PROCESSING, NEEDS_ROLE, NEEDS_INFO, COMPLETED, FAILED, LIMIT_REACHED, DELETING
     }
 }
