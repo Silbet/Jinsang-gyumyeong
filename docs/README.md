@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 회원가입·로그인·탈퇴·비밀번호 | [FR-001~006](planning/account-recording.md#fr-001) | [로컬 인증 구현](auth-local.md) · [비밀번호 보호](planning/quality.md#nfr-001) |
 | 녹음 시작·상태·취소 | [FR-007~009](planning/account-recording.md#fr-007) | [모바일 호환](planning/quality.md#nfr-005) |
-| 녹음 종료·가림·전송·재시도 | [FR-010~011](planning/account-recording.md#fr-010) | [D-001 최초 전송](planning/decisions.md#d-001) · [중복 방지](planning/quality.md#nfr-006) |
-| STT·화자 구분·대본 생성 | [FR-012~014](planning/analysis.md#fr-012) | [D-001 기기 내 처리](planning/decisions.md#d-001) · [D-003 외부 모델](planning/decisions.md#d-003) · [비교 실험](planning/stt-selection.md) |
+| 녹음 종료·외부 STT 동의·수동 가림·재시도 | [FR-010~011](planning/account-recording.md#fr-010) | [D-001 외부 STT 동의·가림](planning/decisions.md#d-001) · [중복 방지](planning/quality.md#nfr-006) |
+| STT·화자 구분·대본 생성 | [FR-012~014](planning/analysis.md#fr-012) | [D-001 외부 STT 동의·가림](planning/decisions.md#d-001) · [D-003 외부 모델](planning/decisions.md#d-003) · [비교 실험](planning/stt-selection.md) |
 | 분석 요청·진행 상태 | [FR-015~016](planning/analysis.md#fr-015) | [처리 성능](planning/quality.md#nfr-008) |
 | 양측 판별·심각도·유형·판단 유보 | [FR-017~020](planning/analysis.md#fr-017) | [판정 규칙](planning/analysis.md#판정-규칙) · [판단 신뢰성](planning/quality.md#nfr-009) · [검토 자료](planning/README.md#프로젝트와-검토-자료) |
 | 대본 확인·수정·상황 추가·재분석 | [FR-021~024](planning/analysis.md#fr-021) | [D-001 최초 검토와 보완](planning/decisions.md#d-001) |

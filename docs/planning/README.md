@@ -17,11 +17,11 @@
 | FR-007 | 녹음 시작 | [명세](account-recording.md#fr-007) | 2026-12-17 |
 | FR-008 | 상태 확인 | [명세](account-recording.md#fr-008) | 2026-12-17 |
 | FR-009 | 녹음 취소 | [명세](account-recording.md#fr-009) | 2026-12-17 |
-| FR-010 | 녹음 완료·대본 및 가림 확인 후 전송 | [명세](account-recording.md#fr-010) | 2026-12-17 |
-| FR-011 | 전송 재시도 | [명세](account-recording.md#fr-011) | 2026-12-17 |
-| FR-012 | 음성 처리 | [명세](analysis.md#fr-012) | 2026-12-17 |
-| FR-013 | 화자와 역할 구분 | [명세](analysis.md#fr-013) | 2026-12-17 |
-| FR-014 | 대본 생성 | [명세](analysis.md#fr-014) | 2026-12-17 |
+| FR-010 | 녹음 완료·외부 STT 동의 및 수동 가림 확인 | [명세](account-recording.md#fr-010) | 2026-12-20 |
+| FR-011 | 전송 재시도 | [명세](account-recording.md#fr-011) | 2026-12-20 |
+| FR-012 | 음성 처리 | [명세](analysis.md#fr-012) | 2026-12-20 |
+| FR-013 | 화자와 역할 구분 | [명세](analysis.md#fr-013) | 2026-12-20 |
+| FR-014 | 대본 생성 | [명세](analysis.md#fr-014) | 2026-12-20 |
 | FR-015 | 분석 요청 | [명세](analysis.md#fr-015) | 2026-12-17 |
 | FR-016 | 진행 상태 | [명세](analysis.md#fr-016) | 2026-12-17 |
 | FR-017 | 양측 판별 | [명세](analysis.md#fr-017) | 2026-12-17 |
@@ -53,7 +53,7 @@
 
 - [프로젝트 개요·MVP·사용자 시나리오](overview.md)
 - [비기능 9건과 검증 조건](quality.md) · 원문 확인 표시 없음
-- [전송 전 대본·개인정보 가림 검토 확정 기록](decisions.md#d-001)
+- [외부 STT 전송 동의·수동 가림·검토 대기 확정 기록](decisions.md#d-001)
 - [외부 STT 선정 결정](decisions.md#d-003) · [한국어 4개 모델 비교와 검증 계획](stt-selection.md)
 - [미결정·보류 아이디어](decisions.md) · [API·데이터 연동 검토안](interfaces.md) · [행동 별명 v2 사전](behavior-nicknames.md)
 - [회의 결정 기록](meeting-decisions.md) · 참고용
