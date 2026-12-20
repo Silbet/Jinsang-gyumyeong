@@ -2,7 +2,7 @@
 
 **Vue 3 → Spring Boot REST → MySQL** 연결을 확인하는 개발용 시작점입니다. [기획 목차](docs/planning/README.md)와 [협업 규칙](AGENTS.md)은 기존 문서를 따릅니다.
 
-현재 구현 범위는 연결 점검, JPA 저장 기반과 내부 기록 검색입니다. V2가 팀 ERD의 9개 테이블 구조를 만들지만 회원가입·인증·녹음·업로드·분석·대화 기능과 API는 아직 구현하지 않았습니다. 실제 기능을 개발할 때도 [D-001](docs/planning/decisions.md#d-001)에 따라 기기에서 대본과 개인정보 가림을 검토하고, 명시적으로 동의하기 전에는 음성·대본을 전송하지 않습니다.
+현재 구현 범위는 연결 점검, JPA 저장 기반과 내부 기록 검색, [로컬 가입·로그인 및 공통 화면 검토본](docs/auth-local.md)입니다. V2가 팀 ERD의 9개 테이블 구조를 만들지만 녹음·업로드·분석·대화 기능과 API는 아직 구현하지 않았습니다. 실제 기능을 개발할 때도 [D-001](docs/planning/decisions.md#d-001)에 따라 기기에서 대본과 개인정보 가림을 검토하고, 명시적으로 동의하기 전에는 음성·대본을 전송하지 않습니다.
 
 ## 처음 실행하기 · Windows PowerShell
 
@@ -47,7 +47,7 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-[http://127.0.0.1:5173](http://127.0.0.1:5173)에서 **개발 환경이 준비됐어요**가 보이면 성공입니다. 첫 번째 창에서 `node scripts/smoke.mjs`도 실행하세요. Vue HTML, 백엔드 직통, Vite 프록시 경유 API 3개가 모두 `OK`여야 합니다.
+[http://127.0.0.1:5173](http://127.0.0.1:5173)의 연결 상태 링크(또는 `/?view=health`)에서 **개발 환경이 준비됐어요**가 보이면 성공입니다. 첫 번째 창에서 `node scripts/smoke.mjs`도 실행하세요. Vue HTML, 백엔드 직통, Vite 프록시 경유 API 3개가 모두 `OK`여야 합니다.
 
 macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 씁니다. 실행 권한이 없는 압축 사본에서는 `sh mvnw`도 가능합니다.
 
@@ -77,7 +77,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 ## JPA + MyBatis의 경계
 
-- [FR-029·030](docs/planning/history-chat.md#fr-029)과 [NFR-003](docs/planning/quality.md#nfr-003)의 기반만 구현했습니다. 회원가입·인증, 녹음·업로드·분석 UI/API는 아직 없습니다. 공개 URL은 기존 상태 점검만 유지합니다. 향후 서버 인증으로 확인한 회원 번호를 내부 `HistorySearchService`에 전달해야 하며, 요청 본문·URL·커서의 회원 번호를 신뢰해서는 안 됩니다.
+- [FR-029·030](docs/planning/history-chat.md#fr-029)과 [NFR-003](docs/planning/quality.md#nfr-003)의 기반만 구현했습니다. 로컬 가입·로그인과 상태 점검을 제외한 녹음·업로드·분석·기록 UI/API는 아직 없습니다. 향후 서버 인증으로 확인한 회원 번호를 내부 `HistorySearchService`에 전달해야 하며, 요청 본문·URL·커서의 회원 번호를 신뢰해서는 안 됩니다.
 - JPA 저장소는 `analysis_session`의 관리 엔티티를 저장합니다. MyBatis는 조회 SQL 한 개입니다. 같은 DataSource와 JPA 트랜잭션을 공유합니다. 같은 트랜잭션에서 MyBatis 조회 전 JPA 변경을 읽어야 한다면 먼저 flush하세요.
 - 시간 범위는 저장 시각 UTC 기준 **이상 / 미만**이며 날짜·상태·최종 판정 필터는 선택입니다. 페이지 크기는 1~100이고 저장 시각, ID를 내림차순으로 사용합니다. 커서는 같은 회원과 검색 조건에서만 재사용합니다.
 - 삭제 중인 기록·회원과 미저장 건을 제외하고, 원본이 삭제 중이거나 없으면 보유 여부만 `false`로 반환합니다. 최종 판정은 완료 건의 FINAL 결과만 표시합니다. `LIMIT_REACHED`는 판정 없이 `NEEDS_INFO`로 읽습니다. 원본·대본·텍스트·파일 경로는 조회 대상이 아닙니다.

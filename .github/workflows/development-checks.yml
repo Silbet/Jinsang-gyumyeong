@@ -97,17 +97,21 @@ jobs:
           JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
           JG_MYSQL_IT_USER: jinsang_ci
           JG_MYSQL_IT_PASSWORD: jinsang_ci_password
-        run: ./mvnw -B -Dtest=HistorySearchMySqlTest clean verify
+        run: ./mvnw -B -Dtest=HistorySearchMySqlTest,AuthMySqlTest clean verify
       - name: Require all MySQL cases to execute
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
 
-          report = Path("target/surefire-reports/TEST-com.jinsang.history.HistorySearchMySqlTest.xml")
-          suite = ET.parse(report).getroot()
-          counts = {key: int(suite.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}
-          if counts["tests"] < 6 or any(counts[key] for key in ("failures", "errors", "skipped")):
-              raise SystemExit(f"MySQL cases were not all executed successfully: {counts}")
-          print(f"MySQL integration: {counts['tests']} executed, no skips or failures")
+          suites = {
+              "com.jinsang.history.HistorySearchMySqlTest": 6,
+              "com.jinsang.auth.AuthMySqlTest": 7,
+          }
+          for name, minimum in suites.items():
+              suite = ET.parse(Path(f"target/surefire-reports/TEST-{name}.xml")).getroot()
+              counts = {key: int(suite.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}
+              if counts["tests"] < minimum or any(counts[key] for key in ("failures", "errors", "skipped")):
+                  raise SystemExit(f"{name} was not executed successfully: {counts}")
+              print(f"{name}: {counts['tests']} executed, no skips or failures")
           PY
