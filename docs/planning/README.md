@@ -54,6 +54,7 @@
 - [프로젝트 개요·MVP·사용자 시나리오](overview.md)
 - [비기능 9건과 검증 조건](quality.md) · 원문 확인 표시 없음
 - [전송 전 대본·개인정보 가림 검토 확정 기록](decisions.md#d-001)
+- [외부 STT 선정 결정](decisions.md#d-003) · [한국어 4개 모델 비교와 검증 계획](stt-selection.md)
 - [미결정·보류 아이디어](decisions.md) · [API·데이터 연동 검토안](interfaces.md) · [행동 별명 v2 사전](behavior-nicknames.md)
 - [회의 결정 기록](meeting-decisions.md) · 참고용
 
@@ -67,4 +68,4 @@
 - 변경 시 기존 명세와 이 표의 날짜를 함께 갱신한다. 변경 이유와 관련 이슈가 있으면 명세에 남긴다.
 
 - GitHub ID는 바꾸지 않는다. 이전 Notion ID는 각 항목의 출처 ID로 남긴다. 확정 항목을 바꾸려면 검토안, 기능 본문과 목차 링크를 함께 갱신한다.
-- 마지막 목차 갱신: 2026-12-17 (KST).
+- 마지막 목차 갱신: 2026-12-20 (KST).
