@@ -56,6 +56,7 @@
 - [외부 STT 전송 동의·수동 가림·검토 대기 확정 기록](decisions.md#d-001)
 - [외부 STT 선정 결정](decisions.md#d-003) · [한국어 4개 모델 비교와 검증 계획](stt-selection.md)
 - [미결정·보류 아이디어](decisions.md) · [API·데이터 연동 검토안](interfaces.md) · [행동 별명 v2 사전](behavior-nicknames.md)
+- [행동 유형별 근거와 AI 활용 전후 비교](judgment-evidence.md) · 조사 기록 및 검토안
 - [회의 결정 기록](meeting-decisions.md) · 참고용
 
 
