@@ -97,6 +97,13 @@ async function main() {
     const button = name => p.getByRole('button', { name, exact: true })
     const fits = async () => assert.equal(await p.evaluate(() =>
       document.documentElement.scrollWidth <= innerWidth + 1), true, 'mobile horizontal overflow')
+    const downloadBytes = async name => {
+      const [file] = await Promise.all([
+        p.waitForEvent('download'),
+        p.getByRole('link', { name, exact: true }).click(),
+      ])
+      return readFileSync(await file.path())
+    }
     const plays = async label => {
       const player = p.getByLabel(label)
       await player.evaluate(audio => audio.play(), undefined, { timeout: 8000 })
@@ -180,9 +187,7 @@ async function main() {
     await shot('04-consent')
     await plays('녹음 미리 듣기')
     assert.equal(await button('전송하고 대본 만들기').isDisabled(), true)
-    const download = p.waitForEvent('download')
-    await p.getByText('기기에 저장').click()
-    const local = readFileSync(await (await download).path())
+    const local = await downloadBytes('기기에 저장')
     assert.ok(local.length > 100)
     assert.equal(requests.length, 0)
     assert.equal(calls.length, 0)
@@ -220,9 +225,7 @@ async function main() {
     console.log('PASS stored original, STT and DELETE, resume, masking and verified result')
     await plays('녹음 원본')
     console.log('PASS browser playback before consent and from stored original')
-    const original = p.waitForEvent('download')
-    await p.getByText('원본 다운로드').click()
-    assert.deepEqual(readFileSync(await (await original).path()), local)
+    assert.deepEqual(await downloadBytes('원본 다운로드'), local)
     await button('로그아웃').click()
     await login()
     await button('내 기록').click()
@@ -248,9 +251,7 @@ async function main() {
     await button('전송하고 대본 만들기').click()
     await p.getByRole('heading', { name: '로그인 상태가 바뀌었어요' }).waitFor()
     assert.equal(await button('같은 녹음 다시 전송').count(), 0)
-    const backup = p.waitForEvent('download')
-    await p.getByText('기기에 저장').click()
-    assert.ok(readFileSync(await (await backup).path()).length > 100)
+    assert.ok((await downloadBytes('기기에 저장')).length > 100)
     assert.equal(calls.length, 5)
     await button('임시본 닫고 로그인').click()
     await button('로그인').waitFor()
