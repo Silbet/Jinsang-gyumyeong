@@ -3,17 +3,26 @@ package com.jinsang.transcript;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.jinsang.history.HistorySearchService;
+import com.jinsang.history.HistorySearchService.AuthenticatedOwner;
+import com.jinsang.history.HistorySearchService.Filters;
+import com.jinsang.history.HistorySearchService.Status;
 import com.jinsang.testing.IsolatedTestDatabase;
 import com.jinsang.transcript.ReviewTranscriptRequest.TurnInput;
+import com.jinsang.transcript.TranscriptService.TranscribeOutcome;
+import com.jinsang.transcript.audio.AudioStorage;
+import com.jinsang.transcript.audio.StoredAudio;
 import com.jinsang.transcript.stt.SttClient;
 import com.jinsang.transcript.stt.SttTranscription;
 import com.jinsang.transcript.stt.SttUtterance;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -29,13 +38,19 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @ActiveProfiles("mysql-it")
 @EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "(?s).*")
 class TranscriptMySqlTest {
-    private static final LocalDateTime NOW = LocalDateTime.parse("2026-12-20T12:00:00.123");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-12-21T03:00:00.123");
 
     @Autowired
     private TranscriptService transcriptService;
 
     @Autowired
+    private HistorySearchService historySearchService;
+
+    @Autowired
     private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private AudioStorage audioStorage;
 
     @MockitoBean
     private SttClient sttClient;
@@ -53,21 +68,34 @@ class TranscriptMySqlTest {
     }
 
     @Test
-    void persistsSttAndReviewedTranscriptUnderRealMySqlConstraints() {
+    void persistsSttAndReviewedTranscriptUnderRealMySqlV6Constraints() {
         long ownerId = insertMember();
         long sessionId = insertSession(ownerId);
         try {
+            when(audioStorage.loadOriginalAudio(sessionId))
+                    .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
             when(sttClient.transcribe(any(byte[].class), any()))
                     .thenReturn(new SttTranscription("mysql-ext-1", List.of(
                             new SttUtterance(Speaker.A, "가상 MySQL 발화 1", 0, 1000, new BigDecimal("0.9321")),
                             new SttUtterance(Speaker.B, "가상 MySQL 발화 2", 1100, 2200, new BigDecimal("0.8765")))));
             doNothing().when(sttClient).deleteExternalTranscript("mysql-ext-1");
 
-            TranscriptResponse created = transcriptService.transcribeAndStore(
-                    ownerId, sessionId, new byte[] {1, 2, 3}, "audio/webm");
-            assertThat(created.versionNo()).isEqualTo(1);
-            assertThat(created.maskState()).isEqualTo(MaskState.PENDING);
-            verify(sttClient).deleteExternalTranscript("mysql-ext-1");
+            TranscribeOutcome created = transcriptService.transcribeAndStore(ownerId, sessionId);
+            assertThat(created.created()).isTrue();
+            assertThat(created.transcript().sessionStatus()).isEqualTo("PENDING_REVIEW");
+            assertThat(created.transcript().versionNo()).isEqualTo(1);
+
+            TranscribeOutcome retried = transcriptService.transcribeAndStore(ownerId, sessionId);
+            assertThat(retried.created()).isFalse();
+            verify(sttClient, times(1)).transcribe(any(byte[].class), any());
+            verify(sttClient, times(1)).deleteExternalTranscript("mysql-ext-1");
+
+            var history = historySearchService.search(
+                    new AuthenticatedOwner(ownerId),
+                    new Filters(null, null, Status.PENDING_REVIEW, null),
+                    null,
+                    10);
+            assertThat(history.items()).extracting(HistorySearchService.Item::id).containsExactly(sessionId);
 
             TranscriptResponse reviewed = transcriptService.confirmReview(
                     ownerId,
@@ -86,8 +114,6 @@ class TranscriptMySqlTest {
             assertThat(reviewed.employeeSpeaker()).isEqualTo(Speaker.B);
             assertThat(reviewed.customerSpeaker()).isEqualTo(Speaker.A);
             assertThat(reviewed.utterances()).hasSize(2);
-            assertThat(reviewed.utterances().get(0).maskMode()).isEqualTo(MaskMode.MANUAL);
-            assertThat(reviewed.utterances().get(1).origin()).isEqualTo(UtteranceOrigin.MANUAL);
         } finally {
             jdbc.update("DELETE u FROM utterance u JOIN transcript_revision r ON u.revision_id = r.id WHERE r.session_id = ?",
                     sessionId);

@@ -1,8 +1,11 @@
 package com.jinsang.transcript;
 
 import com.jinsang.history.AnalysisSession;
+import com.jinsang.history.AnalysisSession.State;
 import com.jinsang.history.AnalysisSessionRepository;
 import com.jinsang.transcript.ReviewTranscriptRequest.TurnInput;
+import com.jinsang.transcript.audio.AudioStorage;
+import com.jinsang.transcript.audio.StoredAudio;
 import com.jinsang.transcript.stt.SttClient;
 import com.jinsang.transcript.stt.SttException;
 import com.jinsang.transcript.stt.SttTranscription;
@@ -25,6 +28,7 @@ public class TranscriptService {
     private final AnalysisSessionRepository sessionRepository;
     private final TranscriptRevisionRepository revisionRepository;
     private final UtteranceRepository utteranceRepository;
+    private final AudioStorage audioStorage;
     private final SttClient sttClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -33,53 +37,77 @@ public class TranscriptService {
     public TranscriptService(AnalysisSessionRepository sessionRepository,
                              TranscriptRevisionRepository revisionRepository,
                              UtteranceRepository utteranceRepository,
+                             AudioStorage audioStorage,
                              SttClient sttClient,
                              PlatformTransactionManager transactionManager) {
         this(sessionRepository, revisionRepository, utteranceRepository,
-                sttClient, transactionManager, Clock.systemUTC());
+                audioStorage, sttClient, transactionManager, Clock.systemUTC());
     }
 
     TranscriptService(AnalysisSessionRepository sessionRepository,
                       TranscriptRevisionRepository revisionRepository,
                       UtteranceRepository utteranceRepository,
+                      AudioStorage audioStorage,
                       SttClient sttClient,
                       PlatformTransactionManager transactionManager,
                       Clock clock) {
         this.sessionRepository = Objects.requireNonNull(sessionRepository);
         this.revisionRepository = Objects.requireNonNull(revisionRepository);
         this.utteranceRepository = Objects.requireNonNull(utteranceRepository);
+        this.audioStorage = Objects.requireNonNull(audioStorage);
         this.sttClient = Objects.requireNonNull(sttClient);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.clock = Objects.requireNonNull(clock);
     }
 
+    public record TranscribeOutcome(boolean created, TranscriptResponse transcript) {}
+
     /**
-     * 외부 STT 호출을 DB 트랜잭션 밖에서 수행하고, 대본 DB 커밋 완료 직후 외부 전사 데이터 삭제를 호출한다.
+     * 최초 STT 전사 작업을 원자적으로 선점하고, 저장된 원본 음성을 외부 STT로 전사한다.
+     * 이미 초기 대본이 생성된 기록은 재전사하지 않고 기존 대본을 반환하며,
+     * DB 저장 성공·실패 경로 모두에서 외부 전사 삭제를 시도한다.
      */
-    public TranscriptResponse transcribeAndStore(long ownerId, long recordId, byte[] audioBytes, String contentType) {
-        if (audioBytes == null || audioBytes.length == 0) {
-            throw new TranscriptDomainException(HttpStatus.BAD_REQUEST, "EMPTY_AUDIO", "Audio file must not be empty");
+    public TranscribeOutcome transcribeAndStore(long ownerId, long recordId) {
+        Boolean claimed = transactionTemplate.execute(
+                status -> sessionRepository.claimForTranscription(recordId, ownerId) == 1);
+        if (!Boolean.TRUE.equals(claimed)) {
+            return handleUnclaimedTranscription(ownerId, recordId);
         }
 
-        transactionTemplate.executeWithoutResult(status -> {
-            AnalysisSession session = requireOwnedSession(ownerId, recordId);
-            if (!session.canRunInitialStt()) {
-                throw new TranscriptDomainException(
-                        HttpStatus.CONFLICT, "INVALID_RECORD_STATE", "Record cannot run STT in current state");
-            }
-        });
-
-        SttTranscription transcription;
+        StoredAudio storedAudio;
         try {
-            transcription = sttClient.transcribe(audioBytes, contentType);
-        } catch (SttException ex) {
-            recordSttErrorBestEffort(ownerId, recordId, ex.errorCode().name());
+            storedAudio = audioStorage.loadOriginalAudio(recordId)
+                    .orElseThrow(() -> new TranscriptDomainException(
+                            HttpStatus.NOT_FOUND, "AUDIO_NOT_FOUND", "Original audio not found"));
+        } catch (TranscriptDomainException ex) {
+            markSttFailedBestEffort(ownerId, recordId, ex.code());
+            throw ex;
+        } catch (RuntimeException ex) {
+            markSttFailedBestEffort(ownerId, recordId, "AUDIO_STORAGE_ERROR");
             throw ex;
         }
 
-        TranscriptResponse saved = transactionTemplate.execute(status -> persistSttResult(ownerId, recordId, transcription));
-        sttClient.deleteExternalTranscript(transcription.externalTranscriptId());
-        return saved;
+        SttTranscription transcription;
+        try {
+            transcription = sttClient.transcribe(storedAudio.bytes(), storedAudio.contentType());
+        } catch (SttException ex) {
+            markSttFailedBestEffort(ownerId, recordId, ex.errorCode().name());
+            throw ex;
+        } catch (RuntimeException ex) {
+            markSttFailedBestEffort(ownerId, recordId, "STT_UNEXPECTED_ERROR");
+            throw ex;
+        }
+
+        try {
+            TranscriptResponse saved = transactionTemplate.execute(
+                    status -> persistSttResult(ownerId, recordId, transcription));
+            return new TranscribeOutcome(true, saved);
+        } catch (RuntimeException ex) {
+            markSttFailedBestEffort(ownerId, recordId, "TRANSCRIPT_SAVE_FAILED");
+            throw ex;
+        } finally {
+            sttClient.deleteExternalTranscript(transcription.externalTranscriptId());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -102,7 +130,7 @@ public class TranscriptService {
         }
 
         AnalysisSession session = requireOwnedSession(ownerId, recordId);
-        requireModifiableState(session);
+        requireInitialReviewState(session);
         TranscriptRevision revision = requireLatestRevision(session.getId());
         revision.assignRoles(request.employeeSpeaker(), request.userSpeaker());
         revisionRepository.save(revision);
@@ -115,7 +143,7 @@ public class TranscriptService {
         validateReviewRequest(request);
 
         AnalysisSession session = requireOwnedSession(ownerId, recordId);
-        requireModifiableState(session);
+        requireInitialReviewState(session);
         TranscriptRevision revision = requireLatestRevision(session.getId());
 
         utteranceRepository.deleteByRevisionId(revision.getId());
@@ -154,25 +182,40 @@ public class TranscriptService {
                 request.contextRedacted(),
                 utcNow());
         revisionRepository.save(revision);
-        session.markTranscriptReady(revision.getVersionNo());
+        session.markPendingReview(revision.getVersionNo());
         sessionRepository.save(session);
 
         return TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, savedUtterances);
     }
 
+    private TranscribeOutcome handleUnclaimedTranscription(long ownerId, long recordId) {
+        return transactionTemplate.execute(status -> {
+            AnalysisSession session = requireOwnedSession(ownerId, recordId);
+            if (session.getStatus() == State.TRANSCRIBING) {
+                throw new TranscriptDomainException(
+                        HttpStatus.CONFLICT, "STT_IN_PROGRESS", "Transcription is already in progress");
+            }
+            if (session.getCurrentVersion() >= 1) {
+                TranscriptRevision existing = requireLatestRevision(session.getId());
+                List<Utterance> utterances = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(existing.getId());
+                return new TranscribeOutcome(
+                        false,
+                        TranscriptResponse.from(session.getId(), session.getStatus().name(), existing, utterances));
+            }
+            throw new TranscriptDomainException(
+                    HttpStatus.CONFLICT, "INVALID_RECORD_STATE", "Record cannot run STT in current state");
+        });
+    }
+
     private TranscriptResponse persistSttResult(long ownerId, long recordId, SttTranscription transcription) {
         AnalysisSession session = requireOwnedSession(ownerId, recordId);
-        if (!session.canRunInitialStt()) {
+        if (session.getStatus() != State.TRANSCRIBING || session.getCurrentVersion() != 0) {
             throw new TranscriptDomainException(
                     HttpStatus.CONFLICT, "INVALID_RECORD_STATE", "Record state changed during STT");
         }
-        int nextVersion = Math.max(session.getCurrentVersion(),
-                revisionRepository.findTopBySessionIdOrderByVersionNoDesc(session.getId())
-                        .map(TranscriptRevision::getVersionNo)
-                        .orElse(0)) + 1;
 
         TranscriptRevision revision = revisionRepository.save(
-                TranscriptRevision.initialPending(session.getId(), nextVersion, utcNow()));
+                TranscriptRevision.initialPending(session.getId(), 1, utcNow()));
 
         List<Utterance> utterances = new ArrayList<>(transcription.utterances().size());
         int seqNo = 1;
@@ -190,18 +233,24 @@ public class TranscriptService {
                     item.confidence()));
         }
         List<Utterance> savedUtterances = utteranceRepository.saveAll(utterances);
-        session.markTranscriptReady(nextVersion);
+        session.markPendingReview(1);
         sessionRepository.save(session);
 
         return TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, savedUtterances);
     }
 
-    private void recordSttErrorBestEffort(long ownerId, long recordId, String errorCode) {
-        transactionTemplate.executeWithoutResult(status ->
-                sessionRepository.findByIdAndOwnerId(recordId, ownerId).ifPresent(session -> {
-                    session.recordError(errorCode);
-                    sessionRepository.save(session);
-                }));
+    private void markSttFailedBestEffort(long ownerId, long recordId, String errorCode) {
+        try {
+            transactionTemplate.executeWithoutResult(status ->
+                    sessionRepository.findByIdAndOwnerId(recordId, ownerId)
+                            .filter(session -> session.getStatus() == State.TRANSCRIBING)
+                            .ifPresent(session -> {
+                                session.markSttFailed(errorCode);
+                                sessionRepository.save(session);
+                            }));
+        } catch (RuntimeException ignored) {
+            // 최초 예외를 보존한다.
+        }
     }
 
     private void validateReviewRequest(ReviewTranscriptRequest request) {
@@ -231,7 +280,7 @@ public class TranscriptService {
 
     private AnalysisSession requireOwnedSession(long ownerId, long recordId) {
         return sessionRepository.findByIdAndOwnerId(recordId, ownerId)
-                .filter(session -> session.getStatus() != AnalysisSession.State.DELETING)
+                .filter(session -> session.getStatus() != State.DELETING)
                 .orElseThrow(() -> new TranscriptDomainException(
                         HttpStatus.NOT_FOUND, "RECORD_NOT_FOUND", "Record not found"));
     }
@@ -242,10 +291,10 @@ public class TranscriptService {
                         HttpStatus.NOT_FOUND, "TRANSCRIPT_NOT_FOUND", "Transcript not found"));
     }
 
-    private void requireModifiableState(AnalysisSession session) {
-        if (!session.canModifyTranscript()) {
+    private void requireInitialReviewState(AnalysisSession session) {
+        if (!session.canModifyInitialTranscript()) {
             throw new TranscriptDomainException(
-                    HttpStatus.CONFLICT, "TRANSCRIPT_LOCKED", "Transcript cannot be modified in current state");
+                    HttpStatus.CONFLICT, "TRANSCRIPT_LOCKED", "Transcript can only be modified during initial review");
         }
     }
 

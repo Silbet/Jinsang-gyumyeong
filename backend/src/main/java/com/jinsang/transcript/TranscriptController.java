@@ -1,9 +1,9 @@
 package com.jinsang.transcript;
 
 import com.jinsang.auth.SessionAuth;
+import com.jinsang.transcript.TranscriptService.TranscribeOutcome;
 import com.jinsang.transcript.stt.SttException;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.CacheControl;
@@ -18,10 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestController
 @RequestMapping(path = "/api/v1/records", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -34,10 +31,8 @@ public class TranscriptController {
         this.transcriptService = transcriptService;
     }
 
-    @PostMapping(path = "/{recordId}/stt", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<?> transcribe(@PathVariable long recordId,
-                                        @RequestParam("audio") MultipartFile audio,
-                                        HttpServletRequest request) {
+    @PostMapping("/{recordId}/stt")
+    public ResponseEntity<?> transcribe(@PathVariable long recordId, HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
             return error(HttpStatus.FORBIDDEN, "REQUEST_ORIGIN_REJECTED");
         }
@@ -45,20 +40,11 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (audio == null || audio.isEmpty()) {
-            return error(HttpStatus.BAD_REQUEST, "EMPTY_AUDIO");
-        }
-        byte[] audioBytes;
-        try {
-            audioBytes = audio.getBytes();
-        } catch (IOException ex) {
-            return error(HttpStatus.BAD_REQUEST, "UNREADABLE_AUDIO");
-        }
-        TranscriptResponse response = transcriptService.transcribeAndStore(
-                ownerId.get(), recordId, audioBytes, audio.getContentType());
-        return ResponseEntity.status(HttpStatus.CREATED)
+        TranscribeOutcome outcome = transcriptService.transcribeAndStore(ownerId.get(), recordId);
+        HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status)
                 .cacheControl(CacheControl.noStore())
-                .body(response);
+                .body(outcome.transcript());
     }
 
     @GetMapping("/{recordId}/transcript")
@@ -124,7 +110,7 @@ public class TranscriptController {
         return error(status, ex.errorCode().name());
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestPartException.class})
+    @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<Map<String, String>> handleBadRequest() {
         return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
     }

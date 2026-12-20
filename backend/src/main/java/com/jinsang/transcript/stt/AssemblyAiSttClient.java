@@ -46,13 +46,17 @@ public class AssemblyAiSttClient implements SttClient {
 
         String uploadUrl = uploadAudio(audioBytes);
         String transcriptId = createTranscript(uploadUrl);
-        TranscriptResponse completed = pollUntilCompleted(transcriptId);
-        List<SttUtterance> utterances = parseUtterances(completed);
-        if (utterances.isEmpty()) {
+        try {
+            TranscriptResponse completed = pollUntilCompleted(transcriptId);
+            List<SttUtterance> utterances = parseUtterances(completed);
+            if (utterances.isEmpty()) {
+                throw new SttException(ErrorCode.STT_EMPTY_TRANSCRIPT, "STT returned no usable utterances");
+            }
+            return new SttTranscription(transcriptId, utterances);
+        } catch (RuntimeException ex) {
             deleteExternalTranscript(transcriptId);
-            throw new SttException(ErrorCode.STT_EMPTY_TRANSCRIPT, "STT returned no usable utterances");
+            throw ex;
         }
-        return new SttTranscription(transcriptId, utterances);
     }
 
     @Override
@@ -134,7 +138,6 @@ public class AssemblyAiSttClient implements SttClient {
                 return response;
             }
             if ("error".equals(status)) {
-                deleteExternalTranscript(transcriptId);
                 throw new SttException(ErrorCode.STT_UPSTREAM_FAILED, "AssemblyAI transcript failed");
             }
             if (attempt < properties.getMaxPollAttempts() && properties.getPollIntervalMs() > 0) {

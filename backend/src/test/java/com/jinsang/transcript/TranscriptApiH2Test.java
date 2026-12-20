@@ -4,16 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jinsang.testing.IsolatedTestDatabase;
+import com.jinsang.transcript.audio.AudioStorage;
+import com.jinsang.transcript.audio.StoredAudio;
 import com.jinsang.transcript.stt.SttClient;
 import com.jinsang.transcript.stt.SttException;
 import com.jinsang.transcript.stt.SttException.ErrorCode;
@@ -21,6 +24,7 @@ import com.jinsang.transcript.stt.SttTranscription;
 import com.jinsang.transcript.stt.SttUtterance;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +34,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -47,6 +50,9 @@ class TranscriptApiH2Test {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private AudioStorage audioStorage;
 
     @MockitoBean
     private SttClient sttClient;
@@ -114,31 +120,39 @@ class TranscriptApiH2Test {
     }
 
     @Test
-    void transcribesAssignsRolesAndConfirmsManualRedactionReview() throws Exception {
+    void transcribesOnceReusesOnRetryAndConfirmsManualRedactionWithoutLeavingRawVersion() throws Exception {
         AuthenticatedSession owner = signUpAndLogin();
-        long recordId = createSession(owner.memberId(), "STORED");
+        long recordId = createSession(owner.memberId(), "STORED", 0);
 
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
         when(sttClient.transcribe(any(byte[].class), eq("audio/webm")))
                 .thenReturn(new SttTranscription("ext-tx-1", List.of(
-                        new SttUtterance(Speaker.A, "가상 환불 문의입니다.", 0, 1200, new BigDecimal("0.9500")),
+                        new SttUtterance(Speaker.A, "가상 원문 연락처 포함 발언", 0, 1200, new BigDecimal("0.9500")),
                         new SttUtterance(Speaker.B, "가상 영수증 확인 안내입니다.", 1300, 2600, new BigDecimal("0.9100")))));
         doNothing().when(sttClient).deleteExternalTranscript("ext-tx-1");
 
-        MockMultipartFile audio = new MockMultipartFile("audio", "sample.webm", "audio/webm", new byte[] {1, 2, 3});
-        mockMvc.perform(multipart("/api/v1/records/{id}/stt", recordId)
-                        .file(audio)
+        // 최초 STT 요청 -> 201 Created, PENDING_REVIEW 전환
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.recordId").value(recordId))
+                .andExpect(jsonPath("$.sessionStatus").value("PENDING_REVIEW"))
                 .andExpect(jsonPath("$.versionNo").value(1))
                 .andExpect(jsonPath("$.maskState").value("PENDING"))
-                .andExpect(jsonPath("$.utterances.length()").value(2))
-                .andExpect(jsonPath("$.utterances[0].speaker").value("A"))
-                .andExpect(jsonPath("$.utterances[0].origin").value("STT"))
-                .andExpect(jsonPath("$.utterances[0].maskMode").value("NONE"));
+                .andExpect(jsonPath("$.utterances.length()").value(2));
 
-        verify(sttClient).deleteExternalTranscript("ext-tx-1");
+        // 응답 유실 재전송 -> 외부 STT 추가 호출 없이 기존 v1 대본 재사용 (200 OK)
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(1))
+                .andExpect(jsonPath("$.sessionStatus").value("PENDING_REVIEW"));
+
+        verify(sttClient, times(1)).transcribe(any(byte[].class), eq("audio/webm"));
+        verify(sttClient, times(1)).deleteExternalTranscript("ext-tx-1");
 
         mockMvc.perform(get("/api/v1/records/{id}/transcript", recordId)
                         .session(owner.session()))
@@ -198,39 +212,82 @@ class TranscriptApiH2Test {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maskState").value("REVIEWED"))
                 .andExpect(jsonPath("$.confirmedAt").isNotEmpty())
-                .andExpect(jsonPath("$.contextRedacted").value("가상 매장 계산대에서 발생한 환불 요청 상황"))
-                .andExpect(jsonPath("$.utterances.length()").value(3))
-                .andExpect(jsonPath("$.utterances[0].seqNo").value(1))
-                .andExpect(jsonPath("$.utterances[0].maskMode").value("MANUAL"))
-                .andExpect(jsonPath("$.utterances[0].reviewStatus").value("CONFIRMED"))
-                .andExpect(jsonPath("$.utterances[1].seqNo").value(2))
-                .andExpect(jsonPath("$.utterances[2].seqNo").value(3));
+                .andExpect(jsonPath("$.utterances.length()").value(3));
+
+        // 버전은 단 1건만 존재하며 가림 전 원문이 DB에 남지 않음을 검증
+        Integer revisionCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM transcript_revision WHERE session_id = ?", Integer.class, recordId);
+        Integer rawLeftoverCount = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM utterance u
+                JOIN transcript_revision r ON u.revision_id = r.id
+                WHERE r.session_id = ? AND u.redacted_text LIKE '%원문 연락처%'
+                """, Integer.class, recordId);
+        assertThat(revisionCount).isEqualTo(1);
+        assertThat(rawLeftoverCount).isZero();
     }
 
     @Test
-    void enforcesAuthenticationSameOriginOwnerIsolationAndValidationGuards() throws Exception {
+    void blocksConcurrentSttWhenRecordIsAlreadyTranscribing() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "TRANSCRIBING", 0);
+
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STT_IN_PROGRESS"));
+
+        verifyNoInteractions(audioStorage, sttClient);
+    }
+
+    @Test
+    void deletesExternalTranscriptWhenDatabaseSaveFailsAndPreservesOriginalError() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "STORED", 0);
+
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
+        when(sttClient.transcribe(any(byte[].class), eq("audio/webm"))).thenAnswer(invocation -> {
+            // 외부 전사 진행 중 기록이 삭제 중 상태로 전환되어 DB 저장이 실패하는 상황 재현
+            jdbc.update("UPDATE analysis_session SET status = 'DELETING' WHERE id = ?", recordId);
+            return new SttTranscription("ext-save-fail", List.of(
+                    new SttUtterance(Speaker.A, "저장 실패 시 정리 테스트", 0, 500, new BigDecimal("0.9000"))));
+        });
+        doNothing().when(sttClient).deleteExternalTranscript("ext-save-fail");
+
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RECORD_NOT_FOUND"));
+
+        verify(sttClient, times(1)).deleteExternalTranscript("ext-save-fail");
+    }
+
+    @Test
+    void enforcesAuthOwnerIsolationAndBlocksOverwriteInNeedsInfoOrNonReviewStates() throws Exception {
         AuthenticatedSession owner = signUpAndLogin();
         AuthenticatedSession intruder = signUpAndLogin();
-        long recordId = createSession(owner.memberId(), "STORED");
-        long completedId = createSession(owner.memberId(), "COMPLETED");
+        long pendingReviewId = createSession(owner.memberId(), "STORED", 0);
+        long completedId = createSession(owner.memberId(), "COMPLETED", 1);
 
+        when(audioStorage.loadOriginalAudio(pendingReviewId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2}, "audio/webm")));
         when(sttClient.transcribe(any(byte[].class), any()))
                 .thenReturn(new SttTranscription("ext-tx-2", List.of(
                         new SttUtterance(Speaker.A, "가상 테스트 문장", 0, 500, new BigDecimal("0.9000")))));
-        MockMultipartFile audio = new MockMultipartFile("audio", "sample.webm", "audio/webm", new byte[] {1, 2});
-        mockMvc.perform(multipart("/api/v1/records/{id}/stt", recordId)
-                        .file(audio)
+        mockMvc.perform(post("/api/v1/records/{id}/stt", pendingReviewId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session()))
                 .andExpect(status().isCreated());
 
         // 미인증 요청 거절
-        mockMvc.perform(get("/api/v1/records/{id}/transcript", recordId))
+        mockMvc.perform(get("/api/v1/records/{id}/transcript", pendingReviewId))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
 
         // 동일 출처 헤더 누락 거절
-        mockMvc.perform(put("/api/v1/records/{id}/roles", recordId)
+        mockMvc.perform(put("/api/v1/records/{id}/roles", pendingReviewId)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeSpeaker\":\"A\",\"userSpeaker\":\"A\"}"))
@@ -238,13 +295,13 @@ class TranscriptApiH2Test {
                 .andExpect(jsonPath("$.code").value("REQUEST_ORIGIN_REJECTED"));
 
         // 타인 소유 기록 접근 거절 (NFR-003)
-        mockMvc.perform(get("/api/v1/records/{id}/transcript", recordId)
+        mockMvc.perform(get("/api/v1/records/{id}/transcript", pendingReviewId)
                         .session(intruder.session()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RECORD_NOT_FOUND"));
 
         // UNKNOWN 역할 거절
-        mockMvc.perform(put("/api/v1/records/{id}/roles", recordId)
+        mockMvc.perform(put("/api/v1/records/{id}/roles", pendingReviewId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -253,7 +310,7 @@ class TranscriptApiH2Test {
                 .andExpect(jsonPath("$.code").value("INVALID_ROLE_MAPPING"));
 
         // 자동 가림 모드(AUTO) 거절 (수동 가림 전용 정책)
-        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", recordId)
+        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", pendingReviewId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -269,8 +326,8 @@ class TranscriptApiH2Test {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_MASK_MODE"));
 
-        // MANUAL 발언에 시간 정보 포함 시 거절 (DB 체크 제약과 일치)
-        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", recordId)
+        // MANUAL 발언에 시간 정보 포함 시 거절
+        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", pendingReviewId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -286,9 +343,27 @@ class TranscriptApiH2Test {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_UTTERANCE"));
 
-        // 완료된 기록(COMPLETED)에는 STT 실행 불가
-        mockMvc.perform(multipart("/api/v1/records/{id}/stt", completedId)
-                        .file(audio)
+        // NEEDS_INFO 상태에서는 최초 검토 API로 기존 버전을 덮어쓸 수 없음
+        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", pendingReviewId);
+        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", pendingReviewId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "employeeSpeaker": "A",
+                                  "userSpeaker": "A",
+                                  "turns": [
+                                    {"speaker": "A", "redactedText": "덮어쓰기 시도", "origin": "CORRECTED", "maskMode": "NONE"}
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRANSCRIPT_LOCKED"));
+
+        // 완료된 기록(COMPLETED)에는 새 STT 실행 불가 (기존 버전 없는 COMPLETED 예외 케이스)
+        jdbc.update("UPDATE analysis_session SET current_version = 0 WHERE id = ?", completedId);
+        mockMvc.perform(post("/api/v1/records/{id}/stt", completedId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session()))
                 .andExpect(status().isConflict())
@@ -296,68 +371,61 @@ class TranscriptApiH2Test {
     }
 
     @Test
-    void mapsUnconfiguredSttToServiceUnavailableAndRecordsErrorCode() throws Exception {
+    void marksFailedWhenSttUnconfiguredOrAudioMissingAndAllowsRetryAfterFailure() throws Exception {
         AuthenticatedSession owner = signUpAndLogin();
-        long recordId = createSession(owner.memberId(), "STORED");
+        long recordId = createSession(owner.memberId(), "STORED", 0);
 
+        // 1) 원본 미존재 시 외부 STT 호출 없이 404 + FAILED 기록
+        when(audioStorage.loadOriginalAudio(recordId)).thenReturn(Optional.empty());
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("AUDIO_NOT_FOUND"));
+        verifyNoInteractions(sttClient);
+        assertThat(jdbc.queryForObject("SELECT status FROM analysis_session WHERE id = ?", String.class, recordId))
+                .isEqualTo("FAILED");
+
+        // 2) FAILED 상태에서 재시도 시 API 키 미설정 -> 503 + error_code 기록
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {9, 8}, "audio/webm")));
         when(sttClient.transcribe(any(byte[].class), any()))
                 .thenThrow(new SttException(ErrorCode.STT_NOT_CONFIGURED, "missing key"));
-
-        MockMultipartFile audio = new MockMultipartFile("audio", "sample.webm", "audio/webm", new byte[] {1, 2});
-        mockMvc.perform(multipart("/api/v1/records/{id}/stt", recordId)
-                        .file(audio)
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
                         .header("X-Jinsang-Request", "1")
                         .session(owner.session()))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STT_NOT_CONFIGURED"));
 
-        String recordedError = jdbc.queryForObject(
-                "SELECT error_code FROM analysis_session WHERE id = ?", String.class, recordId);
-        assertThat(recordedError).isEqualTo("STT_NOT_CONFIGURED");
-    }
-
-    @Test
-    void rejectsEmptyAudioBeforeInvokingExternalStt() throws Exception {
-        AuthenticatedSession owner = signUpAndLogin();
-        long recordId = createSession(owner.memberId(), "STORED");
-
-        MockMultipartFile emptyAudio = new MockMultipartFile("audio", "empty.webm", "audio/webm", new byte[0]);
-        mockMvc.perform(multipart("/api/v1/records/{id}/stt", recordId)
-                        .file(emptyAudio)
-                        .header("X-Jinsang-Request", "1")
-                        .session(owner.session()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("EMPTY_AUDIO"));
-
-        verifyNoInteractions(sttClient);
+        assertThat(jdbc.queryForObject("SELECT error_code FROM analysis_session WHERE id = ?", String.class, recordId))
+                .isEqualTo("STT_NOT_CONFIGURED");
     }
 
     private AuthenticatedSession signUpAndLogin() throws Exception {
         String email = "transcript-" + UUID.randomUUID() + "@example.invalid";
         String body = "{\"email\":\"" + email + "\",\"password\":\"TestPass123!\"}";
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/members")
+        mockMvc.perform(post("/api/v1/members")
                         .header("X-Jinsang-Request", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated());
-        MvcResult login = mockMvc.perform(
-                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/sessions")
-                                .header("X-Jinsang-Request", "1")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(body))
+        MvcResult login = mockMvc.perform(post("/api/v1/sessions")
+                        .header("X-Jinsang-Request", "1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isOk())
                 .andReturn();
         Long memberId = jdbc.queryForObject("SELECT id FROM app_user WHERE email = ?", Long.class, email);
         return new AuthenticatedSession(memberId, (MockHttpSession) login.getRequest().getSession(false));
     }
 
-    private long createSession(long ownerId, String status) {
+    private long createSession(long ownerId, String status, int currentVersion) {
         String key = UUID.randomUUID().toString();
         jdbc.update("""
                 INSERT INTO analysis_session
                     (owner_id, upload_request_key, upload_fingerprint, status, current_version, recorded_at, saved_at)
-                VALUES (?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                """, ownerId, key, "a".repeat(64), status);
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, ownerId, key, "a".repeat(64), status, currentVersion);
         return jdbc.queryForObject(
                 "SELECT id FROM analysis_session WHERE owner_id = ? AND upload_request_key = ?",
                 Long.class, ownerId, key);

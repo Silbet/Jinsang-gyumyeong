@@ -162,7 +162,7 @@ class AssemblyAiSttClientTest {
     }
 
     @Test
-    void throwsTimeoutWhenMaxPollAttemptsAreExceeded() {
+    void cleansUpAndThrowsTimeoutWhenMaxPollAttemptsAreExceeded() {
         properties.setMaxPollAttempts(2);
         server.expect(requestTo(BASE_URL + "/v2/upload"))
                 .andRespond(withSuccess("{\"upload_url\":\"https://cdn.assemblyai.test/upload-4\"}",
@@ -175,11 +175,35 @@ class AssemblyAiSttClientTest {
         server.expect(requestTo(BASE_URL + "/v2/transcript/tx-slow"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess("{\"id\":\"tx-slow\",\"status\":\"processing\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript/tx-slow"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> client.transcribe(new byte[] {1, 2}, "audio/webm"))
                 .isInstanceOf(SttException.class)
                 .extracting(ex -> ((SttException) ex).errorCode())
                 .isEqualTo(ErrorCode.STT_TIMEOUT);
+        server.verify();
+    }
+
+    @Test
+    void cleansUpExternalTranscriptWhenPollingFailsWithHttpError() {
+        server.expect(requestTo(BASE_URL + "/v2/upload"))
+                .andRespond(withSuccess("{\"upload_url\":\"https://cdn.assemblyai.test/upload-5\"}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript"))
+                .andRespond(withSuccess("{\"id\":\"tx-poll-err\",\"status\":\"queued\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript/tx-poll-err"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withServerError());
+        server.expect(requestTo(BASE_URL + "/v2/transcript/tx-poll-err"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.transcribe(new byte[] {1, 2}, "audio/webm"))
+                .isInstanceOf(SttException.class)
+                .extracting(ex -> ((SttException) ex).errorCode())
+                .isEqualTo(ErrorCode.STT_UPSTREAM_FAILED);
         server.verify();
     }
 
