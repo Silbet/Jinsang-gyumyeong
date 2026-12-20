@@ -188,7 +188,9 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          ip="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          docker compose up -d --wait --wait-timeout 240 db
+          trap 'docker compose stop db' EXIT
+          ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q db)")"
           tls="$RUNNER_TEMP/tls"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=development' -addext "subjectAltName=IP:$ip" \
             -keyout "$tls/phone.key" -out "$tls/phone.crt"
