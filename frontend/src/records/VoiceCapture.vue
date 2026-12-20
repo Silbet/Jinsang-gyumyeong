@@ -109,7 +109,11 @@ async function send() {
     if (current === revision) emit('stored', receipt)
   } catch (err) {
     if (current !== revision) return
-    if (err.status === 401) return emit('expired')
+    if (err.status === 401) {
+      // 세션이 바뀌었을 때는 이전 녹음을 다른 회원에게 다시 보내지 않는다.
+      phase.value = 'expired'
+      return
+    }
     phase.value = 'consent'
     error.value = message(err)
   }
@@ -154,10 +158,18 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
     </div>
     <div v-else>
       <span class="marker">01 &nbsp; 전송 확인</span>
-      <h1>{{ phase === 'uploading' ? '녹음을 전송하고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}</h1>
+      <h1 v-if="phase === 'expired'">로그인 상태가 바뀌었어요</h1>
+      <h1 v-else>{{ phase === 'uploading' ? '녹음을 전송하고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}</h1>
       <p>{{ clock(elapsed) }} · 이 기기에서 녹음한 원본</p>
       <audio controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
-      <div v-if="phase === 'consent' && !discard">
+      <div v-if="phase === 'expired'">
+        <p role="alert">전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.</p>
+        <div class="actions">
+          <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
+          <button class="secondary" @click="emit('expired')">임시본 닫고 로그인</button>
+        </div>
+      </div>
+      <div v-else-if="phase === 'consent' && !discard">
         <p>전송하면 진상규명에 원본을 비공개로 보관하고 AssemblyAI에서 대본을 만들어요. 변환 후 외부 자료 삭제를 요청해요.</p>
         <p>원본 음성은 가려지지 않아요. 대본을 검토하기 전에는 기록 전체를, 검토한 뒤에는 녹음만 따로 삭제할 수 있어요.</p>
         <label class="check"><input type="checkbox" v-model="consent"> 원본 보관과 AssemblyAI 음성 전송에 동의해요.</label>

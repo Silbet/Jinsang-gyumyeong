@@ -89,8 +89,10 @@ async function main() {
     p.on('request', r => {
       if (r.url().startsWith(base + '/api/v1/records')) requests.push(r.method() + ' ' + new URL(r.url()).pathname)
     })
+    let expired = false
     p.on('response', r => {
-      if (r.status() >= 400 && !r.url().endsWith('/sessions/current')) console.log('Unexpected HTTP', r.status(), new URL(r.url()).pathname)
+      if (r.status() === 401 && (r.url().endsWith('/sessions/current') || expired && r.url() === base + '/api/v1/records')) return
+      if (r.status() >= 400) failures.push([r.status(), new URL(r.url()).pathname])
     })
     const button = name => p.getByRole('button', { name, exact: true })
     const fits = async () => assert.equal(await p.evaluate(() =>
@@ -236,6 +238,23 @@ async function main() {
     await button('기록 전체 삭제').click()
     await button('삭제하기').click()
     await p.getByText(/저장한 대화가 없어요/).waitFor()
+    await button('녹음').click()
+    await button('녹음 시작').click()
+    await p.getByText('00:01', { exact: true }).waitFor()
+    await button('녹음 완료').click()
+    await p.getByRole('checkbox').check()
+    expired = true
+    await context.clearCookies()
+    await button('전송하고 대본 만들기').click()
+    await p.getByRole('heading', { name: '로그인 상태가 바뀌었어요' }).waitFor()
+    assert.equal(await button('같은 녹음 다시 전송').count(), 0)
+    const backup = p.waitForEvent('download')
+    await p.getByText('기기에 저장').click()
+    assert.ok(readFileSync(await (await backup).path()).length > 100)
+    assert.equal(calls.length, 5)
+    await button('임시본 닫고 로그인').click()
+    await button('로그인').waitFor()
+    console.log('PASS session expiry stops upload and permits local recovery')
     assert.deepEqual(failures, [])
     assert.equal(providerError, undefined)
     console.log('PASS byte-identical original, re-login, result after audio deletion and complete deletion')
