@@ -1,0 +1,80 @@
+const errors = {
+  INVALID_RECORDED_AT: '휴대폰의 날짜와 시간을 확인해 주세요.',
+  UNSUPPORTED_AUDIO: '지원하지 않는 녹음 형식이에요. 다른 브라우저에서 시도해 주세요.',
+  AUDIO_TOO_LARGE: '25MB를 넘었어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.',
+  UPLOAD_CONFLICT: '이미 전송된 녹음과 내용이 달라요. 내 기록을 확인해 주세요.',
+  STT_IN_PROGRESS: '이미 음성을 변환하고 있어요. 잠시 후 상태를 확인해 주세요.',
+  STT_NOT_CONFIGURED: '원본을 저장했어요. 서버에 AssemblyAI 키를 설정한 뒤 이 기록에서 다시 시도해 주세요.',
+  STT_EMPTY_TRANSCRIPT: '목소리를 구분하지 못했어요. 녹음에 대화가 들리는지 확인해 주세요.',
+  STT_INVALID_AUDIO: '음성을 읽지 못했어요. 녹음 상태를 확인해 주세요.',
+  STT_UPSTREAM_FAILED: '음성 변환에 실패했어요. 같은 녹음으로 다시 시도할 수 있어요.',
+  STT_TIMEOUT: '음성 변환 시간이 초과됐어요. 원본은 보관 중이에요.',
+  ANALYSIS_NOT_CONFIGURED: '검토한 대본을 저장했어요. 서버에 판정 모델을 설정한 뒤 다시 분석해 주세요.',
+  INVALID_ANALYSIS: '응답 형식이나 발언 근거를 확인할 수 없어 결과를 저장하지 않았어요. 다시 분석해 주세요.',
+  ANALYSIS_TIMEOUT: '분석 시간이 초과됐어요. 검토한 대본으로 다시 시도해 주세요.',
+  ANALYSIS_UNAVAILABLE: '판정 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.',
+  ANALYSIS_FAILED: '결과를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+  RECORD_BUSY: '처리 중인 기록이에요. 처리가 끝난 뒤 다시 시도해 주세요.',
+  REVIEW_REQUIRED: '먼저 화자와 대본을 검토해 주세요.',
+  BOTH_SPEAKERS_REQUIRED: '화자 A와 B의 발언을 모두 확인해 주세요.',
+  RECORD_NOT_FOUND: '이 기록을 찾을 수 없어요.',
+  TRANSCRIPT_LOCKED: '이미 확정한 대본이에요. 내 기록에서 다시 열어 주세요.',
+  REVIEW_TOO_LONG: '발언은 300개, 전체 내용은 3만 자까지 검토할 수 있어요.',
+  REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
+}
+
+export const message = error => errors[error?.code] ?? '요청을 완료하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.'
+export const states = {
+  STORED: '전사 전', TRANSCRIBING: '음성 변환 중', PENDING_REVIEW: '검토 대기', NEEDS_ROLE: '화자 확인',
+  PROCESSING: '분석 중', COMPLETED: '분석 완료', NEEDS_INFO: '판단 유보', FAILED: '재시도 필요',
+}
+export const verdicts = { NEITHER: '진상 없음', BOTH: '막상막하', EMPLOYEE: '직원 진상', CUSTOMER: '고객 진상' }
+export const levels = { NONE: '없음', MILD: '경미', CAUTION: '주의', SEVERE: '심각' }
+export function validId(id) {
+  return Number.isSafeInteger(id) && id > 0
+}
+
+export function recordApi(memberId, signal, fetcher = fetch) {
+  if (!validId(memberId)) throw new Error('Invalid member')
+  return async (path, { method = 'GET', body, key, timeout = 20000 } = {}) => {
+    const headers = { 'X-Jinsang-Member': String(memberId), Accept: 'application/json' }
+    if (method !== 'GET') headers['X-Jinsang-Request'] = '1'
+    if (key) headers['Idempotency-Key'] = key
+    if (body && !(body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(body)
+    }
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    signal.throwIfAborted()
+    signal.addEventListener('abort', cancel, { once: true })
+    const timer = setTimeout(cancel, timeout)
+    try {
+      const response = await fetcher('/api/v1/records' + path, {
+        method, body, headers, signal: controller.signal, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+      })
+      if (method === 'DELETE' && response.status === 204) return
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data || method === 'DELETE') {
+        throw Object.assign(new Error('Record request failed'), { status: response.status, code: data?.code })
+      }
+      return data
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+}
+
+// 같은 녹음에 대한 재시도는 항상 같은 키·시작 시각·원본을 보낸다.
+export function uploadRecording(api, capture, consent) {
+  if (consent !== true || !capture?.audio?.size || !capture.key) throw new Error('Consent required')
+  const body = new FormData()
+  body.append('audio', capture.audio, 'recording.' + capture.extension)
+  body.append('recordedAt', capture.recordedAt)
+  body.append('sttConsent', 'true')
+  return api('', { method: 'POST', body, key: capture.key, timeout: 120000 }).then(receipt => {
+    if (!validId(receipt?.recordId) || !Object.hasOwn(states, receipt.status)) throw new Error('Invalid receipt')
+    return receipt
+  })
+}

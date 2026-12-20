@@ -1,0 +1,81 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { draftTurns, mergeNext, redact, reviewBody, splitAt } from './review.js'
+import { clock } from './capture.js'
+
+const props = defineProps({ transcript: { type: Object, required: true }, busy: Boolean })
+const emit = defineEmits(['confirm', 'discard'])
+const turns = ref(draftTurns(props.transcript.utterances))
+const employee = ref(props.transcript.employeeSpeaker || '')
+const self = ref(props.transcript.userSpeaker || '')
+const context = ref(props.transcript.contextRedacted ?? '')
+const checked = ref(false)
+const tip = ref('')
+const body = computed(() => reviewBody(employee.value, self.value, context.value, turns.value))
+watch(body, () => { checked.value = false })
+const fields = new Map()
+
+function edit(action, index) {
+  const turn = turns.value[index]
+  const field = fields.get(turn.id)
+  tip.value = ''
+  if (action === 'mask' && !redact(turn, field.selectionStart, field.selectionEnd)) {
+    tip.value = '가릴 글자만 선택한 뒤 ‘선택 가리기’를 눌러 주세요.'
+    field.focus()
+  } else if (action === 'split' && !splitAt(turns.value, index, field.selectionStart)) {
+    tip.value = '문장을 나눌 위치에 커서를 놓고 다시 눌러 주세요.'
+    field.focus()
+  } else if (action === 'merge' && !mergeNext(turns.value, index)) {
+    tip.value = '같은 화자의 다음 발언과 2,000자 이내로 합칠 수 있어요.'
+  }
+}
+</script>
+
+<template>
+  <form @submit.prevent="body && checked && !busy && emit('confirm', body)">
+    <fieldset class="review" :disabled="busy">
+      <legend>누가 어떤 말을 했나요?</legend>
+      <p>녹음과 다른 부분을 고치고 이름, 전화번호, 주소 등은 직접 가려 주세요. 잘못 나뉜 발언은 커서 위치에서 나눌 수 있어요.</p>
+      <div class="roles">
+        <label>직원
+          <select v-model="employee" required aria-label="직원 화자">
+            <option value="" disabled>선택</option><option>A</option><option>B</option>
+          </select>
+        </label>
+        <label>고객<strong>{{ employee ? (employee === 'A' ? 'B' : 'A') : '자동 지정' }}</strong></label>
+        <label>나
+          <select v-model="self" required aria-label="본인 화자">
+            <option value="" disabled>선택</option><option>A</option><option>B</option>
+          </select>
+        </label>
+      </div>
+      <div v-for="(turn, i) in turns" :key="turn.id" class="turn">
+        <div class="speaker-row">
+          <select v-model="turn.speaker" :aria-label="(i + 1) + '번 화자'" @change="turn.origin = 'CORRECTED'">
+            <option value="" disabled>화자 선택</option><option value="A">화자 A</option><option value="B">화자 B</option>
+          </select>
+          <small>{{ employee && turn.speaker ? (turn.speaker === employee ? '직원' : '고객') : '' }}
+            {{ self && turn.speaker === self ? ' · 나' : '' }}</small>
+          <small v-if="turn.startMs != null" class="stamp">{{ clock(turn.startMs) }}</small>
+        </div>
+        <textarea v-model="turn.redactedText" :aria-label="(i + 1) + '번 발언'" maxlength="2000" required
+          :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
+          rows="2" @input="turn.origin = 'CORRECTED'; tip = ''" />
+        <div class="edit-tools">
+          <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
+          <button type="button" :disabled="turns.length >= 300" @mousedown.prevent @click="edit('split', i)">나누기</button>
+          <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
+        </div>
+      </div>
+      <p v-if="tip" role="status" class="rec-alert">{{ tip }}</p>
+      <label>상황 설명 <span class="optional">선택</span>
+        <textarea v-model="context" rows="2" maxlength="2000" placeholder="개인정보를 제외하고 필요한 맥락만 적어 주세요." />
+      </label>
+      <p v-if="!body">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
+      <label class="check"><input type="checkbox" v-model="checked" :disabled="!body">
+        화자와 개인정보 가림을 확인했어요. 검토한 대본과 상황 설명을 외부 AI에 보내 분석하는 데 동의해요.</label>
+      <button class="wide" :disabled="!body || !checked || busy">검토 완료하고 분석하기</button>
+      <button type="button" class="text-action" @click="emit('discard')">기록 전체 폐기</button>
+    </fieldset>
+  </form>
+</template>

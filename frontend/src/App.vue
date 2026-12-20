@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
+import RecordFlow from './records/RecordFlow.vue'
 import HealthStatus from './HealthStatus.vue'
 import { providers, providerStatus, beginSocial, readSocialOutcome, sessionCheckedSocialOutcome } from './social.js'
 import PasswordField from './PasswordField.vue'
@@ -9,6 +10,7 @@ import { authRequest, authMessage, validPassword } from './auth.js'
 
 const diagnostic = new URLSearchParams(window.location.search).get('view') === 'health'
 const member = ref(null)
+const flow = ref(null)
 const initialReset = diagnostic ? '' : new URLSearchParams(window.location.hash.slice(1)).get('reset')
 const resetToken = ref(initialReset || '')
 const resetForm = ref(null)
@@ -164,7 +166,7 @@ async function submit() {
 }
 
 async function logout() {
-  if (busy.value) return
+  if (busy.value || flow.value?.leave() === false) return
   busy.value = true
   error.value = ''
   try {
@@ -330,6 +332,7 @@ onMounted(() => {
     </header>
 
     <main id="main-content" class="shell-main" tabindex="-1">
+      <p v-if="member && error && !changeOpen" role="alert" class="alert">{{ error }}</p>
       <p v-if="socialMessage" role="status" class="notice">{{ socialMessage }}</p>
       <PasswordReset v-if="resetOpen" ref="resetForm" :token="resetToken"
         @cancel="closeReset()" @completed="closeReset(true)" />
@@ -362,12 +365,12 @@ onMounted(() => {
         </form>
         <button class="inline-link" type="button" :disabled="busy" @click="changeView(false)">홈으로 돌아가기</button>
       </section>
-      <section v-else-if="member" class="shell-card home-card">
-        <span class="eyebrow">나의 공간</span>
-        <h1 ref="title" tabindex="-1">상황을 차분히 돌아볼 수 있도록</h1>
+      <RecordFlow v-else-if="member" ref="flow" :member-id="member.memberId" :key="member.memberId"
+        @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')">
+        <span class="eyebrow">내 계정</span>
+        <h1 ref="title" tabindex="-1">계정 관리</h1>
         <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
-        <div v-if="error" role="alert" class="alert">{{ error }}</div>
-        <div v-if="member.email" class="social-note">
+        <div v-if="member.email && socialConfigured" class="social-note">
           <strong>소셜 계정 연결</strong>
           <small>기존 이메일 계정에 소셜 계정을 직접 연결할 수 있어요.</small>
           <div class="account-links">
@@ -394,7 +397,7 @@ onMounted(() => {
           <button v-if="member.email" class="inline-link" type="button" :disabled="busy" @click="changeView(true)">비밀번호 변경</button>
           <a href="/?view=health" class="inline-link">개발 환경 연결 상태</a>
         </div>
-      </section>
+      </RecordFlow>
       <div v-else class="auth-layout">
         <section class="intro">
           <span class="eyebrow">대화 대응 도우미</span>
@@ -432,7 +435,7 @@ onMounted(() => {
               {{ busy ? '확인 중…' : mode === 'signup' ? '가입하기' : '로그인' }}
             </button>
           </form>
-          <div class="social-note">
+          <div v-if="socialConfigured || socialStatus === 'error'" class="social-note">
             <strong>소셜 계정으로 시작하기</strong>
             <small>처음이면 가입하고, 이미 사용한 계정이면 바로 로그인해요.</small>
             <small>기존 이메일 계정과 연결하려면 먼저 이메일로 로그인해 주세요.</small>
@@ -461,7 +464,7 @@ onMounted(() => {
       </div>
     </main>
     <footer class="shell-footer">
-      <span>진상규명</span><small>개발 미리보기 · 실제 음성이나 개인정보는 입력하지 마세요.</small>
+      <span>진상규명</span><small>개발 환경 · 개인정보가 없는 예시 대화로 테스트해 주세요.</small>
     </footer>
   </div>
 </template>

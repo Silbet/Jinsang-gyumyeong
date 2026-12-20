@@ -1,0 +1,231 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { recordApi, states, verdicts, message, validId } from './api.js'
+import VoiceCapture from './VoiceCapture.vue'
+import TranscriptReview from './TranscriptReview.vue'
+import AnalysisResult from './AnalysisResult.vue'
+import './records.css'
+
+const props = defineProps({ memberId: { type: Number, required: true } })
+const emit = defineEmits(['expired'])
+const abort = new AbortController()
+const api = recordApi(props.memberId, abort.signal)
+const screen = ref('record')
+const active = ref(false)
+const waiting = ref('')
+const error = ref('')
+const entries = ref([])
+const before = ref(null)
+const detail = ref(null)
+const draft = ref(null)
+const id = ref(null)
+const removal = ref('')
+const title = ref(null)
+const path = computed(() => '/' + id.value)
+const working = computed(() => ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
+const confirmed = computed(() => !!detail.value?.transcript)
+const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
+const tabs = { record: '녹음', history: '내 기록', account: '계정' }
+const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+let poll, attempts = 0
+
+function focusPanel() {
+  nextTick(() => title.value?.focus({ preventScroll: false }))
+}
+
+function clear() {
+  clearTimeout(poll)
+  attempts = 0
+  error.value = removal.value = ''
+  detail.value = draft.value = id.value = before.value = null
+  entries.value = []
+}
+
+async function perform(label, work) {
+  if (waiting.value) return
+  clearTimeout(poll)
+  error.value = ''
+  waiting.value = label
+  try {
+    await work()
+  } catch (err) {
+    if (abort.signal.aborted) return
+    if (err.status === 401) return emit('expired')
+    error.value = message(err)
+    if (id.value && !draft.value && err.status !== 404) {
+      // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
+      try { await refresh() } catch (again) {
+        if (again.status === 401) emit('expired')
+      }
+    }
+  } finally {
+    waiting.value = ''
+  }
+}
+
+async function list() {
+  const data = await api(before.value ? '?before=' + before.value : '')
+  if (!Array.isArray(data.items) || data.items.some(item => !validId(item.id))) throw new Error('List')
+  entries.value.push(...data.items)
+  before.value = data.nextBefore
+}
+
+function navigate(tab) {
+  if (waiting.value || active.value) return
+  if (draft.value && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
+  clear()
+  screen.value = tab
+  if (tab === 'history') perform('기록을 불러오고 있어요', list)
+  focusPanel()
+}
+
+async function refresh() {
+  const data = await api(path.value)
+  if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
+  detail.value = data
+  if (!data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
+    const text = await api(path.value + '/transcript')
+    if (text.recordId !== id.value || !text.utterances?.length || text.maskState === 'REVIEWED') {
+      throw new Error('Review changed')
+    }
+    draft.value = text
+  }
+  if (working.value && attempts++ < 40 && !abort.signal.aborted) {
+    poll = setTimeout(() => perform('진행 상태를 확인하고 있어요', refresh), 3000)
+  }
+}
+
+async function transcribe() {
+  const text = await api(path.value + '/stt', { method: 'POST', timeout: 150000 })
+  if (text.recordId !== id.value) throw new Error('Wrong transcript')
+  await refresh()
+  focusPanel()
+}
+
+function open(recordId, start = false) {
+  if (!validId(recordId) || waiting.value) return
+  clear()
+  active.value = false
+  screen.value = 'detail'
+  id.value = recordId
+  perform(start ? '녹음을 대본으로 바꾸고 있어요' : '기록을 열고 있어요', start ? transcribe : refresh)
+  focusPanel()
+}
+
+async function analyse() {
+  waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
+  await api(path.value + '/analyses', { method: 'POST', timeout: 75000 })
+  await refresh()
+  focusPanel()
+}
+
+function confirmReview(body) {
+  perform('검토한 대본을 저장하고 있어요', async () => {
+    const response = await api(path.value + '/transcript/review', { method: 'PUT', body })
+    if (response.recordId !== id.value || response.maskState !== 'REVIEWED') throw new Error('Not reviewed')
+    draft.value = null
+    await analyse()
+  })
+}
+
+function remove() {
+  const audioOnly = removal.value === 'audio'
+  removal.value = ''
+  perform('삭제하고 있어요', async () => {
+    await api(path.value + (audioOnly ? '/audio' : ''), { method: 'DELETE' })
+    if (audioOnly) await refresh()
+    else {
+      clear()
+      screen.value = 'history'
+      await list()
+    }
+    focusPanel()
+  })
+}
+
+function leave() {
+  return !(active.value || draft.value) || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
+}
+defineExpose({ leave })
+onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
+</script>
+
+<template>
+  <div class="records">
+    <nav aria-label="나의 공간">
+      <button v-for="(name, tab) in tabs" :key="tab" :disabled="active || !!waiting"
+        :aria-current="(tab === screen || (screen === 'detail' && tab === 'history')) ? 'page' : undefined"
+        @click="navigate(tab)">{{ name }}</button>
+    </nav>
+    <div class="rec-panel" ref="title" tabindex="-1" :aria-busy="!!waiting">
+      <VoiceCapture v-if="screen === 'record'" :api="api" @active="active = $event" @expired="emit('expired')"
+        @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')" />
+      <slot v-else-if="screen === 'account'" />
+      <template v-else-if="screen === 'history'">
+        <span class="marker">내 기록</span>
+        <h1>저장한 대화</h1>
+        <p v-if="!waiting && !error && !entries.length">저장한 대화가 없어요. 전송에 동의한 녹음만 이곳에 남아요.</p>
+        <button class="entry" v-for="item in entries" :key="item.id" :disabled="!!waiting" @click="open(item.id)">
+          <span>{{ dates.format(new Date(item.savedAtUtc + 'Z')) }}
+            <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
+          </span>
+          <span>{{ verdicts[item.finalVerdict] || states[item.status] }}　›</span>
+        </button>
+        <button v-if="before" class="secondary wide" :disabled="!!waiting" @click="perform('기록을 불러오고 있어요', list)">더 보기</button>
+      </template>
+      <template v-else-if="screen === 'detail' && detail">
+        <template v-if="!waiting">
+          <AnalysisResult v-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail" />
+          <template v-else-if="draft">
+            <span class="marker">02 &nbsp; 대본 검토</span>
+            <h1>대화 내용을 확인해 주세요</h1>
+          </template>
+          <template v-else>
+            <span class="marker">{{ states[detail.status] }}</span>
+            <h1>{{ working ? '대화를 정리하고 있어요' : confirmed ? '검토한 대본이 있어요' : '원본을 저장했어요' }}</h1>
+            <p v-if="working">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
+          </template>
+        </template>
+        <p class="metadata">{{ dates.format(new Date(detail.recordedAt)) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
+        <template v-if="detail.hasAudio">
+          <audio :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
+          <a class="download" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
+        </template>
+        <details v-if="confirmed" class="reviewed">
+          <summary>검토한 대본 보기</summary>
+          <p v-for="turn in detail.transcript.turns" :key="turn.turnId">
+            <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
+            {{ turn.redactedText }}
+          </p>
+          <p v-if="detail.transcript.contextRedacted">상황 설명 · {{ detail.transcript.contextRedacted }}</p>
+        </details>
+        <template v-if="!waiting && !removal">
+          <button v-if="working" class="secondary wide" @click="perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
+          <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', analyse)">검토한 대본으로 분석하기</button>
+          <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
+            @click="perform('녹음을 대본으로 바꾸고 있어요', transcribe)">대본 변환 재시도</button>
+          <div v-if="!working && !draft" class="actions">
+            <button v-if="confirmed && detail.hasAudio" class="text-action" @click="removal = 'audio'">녹음만 삭제</button>
+            <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
+          </div>
+        </template>
+        <TranscriptReview v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
+          :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
+        <div v-if="removal" class="prompt">
+          <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
+          <p>삭제하면 되돌릴 수 없어요.</p>
+          <div class="actions">
+            <button class="secondary" @click="removal = ''">취소</button>
+            <button class="danger" @click="remove">삭제하기</button>
+          </div>
+        </div>
+      </template>
+      <div v-if="waiting" class="progress-note" role="status">{{ waiting }}</div>
+      <div v-if="error" class="rec-alert" role="alert">
+        {{ error }}
+        <button v-if="id && !draft" class="text-action" @click="open(id)">기록 다시 열기</button>
+        <button v-if="screen === 'history'" class="text-action" @click="navigate('history')">다시 확인</button>
+      </div>
+    </div>
+  </div>
+</template>
