@@ -97,7 +97,7 @@ jobs:
           JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
           JG_MYSQL_IT_USER: jinsang_ci
           JG_MYSQL_IT_PASSWORD: jinsang_ci_password
-        run: ./mvnw -B -Dtest=HistorySearchMySqlTest,AuthMySqlTest clean verify
+        run: ./mvnw -B -Dtest=HistorySearchMySqlTest,AuthMySqlTest,RecordDetailMySqlTest clean verify
       - name: Require all MySQL cases to execute
         run: |
           python3 - <<'PY'
@@ -107,6 +107,7 @@ jobs:
           suites = {
               "com.jinsang.history.HistorySearchMySqlTest": 6,
               "com.jinsang.auth.AuthMySqlTest": 7,
+              "com.jinsang.history.RecordDetailMySqlTest": 1,
           }
           for name, minimum in suites.items():
               suite = ET.parse(Path(f"target/surefire-reports/TEST-{name}.xml")).getroot()
