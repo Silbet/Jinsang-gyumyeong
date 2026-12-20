@@ -1,5 +1,6 @@
 package com.jinsang.history;
 
+import com.jinsang.recording.RecordFailure;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -40,6 +41,21 @@ public class HistorySearchService {
         List<Item> visible = rows.subList(0, pageSize);
         Item last = visible.get(visible.size() - 1);
         return new Page(visible, new Cursor(owner.memberId(), filters, last.savedAtUtc(), last.id()));
+    }
+
+    public record Recent(List<Item> items, Long nextBefore) {}
+
+    @Transactional(readOnly = true)
+    public Recent recent(AuthenticatedOwner owner, Long before) {
+        var filters = new Filters(null, null, null, null);
+        Cursor after = null;
+        if (before != null) {
+            LocalDateTime time = mapper.findBoundary(owner.memberId(), before);
+            if (time == null) throw new RecordFailure(400, "INVALID_CURSOR");
+            after = new Cursor(owner.memberId(), filters, time, before);
+        }
+        Page page = search(owner, filters, after, 20);
+        return new Recent(page.items(), page.nextCursor == null ? null : page.nextCursor.id);
     }
 
     private static LocalDateTime utc(Instant time) {

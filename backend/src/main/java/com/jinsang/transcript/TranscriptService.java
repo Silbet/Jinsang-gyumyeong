@@ -129,9 +129,12 @@ public class TranscriptService {
                     HttpStatus.BAD_REQUEST, "INVALID_ROLE_MAPPING", "Roles must be assigned to speaker A or B");
         }
 
-        AnalysisSession session = requireOwnedSession(ownerId, recordId);
+        AnalysisSession session = sessionRepository.lockOwned(recordId, ownerId)
+                .filter(s -> s.getStatus() != State.DELETING)
+                .orElseThrow(() -> new TranscriptDomainException(HttpStatus.NOT_FOUND, "RECORD_NOT_FOUND", "No record"));
         requireInitialReviewState(session);
         TranscriptRevision revision = requireLatestRevision(session.getId());
+        if (revision.getMaskState() == MaskState.REVIEWED) throw lockedReview();
         revision.assignRoles(request.employeeSpeaker(), request.userSpeaker());
         revisionRepository.save(revision);
         List<Utterance> utterances = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(revision.getId());
@@ -142,12 +145,11 @@ public class TranscriptService {
     public TranscriptResponse confirmReview(long ownerId, long recordId, ReviewTranscriptRequest request) {
         validateReviewRequest(request);
 
-        AnalysisSession session = requireOwnedSession(ownerId, recordId);
+        AnalysisSession session = sessionRepository.lockOwned(recordId, ownerId)
+                .filter(s -> s.getStatus() != State.DELETING)
+                .orElseThrow(() -> new TranscriptDomainException(HttpStatus.NOT_FOUND, "RECORD_NOT_FOUND", "No record"));
         requireInitialReviewState(session);
         TranscriptRevision revision = requireLatestRevision(session.getId());
-
-        utteranceRepository.deleteByRevisionId(revision.getId());
-        utteranceRepository.flush();
 
         List<Utterance> updated = new ArrayList<>(request.turns().size());
         int seqNo = 1;
@@ -175,6 +177,23 @@ public class TranscriptService {
             }
         }
 
+        if (updated.stream().map(Utterance::getSpeaker).distinct().count() != 2) {
+            throw new TranscriptDomainException(HttpStatus.BAD_REQUEST, "BOTH_SPEAKERS_REQUIRED", "Check speakers");
+        }
+        if (revision.getMaskState() == MaskState.REVIEWED) {
+            var saved = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(revision.getId());
+            String context = request.contextRedacted() == null ? "" : request.contextRedacted().trim();
+            if (revision.getEmployeeSpeaker() != request.employeeSpeaker()
+                    || revision.getUserSpeaker() != request.userSpeaker()
+                    || !Objects.equals(revision.getContextRedacted(), context.isEmpty() ? null : context)
+                    || !saved.stream().map(TranscriptService::content).toList()
+                            .equals(updated.stream().map(TranscriptService::content).toList())) {
+                throw lockedReview();
+            }
+            return TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, saved);
+        }
+        utteranceRepository.deleteByRevisionId(revision.getId());
+        utteranceRepository.flush();
         List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
         revision.confirmReview(
                 request.employeeSpeaker(),
@@ -253,6 +272,15 @@ public class TranscriptService {
         }
     }
 
+    private static TranscriptDomainException lockedReview() {
+        return new TranscriptDomainException(HttpStatus.CONFLICT, "TRANSCRIPT_LOCKED", "Review already confirmed");
+    }
+
+    private static TurnInput content(Utterance turn) {
+        return new TurnInput(turn.getSpeaker(), turn.getRedactedText(), turn.getOrigin(), turn.getMaskMode(),
+                turn.getStartMs(), turn.getEndMs(), turn.getConfidence());
+    }
+
     private void validateReviewRequest(ReviewTranscriptRequest request) {
         if (request == null) {
             throw new TranscriptDomainException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Request body is required");
@@ -266,12 +294,18 @@ public class TranscriptService {
             throw new TranscriptDomainException(
                     HttpStatus.BAD_REQUEST, "EMPTY_TRANSCRIPT", "At least one utterance is required");
         }
+        int total = request.contextRedacted() == null ? 0 : request.contextRedacted().length();
+        if (request.turns().size() > 300 || total > 2000) {
+            throw new TranscriptDomainException(HttpStatus.BAD_REQUEST, "REVIEW_TOO_LONG", "Review too long");
+        }
         for (TurnInput turn : request.turns()) {
             if (turn == null || turn.speaker() == null || !turn.speaker().isAssignedRoleSpeaker()) {
                 throw new TranscriptDomainException(
                         HttpStatus.BAD_REQUEST, "INVALID_SPEAKER", "Each reviewed utterance must specify speaker A or B");
             }
-            if (turn.redactedText() == null || turn.redactedText().isBlank()) {
+            if (turn.redactedText() == null || turn.redactedText().isBlank()
+                    || turn.redactedText().length() > 2000 || (total += turn.redactedText().length()) > 30000
+                    || turn.origin() == UtteranceOrigin.AUDIO_AI) {
                 throw new TranscriptDomainException(
                         HttpStatus.BAD_REQUEST, "INVALID_UTTERANCE", "Utterance text must not be blank");
             }

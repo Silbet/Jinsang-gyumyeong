@@ -1,0 +1,150 @@
+package com.jinsang.recording;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jinsang.testing.IsolatedTestDatabase;
+import com.jinsang.transcript.Speaker;
+import com.jinsang.transcript.stt.SttClient;
+import com.jinsang.transcript.stt.SttTranscription;
+import com.jinsang.transcript.stt.SttUtterance;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("mysql-it")
+@EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "(?s).*")
+class RecordingMySqlTest {
+    private static final String BASE = "/api/v1/records";
+    private static final String HEADER = "X-Jinsang-Request";
+    private static final byte[] AUDIO = "OggS\0OpusHead-synthetic-test".getBytes(StandardCharsets.US_ASCII);
+    private static final String REVIEW = """
+            {"employeeSpeaker":"A","userSpeaker":"B","contextRedacted":"가상 상황",
+             "turns":[{"speaker":"A","redactedText":"[가림]으로 접수했어요.","origin":"CORRECTED","maskMode":"MANUAL"},
+                      {"speaker":"B","redactedText":"확인해 주세요.","origin":"STT","maskMode":"NONE"}]}
+            """;
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @MockitoBean SttClient stt;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        String port = System.getenv("JG_MYSQL_IT_PORT");
+        String user = System.getenv("JG_MYSQL_IT_USER");
+        String password = System.getenv("JG_MYSQL_IT_PASSWORD");
+        if (port == null || !port.matches("[1-9][0-9]{0,4}") || Integer.parseInt(port) > 65535
+                || user == null || user.isBlank() || "root".equalsIgnoreCase(user.trim())
+                || password == null || password.isBlank()) throw new IllegalStateException("Isolated DB required");
+        IsolatedTestDatabase.pin(registry, "jdbc:mysql://127.0.0.1:" + port
+                + "/jinsang_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+                + "&connectTimeout=3000&socketTimeout=5000", user, password, "jinsang_it",
+                "classpath:db/migration,classpath:db/mysql", "validate");
+    }
+
+    private MockHttpSession login() throws Exception {
+        String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
+                "password", "synthetic-" + UUID.randomUUID() + "1"));
+        mvc.perform(post("/api/v1/members").header(HEADER, "1").contentType("application/json")
+                .content(credentials)).andExpect(status().isCreated());
+        return (MockHttpSession) mvc.perform(post("/api/v1/sessions").header(HEADER, "1")
+                .contentType("application/json").content(credentials)).andExpect(status().isOk())
+                .andReturn().getRequest().getSession(false);
+    }
+
+    private MockHttpServletRequestBuilder upload(String key, String consent, byte[] bytes) {
+        return multipart(BASE).file(new MockMultipartFile("audio", "ignored.ogg", "audio/ogg;codecs=opus", bytes))
+                .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", consent)
+                .header(HEADER, "1").header("Idempotency-Key", key).secure(true);
+    }
+
+    @Test
+    void rejectsUnconfirmedInvalidCrossOriginAndAnonymousRequests() throws Exception {
+        var owner = login();
+        String key = UUID.randomUUID().toString();
+        mvc.perform(upload(key, "true", AUDIO)).andExpect(status().isUnauthorized());
+        mvc.perform(upload(key, "false", AUDIO).session(owner)).andExpect(status().isBadRequest());
+        mvc.perform(upload(key, "true", AUDIO).param("sttConsent","true").session(owner))
+                .andExpect(status().isBadRequest());
+        mvc.perform(upload(key, "true", AUDIO).session(owner).header("Origin", "https://other.invalid"))
+                .andExpect(status().isForbidden());
+        mvc.perform(upload(key, "true", AUDIO).session(owner).header("X-Jinsang-Member", "0"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(upload(key, "true", new byte[20]).session(owner)).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    void savesOnceAndRestoresAnOwnersReviewedConversation() throws Exception {
+        var owner = login();
+        var other = login();
+        String key = UUID.randomUUID().toString();
+        String body = mvc.perform(upload(key, "true", AUDIO).session(owner)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("STORED")).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        byte[] changed = AUDIO.clone();
+        changed[changed.length - 1]++;
+        mvc.perform(upload(key, "true", changed).session(owner)).andExpect(status().isConflict());
+        mvc.perform(get(BASE).session(other)).andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get(path).session(other)).andExpect(status().isNotFound());
+        mvc.perform(get(path + "/audio").session(other)).andExpect(status().isNotFound());
+        mvc.perform(delete(path).session(other).header(HEADER, "1")).andExpect(status().isNotFound());
+        mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(AUDIO));
+        mvc.perform(get(path + "/audio").header("Range","bytes=0-3").session(owner))
+                .andExpect(status().isPartialContent()).andExpect(content().bytes("OggS".getBytes(StandardCharsets.US_ASCII)));
+        when(stt.transcribe(any(byte[].class), eq("audio/ogg"))).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "가상 원문으로 접수했어요.", 0, 900, null),
+                new SttUtterance(Speaker.B, "확인해 주세요.", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").header(HEADER, "1").session(owner)).andExpect(status().isCreated());
+        mvc.perform(post(path + "/stt").header(HEADER, "1").session(owner)).andExpect(status().isOk());
+        verify(stt).transcribe(eq(AUDIO), eq("audio/ogg"));
+        verify(stt).deleteExternalTranscript("stub");
+        mvc.perform(upload(key, "true", AUDIO).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordId").value(id)).andExpect(jsonPath("$.status").value("PENDING_REVIEW"));
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.transcript").isEmpty());
+        mvc.perform(delete(path + "/audio").session(owner).header(HEADER, "1")).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                    .contentType("application/json").content(REVIEW)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.maskState").value("REVIEWED"));
+        }
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW.replace("[가림]","후속 수정")))
+                .andExpect(status().isConflict());
+        mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(delete(path + "/audio").session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isNotFound());
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.hasAudio").value(false))
+                .andExpect(jsonPath("$.transcript.turns[0].redactedText").value("[가림]으로 접수했어요."));
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+        mvc.perform(get(path).session(owner)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?", Integer.class, id))
+                .isZero();
+    }
+}

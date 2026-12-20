@@ -1,19 +1,21 @@
 package com.jinsang.transcript.stt;
 
-import com.jinsang.transcript.TranscriptDomainException;
+import com.jinsang.recording.OriginalAudioStorage;
 import com.jinsang.transcript.audio.AudioStorage;
 import java.time.Duration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 @Configuration
 @EnableConfigurationProperties(AssemblyAiProperties.class)
 public class SttConfiguration {
+    @Bean
+    AudioStorage audioStorage(OriginalAudioStorage originals) {
+        return originals::loadOriginalAudio;
+    }
 
     @Bean
     SttClient sttClient(AssemblyAiProperties properties) {
@@ -26,14 +28,4 @@ public class SttConfiguration {
         return new AssemblyAiSttClient(restClient, properties);
     }
 
-    @Bean
-    @ConditionalOnMissingBean(AudioStorage.class)
-    AudioStorage unconfiguredAudioStorage() {
-        return recordId -> {
-            throw new TranscriptDomainException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "AUDIO_STORAGE_UNAVAILABLE",
-                    "Original audio storage is not configured");
-        };
-    }
 }
