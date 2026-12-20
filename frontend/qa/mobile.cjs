@@ -1,0 +1,176 @@
+// 테스트 전용 HTTPS 앱과 두 공급자 규격의 로컬 대역을 연결한다. 실음성, API 키, 계정은 사용하지 않는다.
+const assert = require('node:assert/strict')
+const { createServer } = require('node:https')
+const { once } = require('node:events')
+const { readFileSync } = require('node:fs')
+const { randomUUID, X509Certificate, createHash } = require('node:crypto')
+const { chromium } = require('playwright-core')
+
+const cert = readFileSync(process.env.JG_TEST_TLS + '/test.crt')
+const key = readFileSync(process.env.JG_TEST_TLS + '/test.key')
+const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64')
+const calls = []
+let audio
+let providerError
+const server = createServer({ cert, key }, async (req, res) => {
+  try {
+    const route = req.method + ' ' + req.url
+    calls.push(route)
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = Buffer.concat(chunks)
+    const respond = data => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify(data))
+    }
+    if (route === 'POST /v2/upload') {
+      assert.equal(req.headers.authorization, 'local-test')
+      audio = body
+      assert.equal(audio.readUInt32BE(0), 0x1a45dfa3)
+      return respond({ upload_url: 'https://example.invalid/synthetic' })
+    }
+    if (route === 'POST /v2/transcript') {
+      const task = JSON.parse(body)
+      assert.equal(task.speaker_labels, true)
+      assert.equal(task.language_code, 'ko')
+      return respond({ id: 'synthetic' })
+    }
+    if (route === 'GET /v2/transcript/synthetic') {
+      return respond({ status: 'completed', id: 'synthetic', utterances: [
+        { speaker: 'A', text: '가상표식 안내입니다.', start: 0, end: 500, confidence: 0.98 },
+        { speaker: 'B', text: '확인 부탁드립니다.', start: 520, end: 1150, confidence: 0.97 },
+      ] })
+    }
+    if (route === 'DELETE /v2/transcript/synthetic') return respond({ status: 'deleted' })
+    assert.equal(route, 'POST /v1/chat/completions')
+    assert.equal(req.headers.authorization, 'Bearer local-test')
+    assert.ok(!body.toString().includes('가상표식'))
+    const payload = JSON.parse(body)
+    const input = JSON.parse(payload.messages[1].content)
+    assert.equal(input.turns[0].text, '[가림] 안내입니다.')
+    assert.equal(input.turns[1].role, 'CUSTOMER')
+    assert.equal(input.userRole, 'EMPLOYEE')
+    assert.deepEqual(Object.keys(input).sort(), ['context', 'turns', 'userRole', 'version'])
+    const result = {
+      status: 'READY', summary: '절차 확인을 주고받았어요.', empathy: '차분히 응대하셨어요.',
+      advice: '안내를 이어가세요.', example: '확인하고 안내드릴게요.',
+      findings: input.turns.map(t => ({ role: t.role, level: 'NONE', type: null, evidenceIds: [t.id],
+        reason: '통상적인 문의와 안내', impact: null, alternative: null })),
+    }
+    respond({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }] })
+  } catch (error) {
+    providerError = error
+    res.writeHead(500)
+    res.end()
+  }
+})
+
+async function main() {
+  assert.ok(/^[0-9]+$/.test(process.argv[2]))
+  const base = 'https://127.0.0.1:' + process.argv[2]
+  server.listen(19371, '127.0.0.1')
+  await once(server, 'listening')
+  const browser = await chromium.launch({
+    executablePath: process.env.JG_CHROME,
+    args: ['--use-fake-device-for-media-stream', '--ignore-certificate-errors-spki-list=' + pin],
+  })
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+      permissions: ['microphone'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    const p = await context.newPage()
+    p.setDefaultTimeout(12000)
+    const failures = [], requests = []
+    p.on('pageerror', e => failures.push(e.message))
+    p.on('request', r => {
+      if (r.url().startsWith(base + '/api/v1/records')) requests.push(r.method() + ' ' + new URL(r.url()).pathname)
+    })
+    p.on('response', r => {
+      if (r.status() >= 400 && !r.url().endsWith('/sessions/current')) console.log('Unexpected HTTP', r.status(), new URL(r.url()).pathname)
+    })
+    const button = name => p.getByRole('button', { name, exact: true })
+    const fits = async () => assert.equal(await p.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth + 1), true, 'mobile horizontal overflow')
+    const credentials = { email: randomUUID() + '@example.invalid', password: 'Test7-' + randomUUID() }
+    const login = async () => {
+      await p.locator('#email').fill(credentials.email)
+      await p.locator('#password').fill(credentials.password)
+      await button('로그인').click()
+      await button('녹음 시작').waitFor()
+    }
+    await p.goto(base)
+    await button('처음이신가요? 회원가입').click()
+    await p.locator('#email').fill(credentials.email)
+    await p.locator('#password').fill(credentials.password)
+    await p.locator('#confirmation').fill(credentials.password)
+    await button('가입하기').click()
+    await button('로그인').waitFor()
+    await login()
+    await p.reload()
+    await button('녹음 시작').waitFor()
+    await fits()
+    console.log('PASS signup, login, persisted session')
+    await button('녹음 시작').click()
+    await button('녹음 취소').click()
+    await button('계속 녹음').click()
+    await button('녹음 취소').click()
+    await button('폐기하기').click()
+    await button('녹음 시작').click()
+    await p.getByText('00:01', { exact: true }).waitFor()
+    await button('녹음 완료').click()
+    await p.getByText('아직 전송하지 않았어요').waitFor()
+    await fits()
+    assert.equal(await button('전송하고 대본 만들기').isDisabled(), true)
+    const download = p.waitForEvent('download')
+    await p.getByText('기기에 저장').click()
+    const local = readFileSync(await (await download).path())
+    assert.ok(local.length > 100)
+    assert.equal(requests.length, 0)
+    assert.equal(calls.length, 0)
+    console.log('PASS real browser MediaRecorder, cancel, download and zero pre-consent record requests')
+    await p.getByRole('checkbox').check()
+    await button('전송하고 대본 만들기').dblclick()
+    await p.getByLabel('직원 화자').waitFor()
+    assert.deepEqual(audio, local)
+    assert.deepEqual(calls, ['POST /v2/upload', 'POST /v2/transcript', 'GET /v2/transcript/synthetic',
+      'DELETE /v2/transcript/synthetic'])
+    assert.equal(requests.filter(x => x === 'POST /api/v1/records').length, 1)
+    await p.reload()
+    await button('내 기록').click()
+    await p.locator('.entry').first().click()
+    await p.getByLabel('직원 화자').selectOption('A')
+    await p.getByLabel('본인 화자').selectOption('A')
+    await p.getByLabel('1번 발언').evaluate(el => { el.focus(); el.setSelectionRange(0, 4) })
+    await button('선택 가리기').first().click()
+    assert.equal(await p.getByLabel('1번 발언').inputValue(), '[가림] 안내입니다.')
+    await fits()
+    assert.equal(await button('검토 완료하고 분석하기').isDisabled(), true)
+    await p.getByRole('checkbox').check()
+    await button('검토 완료하고 분석하기').click()
+    await p.getByRole('heading', { name: '진상 없음' }).waitFor()
+    await fits()
+    assert.equal(calls.at(-1), 'POST /v1/chat/completions')
+    assert.equal(calls.length, 5)
+    console.log('PASS stored original, STT and DELETE, resume, masking and verified result')
+    const original = p.waitForEvent('download')
+    await p.getByText('원본 다운로드').click()
+    assert.deepEqual(readFileSync(await (await original).path()), local)
+    await button('로그아웃').click()
+    await login()
+    await button('내 기록').click()
+    await p.locator('.entry').first().click()
+    await p.getByText('절차 확인을 주고받았어요.').waitFor()
+    await button('녹음만 삭제').click()
+    await button('삭제하기').click()
+    await p.getByText(/녹음 없음/).waitFor()
+    await p.getByText('절차 확인을 주고받았어요.').waitFor()
+    await button('기록 전체 삭제').click()
+    await button('삭제하기').click()
+    await p.getByText(/저장한 대화가 없어요/).waitFor()
+    assert.deepEqual(failures, [])
+    assert.equal(providerError, undefined)
+    console.log('PASS byte-identical original, re-login, result after audio deletion and complete deletion')
+  } finally {
+    await browser.close()
+  }
+}
+main().catch(error => { console.error(providerError || error); process.exitCode = 1 }).finally(() => server.close())

@@ -118,3 +118,30 @@ jobs:
                   raise SystemExit(f"{name} was not executed successfully: {counts}")
               print(f"{name}: {counts['tests']} executed, no skips or failures")
           PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Prepare mobile browser test with a disposable loopback certificate
+        run: |
+          npm ci --prefix ../frontend
+          npm run build --prefix ../frontend
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --ignore-scripts playwright-core@1.62.1
+          mkdir -m 700 "$RUNNER_TEMP/tls"
+          cd "$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout test.key -out test.crt
+          keytool -importcert -noprompt -alias loopback -file test.crt -keystore trust.p12 -storepass changeit
+      - name: Verify mobile Vue to Spring and MySQL over HTTPS with synthetic audio
+        env:
+          JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
+          JG_MYSQL_IT_USER: jinsang_ci
+          JG_MYSQL_IT_PASSWORD: jinsang_ci_password
+          JG_BROWSER_IT: 'true'
+        run: |
+          export JG_TEST_TLS="$RUNNER_TEMP/tls"
+          export JG_CHROME="$(command -v google-chrome)"
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          ./mvnw -o -B -Dtest=MobileFlowMySqlTest -Djavax.net.ssl.trustStore="$JG_TEST_TLS/trust.p12" \
+            -Djavax.net.ssl.trustStorePassword=changeit test
+          grep -q 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0' \
+            target/surefire-reports/com.jinsang.recording.MobileFlowMySqlTest.txt
