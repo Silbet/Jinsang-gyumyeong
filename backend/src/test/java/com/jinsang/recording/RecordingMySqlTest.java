@@ -14,12 +14,16 @@ import com.jinsang.analysis.JudgmentClient;
 import com.jinsang.testing.IsolatedTestDatabase;
 import com.jinsang.transcript.Speaker;
 import com.jinsang.transcript.stt.SttClient;
+import com.jinsang.transcript.stt.SttException;
 import com.jinsang.transcript.stt.SttTranscription;
 import com.jinsang.transcript.stt.SttUtterance;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,6 +102,71 @@ class RecordingMySqlTest {
                 .andExpect(status().isUnauthorized());
         mvc.perform(upload(key, "true", new byte[20]).session(owner)).andExpect(status().isUnsupportedMediaType());
         mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    void keepsTheOriginalWhenTranscriptionIsUnavailableAndAllowsAnOwnedRetry() throws Exception {
+        var owner = login();
+        byte[] mp4 = new byte[] {0, 0, 0, 16, 'f', 't', 'y', 'p', 'M', '4', 'A', ' ', 0, 0, 0, 0};
+        var request = multipart(BASE).file(new MockMultipartFile("audio", "test.m4a", "audio/mp4", mp4))
+                .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", "true")
+                .header(HEADER, "1").header("Idempotency-Key", UUID.randomUUID().toString()).session(owner);
+        var receipt = mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        when(stt.transcribe(eq(mp4), eq("audio/mp4")))
+                .thenThrow(new SttException(SttException.ErrorCode.STT_NOT_CONFIGURED, "test"))
+                .thenReturn(new SttTranscription("stub", List.of(
+                        new SttUtterance(Speaker.A, "모의 응답", 0, 900, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1"))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("STT_NOT_CONFIGURED"));
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.hasAudio").value(true)).andExpect(jsonPath("$.result").isEmpty());
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isOk()).andExpect(content().bytes(mp4));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("PENDING_REVIEW"));
+        org.mockito.Mockito.verifyNoInteractions(judgments);
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void concurrentAnalysisReusesTheClaimAndProtectsAnInFlightRecord() throws Exception {
+        var owner = login();
+        var receipt = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "가상 문의", 0, 900, null),
+                new SttUtterance(Speaker.B, "가상 안내", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW)).andExpect(status().isOk());
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(judgments.evaluate(any())).thenAnswer(call -> {
+            entered.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            return new Judgment("NEEDS_INFO", null, null, null, null, null, "가상 사유", List.of("가상 질문"));
+        });
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            var first = worker.submit(() -> mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO")));
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                    .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PROCESSING"));
+            for (String target : List.of(path, path + "/audio")) {
+                mvc.perform(delete(target).session(owner).header(HEADER, "1"))
+                        .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RECORD_BUSY"));
+            }
+            release.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            verify(judgments).evaluate(any());
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+        }
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
     }
 
     @Test
