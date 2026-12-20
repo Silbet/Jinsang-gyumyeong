@@ -26,7 +26,7 @@
 | FR-016 | 진행 상태 | [명세](analysis.md#fr-016) | 2026-12-17 |
 | FR-017 | 양측 판별 | [명세](analysis.md#fr-017) | 2026-12-17 |
 | FR-018 | 심각도 | [명세](analysis.md#fr-018) | 2026-12-17 |
-| FR-019 | 유형 분류 | [명세](analysis.md#fr-019) | 2026-12-17 |
+| FR-019 | 유형 분류 | [명세](analysis.md#fr-019) | 2026-12-21 |
 | FR-020 | 판단 유보 | [명세](analysis.md#fr-020) | 2026-12-17 |
 | FR-021 | 대본 확인 | [명세](analysis.md#fr-021) | 2026-12-17 |
 | FR-022 | 대본 수정 | [명세](analysis.md#fr-022) | 2026-12-17 |
@@ -57,7 +57,7 @@
 - [Spring AI Tool Calling 사용 결정](decisions.md#d-004) · [판단 기준 저장과 버전 관리](decisions.md#rule-storage)
 - [외부 STT 선정 결정](decisions.md#d-003) · [한국어 4개 모델 비교와 검증 계획](stt-selection.md)
 - [미결정·보류 아이디어](decisions.md) · [API·데이터 연동 검토안](interfaces.md) · [행동 별명 v2 사전](behavior-nicknames.md)
-- [행동 유형별 근거와 AI 활용 전후 비교](judgment-evidence.md) · 조사 기록 및 검토안
+- [행동 유형별 근거와 AI 활용 전후 비교](judgment-evidence.md) · 조사 기록 및 검토안 · [8개 유형 규칙 JSON 초안](rules-v1.draft.json)
 - [회의 결정 기록](meeting-decisions.md) · 참고용
 
 
