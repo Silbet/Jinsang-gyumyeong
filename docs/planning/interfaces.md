@@ -43,20 +43,8 @@ ERD 검토안은 회원, 기록, 원본 메타데이터, 대본 버전과 발언
 
 ### 모델 응답 구조 예시
 
-아래는 가상 전표 응대 예시이며, 양쪽의 발언 ID는 해당 대본 버전에 존재한다고 가정한다. 모델의 `READY`는 서버가 최종 판정을 계산해도 되는 입력이라는 뜻이지, 그 자체가 최종 판정은 아니다.
+[행동별 입출력 예시](judgment-evidence.md#d3)와 [검증 및 종료 조건](judgment-evidence.md#d4)을 내부 모델 계약 검토안으로 사용한다. 기존 화자별 요약안은 [이전 기록](https://github.com/Silbet/Jinsang-gyumyeong/blob/10c54c4d994e265e6d02125259999c40d79d769c/docs/planning/interfaces.md#모델-응답-구조-예시)에 보존한다.
 
-```json
-{
-  "status": "READY",
-  "employee": {"level":"NONE","types":[],"evidence":["E1"],"reason":"결제 확인 절차를 안내했습니다.","impact":null,"alternative":null},
-  "customer": {"level":"MILD","types":["재촉"],"evidence":["C1"],"reason":"안내를 받은 뒤 비꼬는 말로 재촉했습니다.","impact":"직원의 대응을 탓하는 표현으로 들릴 수 있습니다.","alternative":"얼마나 기다리면 될까요?"},
-  "empathy":"기다림과 응대 모두 답답할 수 있어요.",
-  "advice":"확인에 걸리는 시간을 다시 짧게 안내해 보세요."
-}
-```
-
-```json
-{"status":"NEEDS_INFO","reason":"요청 전후의 안내가 누락됐습니다.","questions":["앞서 어떤 절차를 안내했나요?"]}
-```
-
-모델이 제공한 등급·유형·필수 필드와 근거의 화자·ID·버전을 서버에서 검증한다. 잘못된 유형이나 없는 근거를 화면에 표시하지 않는다. `NEEDS_INFO`는 필요한 질문만 남기고 최종 결과를 만들지 않는다. 지연·계약 불일치는 `FAILED`이며 보완 횟수를 변경하지 않는다.
+- READY의 findings를 검증한 뒤 서버가 양측 최고 등급과 최종 판정을 계산한다. 화면에는 근거와 경미한 표현의 개선점도 유지한다.
+- NEEDS_INFO 응답에 판정과 등급을 섞지 않는다. 두 번째 보완 뒤에도 정보가 부족하면 LIMIT_REACHED로 종료한다.
+- 형식·버전·도구 실행 검증에 실패하면 최종 결과를 저장하지 않는다. 기술 실패는 보완 횟수에 영향을 주지 않는다.
