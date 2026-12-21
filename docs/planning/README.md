@@ -17,11 +17,11 @@
 | FR-007 | 녹음 시작 | [명세](account-recording.md#fr-007) | 2026-12-17 |
 | FR-008 | 상태 확인 | [명세](account-recording.md#fr-008) | 2026-12-17 |
 | FR-009 | 녹음 취소 | [명세](account-recording.md#fr-009) | 2026-12-17 |
-| FR-010 | 녹음 완료·대본 및 가림 확인 후 전송 | [명세](account-recording.md#fr-010) | 2026-12-17 |
-| FR-011 | 전송 재시도 | [명세](account-recording.md#fr-011) | 2026-12-17 |
-| FR-012 | 음성 처리 | [명세](analysis.md#fr-012) | 2026-12-17 |
-| FR-013 | 화자와 역할 구분 | [명세](analysis.md#fr-013) | 2026-12-17 |
-| FR-014 | 대본 생성 | [명세](analysis.md#fr-014) | 2026-12-17 |
+| FR-010 | 녹음 완료·외부 STT 동의 및 수동 가림 확인 | [명세](account-recording.md#fr-010) | 2026-12-21 |
+| FR-011 | 전송 재시도 | [명세](account-recording.md#fr-011) | 2026-12-21 |
+| FR-012 | 음성 처리 | [명세](analysis.md#fr-012) | 2026-12-21 |
+| FR-013 | 화자와 역할 구분 | [명세](analysis.md#fr-013) | 2026-12-20 |
+| FR-014 | 대본 생성 | [명세](analysis.md#fr-014) | 2026-12-21 |
 | FR-015 | 분석 요청 | [명세](analysis.md#fr-015) | 2026-12-17 |
 | FR-016 | 진행 상태 | [명세](analysis.md#fr-016) | 2026-12-17 |
 | FR-017 | 양측 판별 | [명세](analysis.md#fr-017) | 2026-12-17 |
@@ -37,13 +37,13 @@
 | FR-027 | 판단 근거 | [명세](analysis.md#fr-027) | 2026-12-17 |
 | FR-028 | 대응 조언 | [명세](analysis.md#fr-028) | 2026-12-17 |
 | FR-029 | 결과 저장 | [명세](history-chat.md#fr-029) | 2026-12-17 |
-| FR-030 | 내 기록 목록 | [명세](history-chat.md#fr-030) | 2026-12-17 |
+| FR-030 | 내 기록 목록 | [명세](history-chat.md#fr-030) | 2026-12-21 |
 | FR-031 | 상세 조회 | [명세](history-chat.md#fr-031) | 2026-12-17 |
 | FR-032 | 전체 기록 삭제 | [명세](history-chat.md#fr-032) | 2026-12-17 |
 | FR-033 | 원본 보관 | [명세](history-chat.md#fr-033) | 2026-12-17 |
 | FR-034 | 원본 재생 | [명세](history-chat.md#fr-034) | 2026-12-17 |
 | FR-035 | 원본 다운로드 | [명세](history-chat.md#fr-035) | 2026-12-17 |
-| FR-036 | 녹음만 삭제 | [명세](history-chat.md#fr-036) | 2026-12-17 |
+| FR-036 | 녹음만 삭제 | [명세](history-chat.md#fr-036) | 2026-12-21 |
 | FR-037 | 추가 질문 | [명세](history-chat.md#fr-037) | 2026-12-17 |
 | FR-038 | 맥락 기반 답변 | [명세](history-chat.md#fr-038) | 2026-12-17 |
 | FR-039 | 대화 저장 | [명세](history-chat.md#fr-039) | 2026-12-17 |
@@ -53,9 +53,10 @@
 
 - [프로젝트 개요·MVP·사용자 시나리오](overview.md)
 - [비기능 9건과 검증 조건](quality.md) · 원문 확인 표시 없음
-- [전송 전 대본·개인정보 가림 검토 확정 기록](decisions.md#d-001)
+- [외부 STT 전송 동의·수동 가림·검토 대기 확정 기록](decisions.md#d-001)
 - [외부 STT 선정 결정](decisions.md#d-003) · [한국어 4개 모델 비교와 검증 계획](stt-selection.md)
 - [미결정·보류 아이디어](decisions.md) · [API·데이터 연동 검토안](interfaces.md) · [행동 별명 v2 사전](behavior-nicknames.md)
+- [행동 유형별 근거와 AI 활용 전후 비교](judgment-evidence.md) · 조사 기록 및 검토안
 - [회의 결정 기록](meeting-decisions.md) · 참고용
 
 
@@ -68,4 +69,4 @@
 - 변경 시 기존 명세와 이 표의 날짜를 함께 갱신한다. 변경 이유와 관련 이슈가 있으면 명세에 남긴다.
 
 - GitHub ID는 바꾸지 않는다. 이전 Notion ID는 각 항목의 출처 ID로 남긴다. 확정 항목을 바꾸려면 검토안, 기능 본문과 목차 링크를 함께 갱신한다.
-- 마지막 목차 갱신: 2026-12-20 (KST).
+- 마지막 목차 갱신: 2026-12-21 (KST).

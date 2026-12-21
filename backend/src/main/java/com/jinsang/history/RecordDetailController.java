@@ -1,6 +1,6 @@
 package com.jinsang.history;
 
-import com.jinsang.auth.RecordDetailSession;
+import com.jinsang.auth.SessionAuth;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.CacheControl;
@@ -15,17 +15,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping(path = "/api/v1/records", produces = MediaType.APPLICATION_JSON_VALUE)
 class RecordDetailController {
-    private final RecordDetailSession sessions;
+    private final SessionAuth sessions;
     private final RecordDetailService details;
 
-    RecordDetailController(RecordDetailSession sessions, RecordDetailService details) {
+    RecordDetailController(SessionAuth sessions, RecordDetailService details) {
         this.sessions = sessions;
         this.details = details;
     }
 
     @GetMapping("/{recordId}")
     ResponseEntity<?> detail(@PathVariable String recordId, HttpServletRequest request) {
-        var owner = sessions.memberId(request);
+        var owner = sessions.authenticatedMemberId(request);
         if (owner.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
@@ -39,7 +39,7 @@ class RecordDetailController {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
         try {
-            var detail = details.find(owner.getAsLong(), id);
+            var detail = details.find(owner.get(), id);
             return detail.isPresent()
                     ? ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(detail.get())
                     : error(HttpStatus.NOT_FOUND, "RECORD_NOT_FOUND");

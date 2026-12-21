@@ -14,3 +14,13 @@ jg:
         security: "${JG_AUTH_RESET_MAIL_SECURITY:}"
         username: "${JG_AUTH_RESET_MAIL_USERNAME:}"
         password: "${JG_AUTH_RESET_MAIL_PASSWORD:}"
+  stt:
+    assemblyai:
+      api-key: "${JG_STT_ASSEMBLYAI_API_KEY:}"
+      base-url: "${JG_STT_ASSEMBLYAI_BASE_URL:https://api.assemblyai.com}"
+      language-code: "${JG_STT_ASSEMBLYAI_LANGUAGE_CODE:ko}"
+      connect-timeout-ms: "${JG_STT_ASSEMBLYAI_CONNECT_TIMEOUT_MS:5000}"
+      read-timeout-ms: "${JG_STT_ASSEMBLYAI_READ_TIMEOUT_MS:30000}"
+      poll-interval-ms: "${JG_STT_ASSEMBLYAI_POLL_INTERVAL_MS:1500}"
+      max-poll-attempts: "${JG_STT_ASSEMBLYAI_MAX_POLL_ATTEMPTS:40}"
+      delete-retry-count: "${JG_STT_ASSEMBLYAI_DELETE_RETRY_COUNT:2}"

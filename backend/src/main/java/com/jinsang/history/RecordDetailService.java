@@ -89,7 +89,7 @@ class RecordDetailService {
     }
 
     enum Status {
-        STORED, PROCESSING, COMPLETED, NEEDS_ROLE, NEEDS_INFO, FAILED
+        STORED, TRANSCRIBING, PENDING_REVIEW, PROCESSING, COMPLETED, NEEDS_ROLE, NEEDS_INFO, FAILED
     }
 
     record Detail(long recordId, Status status, Instant recordedAt, Instant savedAt, boolean hasAudio,
