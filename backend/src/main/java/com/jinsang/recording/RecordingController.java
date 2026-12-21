@@ -5,7 +5,6 @@ import com.jinsang.history.HistorySearchService;
 import com.jinsang.history.HistorySearchService.AuthenticatedOwner;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +81,7 @@ class RecordingController {
         };
         var disposition = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
                 .filename("recording-" + id + "." + extension).build();
-        byte[] bytes = file.bytes();
+        long total = file.length();
         MediaType mediaType = MediaType.parseMediaType(file.contentType());
         String rangeHeader = download ? null : request.getHeader(HttpHeaders.RANGE);
         if (rangeHeader != null && !rangeHeader.isBlank()) {
@@ -90,16 +89,15 @@ class RecordingController {
             try {
                 ranges = HttpRange.parseRanges(rangeHeader);
             } catch (IllegalArgumentException ex) {
-                return unsatisfiableRange(bytes.length);
+                return unsatisfiableRange(total);
             }
             if (ranges.size() == 1) {
-                long total = bytes.length;
                 long start = ranges.get(0).getRangeStart(total);
                 long end = ranges.get(0).getRangeEnd(total);
                 if (start < 0 || start >= total || end < start) {
                     return unsatisfiableRange(total);
                 }
-                byte[] slice = Arrays.copyOfRange(bytes, (int) start, (int) end + 1);
+                byte[] slice = storage.read(memberId, id, file, start, end - start + 1);
                 return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
                         .cacheControl(CacheControl.noStore())
                         .header(HttpHeaders.ACCEPT_RANGES, "bytes")
@@ -112,6 +110,7 @@ class RecordingController {
                         .body(slice);
             }
         }
+        byte[] bytes = storage.read(memberId, id, file, 0, total);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())

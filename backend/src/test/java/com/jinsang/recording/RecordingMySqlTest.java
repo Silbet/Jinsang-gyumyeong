@@ -231,6 +231,9 @@ class RecordingMySqlTest {
                 .andExpect(header().string("Accept-Ranges", "bytes"))
                 .andExpect(header().string("Content-Range", "bytes 5-12/" + AUDIO.length))
                 .andExpect(content().bytes("OpusHead".getBytes(StandardCharsets.US_ASCII)));
+        mvc.perform(get(path + "/audio").header("Range", "bytes=-3").session(owner))
+                .andExpect(status().isPartialContent())
+                .andExpect(content().bytes(java.util.Arrays.copyOfRange(AUDIO, AUDIO.length - 3, AUDIO.length)));
         mvc.perform(get(path + "/audio").header("Range", "bytes=9999-").session(owner))
                 .andExpect(status().isRequestedRangeNotSatisfiable())
                 .andExpect(header().string("Content-Range", "bytes */" + AUDIO.length));
@@ -301,6 +304,12 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.transcript.turns[0].redactedText").value("[가림]으로 접수했어요."));
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
         mvc.perform(get(path).session(owner)).andExpect(status().isNotFound());
+        mvc.perform(upload(key, "true", AUDIO).session(owner)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("UPLOAD_RETIRED"));
+        mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(0));
+        verify(stt).transcribe(any(), any());
+        mvc.perform(upload(key, "true", AUDIO).session(other)).andExpect(status().isCreated());
+        mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner)).andExpect(status().isCreated());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?", Integer.class, id))
                 .isZero();
     }

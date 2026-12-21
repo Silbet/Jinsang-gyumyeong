@@ -103,6 +103,13 @@ class HistorySearchMySqlTest {
         audio(mine, "ACTIVE");
 
         assertThat(history.search(owner(a), ALL, null, 20).items())
+                .containsExactly(new Item(mine, T, Status.FAILED, null, false));
+        jdbc.update("""
+                INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at)
+                SELECT id, X'01', CURRENT_TIMESTAMP(3) FROM audio_asset WHERE session_id=?
+                """, mine);
+
+        assertThat(history.search(owner(a), ALL, null, 20).items())
                 .containsExactly(new Item(mine, T, Status.FAILED, null, true));
         assertThat(history.search(owner(b), ALL, null, 20).items()).extracting(Item::id).containsExactly(theirs);
         assertThat(history.search(owner(inactive), ALL, null, 20).items()).isEmpty();

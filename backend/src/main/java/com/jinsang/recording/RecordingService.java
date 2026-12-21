@@ -24,10 +24,12 @@ class RecordingService {
 
     @Transactional
     public Receipt store(long owner, RecordingUpload upload) {
-        // 회원 단위로만 최초 등록과 응답 유실 재시도를 직렬화한다.
-        if (jdbc.queryForList("SELECT id FROM app_user WHERE id=? AND status='ACTIVE' FOR UPDATE",
-                Long.class, owner).isEmpty()) {
-            throw new RecordFailure(401, "AUTH_REQUIRED");
+        lockOwner(owner);
+        if (!jdbc.queryForList("""
+                SELECT 1 FROM retired_upload_key
+                WHERE owner_id=? AND key_digest=UNHEX(SHA2(CONCAT(?, ':', ?), 256)) FOR UPDATE
+                """, Integer.class, owner, owner, upload.key()).isEmpty()) {
+            throw new RecordFailure(409, "UPLOAD_RETIRED");
         }
         var previous = jdbc.query("""
                 SELECT id, upload_fingerprint, status FROM analysis_session
@@ -56,8 +58,17 @@ class RecordingService {
         return new Receipt(record, "STORED", true);
     }
 
+    // 등록과 전체 삭제는 항상 회원 → 기록 순서로 잠근다.
+    private void lockOwner(long owner) {
+        if (jdbc.queryForList("SELECT id FROM app_user WHERE id=? AND status='ACTIVE' FOR UPDATE",
+                Long.class, owner).isEmpty()) {
+            throw new RecordFailure(401, "AUTH_REQUIRED");
+        }
+    }
+
     @Transactional
     public void delete(long owner, long id, boolean onlyAudio) {
+        if (!onlyAudio) lockOwner(owner);
         leases.recover(owner, id);
         String state = jdbc.queryForList("""
                 SELECT status FROM analysis_session WHERE id=? AND owner_id=? AND saved_at IS NOT NULL
@@ -79,6 +90,11 @@ class RecordingService {
             }
             return;
         }
+        jdbc.update("""
+                INSERT INTO retired_upload_key (owner_id, key_digest)
+                SELECT owner_id, UNHEX(SHA2(CONCAT(owner_id, ':', upload_request_key), 256))
+                FROM analysis_session WHERE id=? AND owner_id=?
+                """, id, owner);
         // 외래 키의 역순으로 지운다. 원본 바이트는 V7의 FK로 같은 트랜잭션에서 삭제된다.
         jdbc.update("DELETE FROM chat_message WHERE result_id IN (SELECT id FROM analysis_result WHERE session_id=?)", id);
         jdbc.update("DELETE FROM analysis_evidence WHERE result_id IN (SELECT id FROM analysis_result WHERE session_id=?)", id);

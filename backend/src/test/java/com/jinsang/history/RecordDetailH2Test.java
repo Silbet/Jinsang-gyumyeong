@@ -47,8 +47,10 @@ class RecordDetailH2Test {
         jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_session (id BIGINT PRIMARY KEY, owner_id BIGINT, "
                 + "status VARCHAR(24), current_version INT, recorded_at DATETIME(3), saved_at DATETIME(3), "
                 + "job_token CHAR(36), job_deadline DATETIME(3))");
-        jdbc.execute("CREATE TABLE IF NOT EXISTS audio_asset (session_id BIGINT PRIMARY KEY, status VARCHAR(16), "
+        jdbc.execute("CREATE TABLE IF NOT EXISTS audio_asset (id BIGINT UNIQUE, session_id BIGINT PRIMARY KEY, status VARCHAR(16), "
                 + "storage_key VARCHAR(255))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS recorded_audio_blob (audio_asset_id BIGINT PRIMARY KEY, "
+                + "stt_consent_at DATETIME(3))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS transcript_revision (id BIGINT PRIMARY KEY, session_id BIGINT, "
                 + "version_no INT, user_speaker VARCHAR(8), employee_speaker VARCHAR(8), context_redacted TEXT, "
                 + "mask_state VARCHAR(16), confirmed_at DATETIME(3))");
@@ -60,7 +62,7 @@ class RecordDetailH2Test {
                 + "employee_level VARCHAR(8), customer_level VARCHAR(8), summary VARCHAR(500), empathy_text TEXT, "
                 + "session_id BIGINT, prompt_version VARCHAR(32), assessments_json TEXT, response_json TEXT, "
                 + "missing_context_json TEXT)");
-        for (String table : new String[] {"analysis_result", "utterance", "transcript_revision", "audio_asset",
+        for (String table : new String[] {"analysis_result", "utterance", "transcript_revision", "recorded_audio_blob", "audio_asset",
                 "analysis_session", "app_user"}) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -78,7 +80,8 @@ class RecordDetailH2Test {
                   (105, ?, 'LIMIT_REACHED', 0, '2026-12-20 02:03:04', '2026-12-20 02:04:05'),
                   (106, ?, 'COMPLETED', 0, '2026-12-20 02:03:04', '2026-12-20 02:04:05')
                 """, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId);
-        jdbc.update("INSERT INTO audio_asset VALUES (100, 'ACTIVE', 'private/internal-key')");
+        jdbc.update("INSERT INTO audio_asset VALUES (1, 100, 'ACTIVE', 'private/internal-key')");
+        jdbc.update("INSERT INTO recorded_audio_blob VALUES (1, CURRENT_TIMESTAMP)");
         jdbc.update("""
                 INSERT INTO transcript_revision VALUES
                    (11, 100, 1, 'A', 'A', '대본의 가림 상황', 'REVIEWED', '2026-12-20 02:04:05'),

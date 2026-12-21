@@ -13,24 +13,32 @@ public class OriginalAudioStorage {
         this.jdbc = jdbc;
     }
 
+    private static final String AVAILABLE = """
+             FROM analysis_session s
+             JOIN app_user m ON m.id = s.owner_id AND m.status = 'ACTIVE'
+             JOIN audio_asset a ON a.session_id = s.id AND a.status = 'ACTIVE'
+             JOIN recorded_audio_blob b ON b.audio_asset_id = a.id AND b.stt_consent_at IS NOT NULL
+             WHERE s.id = ? AND s.saved_at IS NOT NULL AND s.status NOT IN ('RECEIVING','DELETING')
+            """;
+
     public Optional<StoredAudio> loadOriginalAudio(long recordId) {
         // 전사 서비스가 소유권을 검사하고 TRANSCRIBING을 선점한 뒤에만 읽는다.
-        return find(" AND s.status = 'TRANSCRIBING'", recordId);
+        return jdbc.query("SELECT b.source_bytes, a.mime_type " + AVAILABLE + " AND s.status = 'TRANSCRIBING'",
+                (row, n) -> new StoredAudio(row.getBytes(1), row.getString(2)), recordId).stream().findFirst();
     }
 
-    StoredAudio forMember(long ownerId, long recordId) {
-        return find(" AND s.owner_id = ?", recordId, ownerId)
-                .orElseThrow(() -> new RecordFailure(404, "AUDIO_NOT_FOUND"));
+    record AudioInfo(long assetId, String contentType, long length) {}
+
+    AudioInfo forMember(long ownerId, long recordId) {
+        return jdbc.query("SELECT a.id, a.mime_type, OCTET_LENGTH(b.source_bytes) " + AVAILABLE + " AND s.owner_id = ?",
+                (row, n) -> new AudioInfo(row.getLong(1), row.getString(2), row.getLong(3)), recordId, ownerId)
+                .stream().findFirst().orElseThrow(() -> new RecordFailure(404, "AUDIO_NOT_FOUND"));
     }
 
-    private Optional<StoredAudio> find(String restriction, Object... parameters) {
-        return jdbc.query("""
-                SELECT b.source_bytes, a.mime_type FROM analysis_session s
-                JOIN app_user m ON m.id = s.owner_id AND m.status = 'ACTIVE'
-                JOIN audio_asset a ON a.session_id = s.id AND a.status = 'ACTIVE'
-                JOIN recorded_audio_blob b ON b.audio_asset_id = a.id AND b.stt_consent_at IS NOT NULL
-                WHERE s.id = ? AND s.saved_at IS NOT NULL AND s.status NOT IN ('RECEIVING','DELETING')
-                """ + restriction, (row, n) -> new StoredAudio(row.getBytes(1), row.getString(2)),
-                parameters).stream().findFirst();
+    byte[] read(long ownerId, long recordId, AudioInfo file, long start, long length) {
+        // 메타데이터 조회 후 삭제되거나 소유권이 바뀌면 원본을 돌려주지 않는다. MySQL 위치는 1부터다.
+        return jdbc.query("SELECT SUBSTRING(b.source_bytes, ?, ?) " + AVAILABLE + " AND s.owner_id = ? AND a.id = ?",
+                (row, n) -> row.getBytes(1), start + 1, length, recordId, ownerId, file.assetId())
+                .stream().findFirst().orElseThrow(() -> new RecordFailure(404, "AUDIO_NOT_FOUND"));
     }
 }

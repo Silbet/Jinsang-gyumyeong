@@ -33,8 +33,8 @@ class RecordDetailMySqlTest {
         assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("jinsang_it");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM flyway_schema_history
-                WHERE version IN ('1','2','3','4','5','6','7','8','9') AND success = 1
-                """, Integer.class)).isEqualTo(9);
+                WHERE version IN ('1','2','3','4','5','6','7','8','9','10') AND success = 1
+                """, Integer.class)).isEqualTo(10);
 
         long owner = insertMember();
         long other = insertMember();
@@ -65,6 +65,12 @@ class RecordDetailMySqlTest {
                 INSERT INTO audio_asset (session_id, storage_key, mime_type, size_bytes, status)
                 VALUES (?, ?, 'audio/webm', 1, 'ACTIVE')
                 """, record, "synthetic/" + key);
+
+        assertThat(details.find(owner, record).orElseThrow().hasAudio()).isFalse();
+        jdbc.update("""
+                INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at)
+                SELECT id, X'01', CURRENT_TIMESTAMP(3) FROM audio_asset WHERE session_id=?
+                """, record);
 
         assertThat(details.find(other, record)).isEmpty();
         var detail = details.find(owner, record).orElseThrow();

@@ -98,6 +98,9 @@ class RecordJobLeaseMySqlTest {
         expire(record, previous.generation().toString());
         mvc.perform(get(record.path()).session(record.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.hasAudio").value(true));
+        mvc.perform(get(BASE).session(record.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].hasAudio").value(true));
         assertThat(token(record)).isEqualTo(previous.generation().toString()); // read-only GET
         when(stt.transcribe(eq(AUDIO), eq("audio/ogg"))).thenReturn(transcription());
         mvc.perform(post(record.path() + "/stt").session(record.session()).header(HEADER, "1"))
