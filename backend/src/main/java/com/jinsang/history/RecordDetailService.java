@@ -101,7 +101,6 @@ class RecordDetailService {
             throw new ResultNotReady();
         }
     }
-
     private static Status status(String stored) {
         return "LIMIT_REACHED".equals(stored) ? Status.NEEDS_INFO : Status.valueOf(stored);
     }

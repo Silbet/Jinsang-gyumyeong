@@ -170,6 +170,16 @@ class RecordDetailH2Test {
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
     }
 
+    @Test
+    void returnsNewSttStatesWithoutExposingUnreviewedTranscript() throws Exception {
+        for (String state : new String[] {"TRANSCRIBING", "PENDING_REVIEW"}) {
+            jdbc.update("UPDATE analysis_session SET status = ? WHERE id = 101", state);
+            mvc.perform(get(BASE + 101).session(owner))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(state))
+                    .andExpect(jsonPath("$.transcript").value(nullValue()))
+                    .andExpect(jsonPath("$.result").value(nullValue()));
+        }
+    }
     private MockHttpSession login(String email) throws Exception {
         String credentials = "{\"email\":\"" + email + "\",\"password\":\"" + FIXTURE_SECRET + "\"}";
         mvc.perform(post("/api/v1/members").header("X-Jinsang-Request", "1")
