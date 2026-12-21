@@ -213,9 +213,21 @@ class RecordingMySqlTest {
         mvc.perform(get(path + "/audio").session(other)).andExpect(status().isNotFound());
         mvc.perform(delete(path).session(other).header(HEADER, "1")).andExpect(status().isNotFound());
         mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(AUDIO));
+                .andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(content().bytes(AUDIO));
         mvc.perform(get(path + "/audio").header("Range","bytes=0-3").session(owner))
-                .andExpect(status().isPartialContent()).andExpect(content().bytes("OggS".getBytes(StandardCharsets.US_ASCII)));
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().string("Content-Range", "bytes 0-3/" + AUDIO.length))
+                .andExpect(content().bytes("OggS".getBytes(StandardCharsets.US_ASCII)));
+        mvc.perform(get(path + "/audio").header("Range", "bytes=9999-").session(owner))
+                .andExpect(status().isRequestedRangeNotSatisfiable())
+                .andExpect(header().string("Content-Range", "bytes */" + AUDIO.length));
+        mvc.perform(get(BASE + "/0/audio").session(owner)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+        mvc.perform(get(BASE + "/not-a-number/audio").session(owner)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
         when(stt.transcribe(any(byte[].class), eq("audio/ogg"))).thenReturn(new SttTranscription("stub", List.of(
                 new SttUtterance(Speaker.A, "가상 원문으로 접수했어요.", 0, 900, null),
                 new SttUtterance(Speaker.B, "확인해 주세요.", 950, 1500, null))));
@@ -270,5 +282,69 @@ class RecordingMySqlTest {
         mvc.perform(get(path).session(owner)).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?", Integer.class, id))
                 .isZero();
+    }
+
+    @Test
+    void supplementsDeferredRecordUpToTwiceRetriesFailureWithoutConsumingAttemptAndStopsAtLimitReached()
+            throws Exception {
+        var owner = login();
+        String body = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub-sup", List.of(
+                new SttUtterance(Speaker.A, "가상 발언 A", 0, 900, null),
+                new SttUtterance(Speaker.B, "가상 발언 B", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW)).andExpect(status().isOk());
+
+        when(judgments.evaluate(any()))
+                .thenReturn(new Judgment("NEEDS_INFO", null, null, null, null, null, "1차 맥락 부족", List.of("질문 1")))
+                .thenThrow(new RecordFailure(504, "ANALYSIS_TIMEOUT"))
+                .thenReturn(new Judgment("NEEDS_INFO", null, null, null, null, null, "2차 맥락 부족", List.of("질문 2")))
+                .thenReturn(new Judgment("NEEDS_INFO", null, null, null, null, null, "3차 맥락 부족", List.of("질문 3")));
+
+        // 1차 분석 유보 -> 남은 보완 2회
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        mvc.perform(get(path).session(owner))
+                .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.supplementRemaining").value(2));
+
+        // 1차 보완 (v2) 후 기술 실패(504) -> 같은 v2 재시도는 보완 횟수를 추가 소모하지 않음
+        String sup1 = REVIEW.replace("가상 상황", "1차 보완 관찰 사실");
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(sup1))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isGatewayTimeout());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        mvc.perform(get(path).session(owner))
+                .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.supplementRemaining").value(1))
+                .andExpect(jsonPath("$.missing.reason").value("2차 맥락 부족"));
+
+        // 2차 보완 (v3) 후에도 유보 -> LIMIT_REACHED (상세는 NEEDS_INFO + supplementRemaining=0, NEITHER 대체 금지)
+        String sup2 = REVIEW.replace("가상 상황", "2차 보완 관찰 사실");
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(sup2))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(3));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIMIT_REACHED"));
+        mvc.perform(get(path).session(owner))
+                .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.supplementRemaining").value(0))
+                .andExpect(jsonPath("$.result").isEmpty());
+
+        // 3차 보완 차단 & 원본 보존 확인 후 정리
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(sup2))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_LIMIT_REACHED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?", Integer.class, id))
+                .isEqualTo(3);
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isOk()).andExpect(content().bytes(AUDIO));
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
     }
 }

@@ -401,6 +401,119 @@ class TranscriptApiH2Test {
                 .isEqualTo("STT_NOT_CONFIGURED");
     }
 
+    @Test
+    void allowsUpToTwoSupplementsOnNeedsInfoPreservesRevisionsAndRejectsInvalidIds() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "STORED", 0);
+
+        mockMvc.perform(get("/api/v1/records/0/transcript").session(owner.session()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+        mockMvc.perform(get("/api/v1/records/not-a-number/transcript").session(owner.session()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
+        when(sttClient.transcribe(any(byte[].class), eq("audio/webm")))
+                .thenReturn(new SttTranscription("ext-sup-1", List.of(
+                        new SttUtterance(Speaker.A, "초기 직원 발언", 0, 1000, new BigDecimal("0.9200")),
+                        new SttUtterance(Speaker.B, "초기 고객 발언", 1100, 2000, new BigDecimal("0.9100")))));
+        doNothing().when(sttClient).deleteExternalTranscript("ext-sup-1");
+
+        mockMvc.perform(post("/api/v1/records/{id}/stt", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session()))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "employeeSpeaker": "A",
+                                  "userSpeaker": "A",
+                                  "turns": [
+                                    {"speaker": "A", "redactedText": "초기 직원 발언", "origin": "STT", "maskMode": "NONE"},
+                                    {"speaker": "B", "redactedText": "초기 고객 발언", "origin": "STT", "maskMode": "NONE"}
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        // PENDING_REVIEW 상태에서는 보완 API 호출 불가
+        String supplement1 = """
+                {
+                  "employeeSpeaker": "A",
+                  "userSpeaker": "A",
+                  "contextRedacted": "환불 규정을 먼저 안내한 직후 상황",
+                  "turns": [
+                    {"speaker": "A", "redactedText": "초기 직원 발언", "origin": "STT", "maskMode": "NONE"},
+                    {"speaker": "B", "redactedText": "초기 고객 발언", "origin": "STT", "maskMode": "NONE"},
+                    {"speaker": "A", "redactedText": "영수증 확인을 먼저 안내드렸습니다.", "origin": "MANUAL", "maskMode": "NONE"}
+                  ]
+                }
+                """;
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUPPLEMENT_NOT_ALLOWED"));
+
+        // NEEDS_INFO 전환 후 1차 보완 (v2 생성, v1 보존)
+        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.versionNo").value(2))
+                .andExpect(jsonPath("$.maskState").value("REVIEWED"))
+                .andExpect(jsonPath("$.utterances.length()").value(3));
+
+        // 동일 보완 재전송은 200 OK로 기존 v2 재사용, 다른 내용은 409 거절
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(2));
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1.replace("직후 상황", "다른 상황")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRANSCRIPT_LOCKED"));
+
+        // 다시 NEEDS_INFO 후 2차 보완 (v3 생성)
+        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1.replace("직후 상황", "2차 보완 관찰 사실")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.versionNo").value(3));
+
+        // v1, v2, v3 모두 보존되며 3차 보완은 한도 초과 거절
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM transcript_revision WHERE session_id = ?", Integer.class, recordId))
+                .isEqualTo(3);
+        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUPPLEMENT_LIMIT_REACHED"));
+    }
+
     private AuthenticatedSession signUpAndLogin() throws Exception {
         String email = "transcript-" + UUID.randomUUID() + "@example.invalid";
         String body = "{\"email\":\"" + email + "\",\"password\":\"TestPass123!\"}";

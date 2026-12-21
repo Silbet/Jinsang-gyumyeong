@@ -72,10 +72,11 @@ class AnalysisService {
         if (Set.of("COMPLETED", "NEEDS_INFO", "LIMIT_REACHED", "PROCESSING").contains(state)) {
             return new Claim(state, 0, null);
         }
-        if (!Set.of("PENDING_REVIEW", "FAILED").contains(state) || session.getCurrentVersion() != 1) {
+        int version = session.getCurrentVersion();
+        if (!Set.of("PENDING_REVIEW", "FAILED").contains(state) || version < 1 || version > 3) {
             throw reviewRequired();
         }
-        var revision = revisions.findBySessionIdAndVersionNo(id, 1)
+        var revision = revisions.findBySessionIdAndVersionNo(id, version)
                 .filter(t -> t.getMaskState() == MaskState.REVIEWED && t.getConfirmedAt() != null
                         && t.getEmployeeSpeaker() != null && t.getEmployeeSpeaker().isAssignedRoleSpeaker()
                         && t.getUserSpeaker() != null && t.getUserSpeaker().isAssignedRoleSpeaker())
@@ -97,14 +98,16 @@ class AnalysisService {
     private String save(long owner, long id, Claim job, Judgment result) {
         sessions.lockOwned(id, owner).filter(s -> s.getStatus() == AnalysisSession.State.PROCESSING
                 && s.getCurrentVersion() == job.input.version()).orElseThrow(RecordFailure::missing);
-        String key = "initial-" + job.revision;
+        int attemptNo = job.input().version();
+        String key = (attemptNo == 1 ? "initial-" : "supplement-" + (attemptNo - 1) + "-") + job.revision;
         String fingerprint = fingerprint(write(job.input));
         if (result.deferred()) {
             jdbc.update("""
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, missing_context_json, prompt_version)
-                    VALUES (?,?,1,?,?,'SUCCEEDED','DEFERRED',?,'review-v1')
-                    """, id, job.revision, key, fingerprint, write(new Judgment.Missing(result.reason(), result.questions())));
+                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v1')
+                    """, id, job.revision, attemptNo, key, fingerprint,
+                    write(new Judgment.Missing(result.reason(), result.questions())));
         } else {
             var employee = result.level("EMPLOYEE");
             var customer = result.level("CUSTOMER");
@@ -112,8 +115,8 @@ class AnalysisService {
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, employee_level, customer_level, verdict, summary, empathy_text,
                         assessments_json, response_json, prompt_version)
-                    VALUES (?,?,1,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v1')
-                    """, id, job.revision, key, fingerprint, employee.name(), customer.name(),
+                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v1')
+                    """, id, job.revision, attemptNo, key, fingerprint, employee.name(), customer.name(),
                     Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.findings()),
                     write(new Judgment.Response(result.advice(), result.example())));
             long resultId = jdbc.queryForObject("SELECT id FROM analysis_result WHERE final_session_id=?", Long.class, id);
@@ -128,7 +131,7 @@ class AnalysisService {
                 }
             }
         }
-        String next = result.deferred() ? "NEEDS_INFO" : "COMPLETED";
+        String next = result.deferred() ? (attemptNo >= 3 ? "LIMIT_REACHED" : "NEEDS_INFO") : "COMPLETED";
         jdbc.update("UPDATE analysis_session SET status=?, error_code=NULL WHERE id=? AND owner_id=?", next, id, owner);
         return next;
     }

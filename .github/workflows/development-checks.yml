@@ -113,7 +113,7 @@ jobs:
               "com.jinsang.auth.AuthMySqlTest": 7,
               "com.jinsang.history.RecordDetailMySqlTest": 1,
               "com.jinsang.transcript.TranscriptMySqlTest": 1,
-              "com.jinsang.recording.RecordingMySqlTest": 5,
+              "com.jinsang.recording.RecordingMySqlTest": 6,
           }
           for name, minimum in suites.items():
               suite = ET.parse(Path(f"target/surefire-reports/TEST-{name}.xml")).getroot()

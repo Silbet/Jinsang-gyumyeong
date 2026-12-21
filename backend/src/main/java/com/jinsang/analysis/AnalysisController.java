@@ -26,6 +26,7 @@ class AnalysisController {
     ResponseEntity<?> analyse(@PathVariable long recordId, HttpServletRequest request) {
         if (!auth.isSameOriginMutation(request)) throw new RecordFailure(403, "REQUEST_ORIGIN_REJECTED");
         long owner = auth.authenticatedMemberId(request).orElseThrow(() -> new RecordFailure(401, "AUTH_REQUIRED"));
+        RecordFailure.requirePositiveId(recordId);
         String state = analysis.analyse(owner, recordId);
         return ResponseEntity.status("PROCESSING".equals(state) ? 202 : 200)
                 .cacheControl(CacheControl.noStore()).body(Map.of("recordId", recordId, "status", state));

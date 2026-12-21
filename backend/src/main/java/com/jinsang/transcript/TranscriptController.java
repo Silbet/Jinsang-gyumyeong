@@ -1,6 +1,7 @@
 package com.jinsang.transcript;
 
 import com.jinsang.auth.SessionAuth;
+import com.jinsang.transcript.TranscriptService.SupplementOutcome;
 import com.jinsang.transcript.TranscriptService.TranscribeOutcome;
 import com.jinsang.transcript.stt.SttException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,6 +41,9 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
+        if (recordId < 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
+        }
         TranscribeOutcome outcome = transcriptService.transcribeAndStore(ownerId.get(), recordId);
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
@@ -52,6 +56,9 @@ public class TranscriptController {
         Optional<Long> ownerId = sessionAuth.authenticatedMemberId(request);
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
+        }
+        if (recordId < 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
         TranscriptResponse response = transcriptService.getLatestTranscript(ownerId.get(), recordId);
         return ResponseEntity.ok()
@@ -70,6 +77,9 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
+        if (recordId < 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
+        }
         TranscriptResponse response = transcriptService.assignRoles(ownerId.get(), recordId, body);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -87,10 +97,34 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
+        if (recordId < 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
+        }
         TranscriptResponse response = transcriptService.confirmReview(ownerId.get(), recordId, body);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(response);
+    }
+
+    @PostMapping(path = "/{recordId}/supplements", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> supplement(@PathVariable long recordId,
+                                        @RequestBody ReviewTranscriptRequest body,
+                                        HttpServletRequest request) {
+        if (!sessionAuth.isSameOriginMutation(request)) {
+            return error(HttpStatus.FORBIDDEN, "REQUEST_ORIGIN_REJECTED");
+        }
+        Optional<Long> ownerId = sessionAuth.authenticatedMemberId(request);
+        if (ownerId.isEmpty()) {
+            return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
+        }
+        if (recordId < 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
+        }
+        SupplementOutcome outcome = transcriptService.createSupplement(ownerId.get(), recordId, body);
+        HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status)
+                .cacheControl(CacheControl.noStore())
+                .body(outcome.transcript());
     }
 
     @ExceptionHandler(TranscriptDomainException.class)

@@ -58,11 +58,15 @@ class RecordDetailService {
             }
 
             long id = rows.getLong("id");
-            Status status = status(rows.getString("status"));
+            String rawStatus = rows.getString("status");
+            Status status = status(rawStatus);
             Instant recordedAt = instant(rows, "recorded_at");
             Instant savedAt = instant(rows, "saved_at");
             boolean hasAudio = rows.getBoolean("has_audio");
             Integer version = rows.getObject("version_no", Integer.class);
+            int supplementRemaining = "NEEDS_INFO".equals(rawStatus) && version != null
+                    ? Math.max(0, 3 - version)
+                    : 0;
             String self = rows.getString("user_speaker");
             String employee = rows.getString("employee_speaker");
             String context = rows.getString("context_redacted");
@@ -89,7 +93,8 @@ class RecordDetailService {
             }
             Transcript transcript = version == null ? null
                     : new Transcript(version, self, employee, context, confirmedAt, List.copyOf(turns));
-            return Optional.of(new Detail(id, status, recordedAt, savedAt, hasAudio, transcript, result, missing));
+            return Optional.of(new Detail(
+                    id, status, recordedAt, savedAt, hasAudio, transcript, result, missing, supplementRemaining));
         }, ownerId, recordId);
     }
 
@@ -115,7 +120,7 @@ class RecordDetailService {
     }
 
     record Detail(long recordId, Status status, Instant recordedAt, Instant savedAt, boolean hasAudio,
-                  Transcript transcript, Result result, Judgment.Missing missing) {}
+                  Transcript transcript, Result result, Judgment.Missing missing, int supplementRemaining) {}
 
     record Transcript(int version, String userSpeaker, String employeeSpeaker, String contextRedacted,
                       Instant confirmedAt, List<Turn> turns) {}

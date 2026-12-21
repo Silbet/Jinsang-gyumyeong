@@ -177,8 +177,44 @@ class RecordDetailH2Test {
             mvc.perform(get(BASE + 101).session(owner))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(state))
                     .andExpect(jsonPath("$.transcript").value(nullValue()))
-                    .andExpect(jsonPath("$.result").value(nullValue()));
+                    .andExpect(jsonPath("$.result").value(nullValue()))
+                    .andExpect(jsonPath("$.supplementRemaining").value(0));
         }
+    }
+
+    @Test
+    void reportsRemainingSupplementsForDeferredRecordsAndZeroForCompletedOrLimitReached() throws Exception {
+        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO', current_version = 1 WHERE id = 105");
+        jdbc.update("""
+                INSERT INTO transcript_revision VALUES
+                   (31, 105, 1, 'A', 'A', '보완 전 상황', 'REVIEWED', '2026-12-20 02:04:05')
+                """);
+        jdbc.update("""
+                INSERT INTO utterance VALUES
+                  (91, 31, 1, 'A', '첫 발언', 'STT', 'NONE', 0, 500, 'CONFIRMED'),
+                  (92, 31, 2, 'B', '둘째 발언', 'STT', 'NONE', 600, 1000, 'CONFIRMED')
+                """);
+        jdbc.update("""
+                INSERT INTO analysis_result VALUES
+                  (130, 31, NULL, 'SUCCEEDED', 'DEFERRED', NULL, NULL, NULL, NULL, NULL,
+                   105, 'review-v1', NULL, NULL, '{"reason":"앞부분 누락","questions":["먼저 안내했나요?"]}')
+                """);
+        mvc.perform(get(BASE + 105).session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.supplementRemaining").value(2))
+                .andExpect(jsonPath("$.missing.reason").value("앞부분 누락"))
+                .andExpect(jsonPath("$.missing.questions[0]").value("먼저 안내했나요?"));
+
+        jdbc.update("UPDATE analysis_session SET status = 'LIMIT_REACHED' WHERE id = 105");
+        mvc.perform(get(BASE + 105).session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.supplementRemaining").value(0));
+
+        mvc.perform(get(BASE + 100).session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.supplementRemaining").value(0));
     }
     private MockHttpSession login(String email) throws Exception {
         String credentials = "{\"email\":\"" + email + "\",\"password\":\"" + FIXTURE_SECRET + "\"}";

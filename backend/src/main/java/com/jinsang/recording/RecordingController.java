@@ -5,13 +5,17 @@ import com.jinsang.history.HistorySearchService;
 import com.jinsang.history.HistorySearchService.AuthenticatedOwner;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -59,14 +63,20 @@ class RecordingController {
 
     @GetMapping
     ResponseEntity<?> list(@RequestParam(required = false) Long before, HttpServletRequest request) {
-        var page = history.recent(new AuthenticatedOwner(owner(request)), before);
+        long memberId = owner(request);
+        if (before != null && before < 1) {
+            throw new RecordFailure(400, "INVALID_CURSOR");
+        }
+        var page = history.recent(new AuthenticatedOwner(memberId), before);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
     }
 
     @GetMapping("/{recordId}/audio")
     ResponseEntity<?> audio(@PathVariable long recordId, @RequestParam(defaultValue = "false") boolean download,
                             HttpServletRequest request) {
-        var file = storage.forMember(owner(request), recordId);
+        long memberId = owner(request);
+        RecordFailure.requirePositiveId(recordId);
+        var file = storage.forMember(memberId, recordId);
         String extension = switch (file.contentType()) {
             case "audio/mp4" -> "m4a";
             case "audio/ogg" -> "ogg";
@@ -75,23 +85,68 @@ class RecordingController {
         };
         var disposition = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
                 .filename("recording-" + recordId + "." + extension).build();
+        byte[] bytes = file.bytes();
+        MediaType mediaType = MediaType.parseMediaType(file.contentType());
+        String rangeHeader = download ? null : request.getHeader(HttpHeaders.RANGE);
+        if (rangeHeader != null && !rangeHeader.isBlank()) {
+            List<HttpRange> ranges;
+            try {
+                ranges = HttpRange.parseRanges(rangeHeader);
+            } catch (IllegalArgumentException ex) {
+                return unsatisfiableRange(bytes.length);
+            }
+            if (ranges.size() == 1) {
+                long total = bytes.length;
+                long start = ranges.get(0).getRangeStart(total);
+                long end = ranges.get(0).getRangeEnd(total);
+                if (start < 0 || start >= total || end < start) {
+                    return unsatisfiableRange(total);
+                }
+                byte[] slice = Arrays.copyOfRange(bytes, (int) start, (int) end + 1);
+                return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+                        .cacheControl(CacheControl.noStore())
+                        .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + total)
+                        .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                        .header("X-Content-Type-Options", "nosniff")
+                        .header("Cross-Origin-Resource-Policy", "same-origin")
+                        .contentLength(slice.length)
+                        .contentType(mediaType)
+                        .body(new ByteArrayResource(slice));
+            }
+        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header("X-Content-Type-Options", "nosniff")
                 .header("Cross-Origin-Resource-Policy", "same-origin")
-                .contentType(MediaType.parseMediaType(file.contentType())).body(new ByteArrayResource(file.bytes()));
+                .contentLength(bytes.length)
+                .contentType(mediaType)
+                .body(new ByteArrayResource(bytes));
     }
 
     @DeleteMapping("/{recordId}/audio")
     ResponseEntity<?> deleteAudio(@PathVariable long recordId, HttpServletRequest request) {
-        recordings.delete(owner(request), recordId, true);
+        long memberId = owner(request);
+        RecordFailure.requirePositiveId(recordId);
+        recordings.delete(memberId, recordId, true);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @DeleteMapping("/{recordId}")
     ResponseEntity<?> deleteRecord(@PathVariable long recordId, HttpServletRequest request) {
-        recordings.delete(owner(request), recordId, false);
+        long memberId = owner(request);
+        RecordFailure.requirePositiveId(recordId);
+        recordings.delete(memberId, recordId, false);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    private static ResponseEntity<Void> unsatisfiableRange(long total) {
+        return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .header(HttpHeaders.CONTENT_RANGE, "bytes */" + total)
+                .build();
     }
 
     private long owner(HttpServletRequest request) {
