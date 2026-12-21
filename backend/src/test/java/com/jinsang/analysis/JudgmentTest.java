@@ -65,8 +65,19 @@ class JudgmentTest {
 
     @Test
     void missingConfigurationDoesNotInventResults() {
-        assertThatThrownBy(() -> new ChatJudgmentClient("", "", "").evaluate(input))
+        var rules = new com.jinsang.analysis.rule.JsonJudgmentRuleRepository("v1");
+        assertThatThrownBy(() -> new SpringAiJudgmentClient("", "", "", rules).evaluate(input))
                 .isInstanceOf(RecordFailure.class).hasMessage("ANALYSIS_NOT_CONFIGURED");
+    }
+
+    @Test
+    void acceptsToolModeFindingsWithRuleIdsAndMildWithoutType() {
+        var employeeNormal = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "절차 안내", null, null, "G1");
+        var customerMild = new Finding("CUSTOMER", Level.MILD, null, List.of(12L), "퉁명스러운 재촉", "불편 가능", "대체 표현", "G2");
+        var result = new Judgment("READY", List.of(employeeNormal, customerMild),
+                "요약", "공감", "조언", "예시", null, null, "v1");
+        result.validate(input);
+        assertThat(Judgment.verdict(result.level("EMPLOYEE"), result.level("CUSTOMER"))).isEqualTo("NEITHER");
     }
 
     private Judgment ready(Finding... findings) {
