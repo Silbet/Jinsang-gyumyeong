@@ -44,18 +44,30 @@ export function splitAt(turns, index, position) {
   return true
 }
 
-export function mergeNext(turns, index) {
+export function canMergeNext(turns, index) {
   const line = turns[index], next = turns[index + 1]
-  if (!next || line.speaker !== next.speaker || !line.speaker) return false
+  if (!line || !next || line.speaker !== next.speaker || !line.speaker) return false
+  return (line.origin === 'MANUAL') === (next.origin === 'MANUAL')
+}
+
+export function mergeNext(turns, index) {
+  if (!canMergeNext(turns, index)) return false
+  const line = turns[index], next = turns[index + 1]
   const text = (line.redactedText + ' ' + next.redactedText).trim()
   if (text.length > 2000) return false
-  const manual = line.origin === 'MANUAL' && next.origin === 'MANUAL'
+  const manual = line.origin === 'MANUAL'
   const timed = !manual && line.startMs != null && next.endMs != null && next.endMs >= line.startMs
   Object.assign(line, { redactedText: text, startMs: timed ? line.startMs : null, endMs: timed ? next.endMs : null,
     origin: manual ? 'MANUAL' : 'CORRECTED', confidence: null,
     maskMode: [line, next].some(t => t.maskMode === 'MANUAL') ? 'MANUAL' : 'NONE' })
   turns.splice(index + 1, 1)
   return true
+}
+
+export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, context, turns) {
+  if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > 2) return null
+  const review = reviewBody(employeeSpeaker, userSpeaker, context, turns)
+  return review ? { baseVersion, ...review } : null
 }
 
 export function reviewBody(employeeSpeaker, userSpeaker, context, turns) {

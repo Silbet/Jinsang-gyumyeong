@@ -115,7 +115,11 @@ class TranscriptApiH2Test {
                     mask_state VARCHAR(16) NOT NULL,
                     confirmed_at TIMESTAMP NULL,
                     created_at TIMESTAMP NOT NULL,
-                    UNIQUE (session_id, version_no)
+                    base_version INT NULL,
+                    request_key VARCHAR(64) NULL,
+                    request_fingerprint CHAR(64) NULL,
+                    UNIQUE (session_id, version_no),
+                    UNIQUE (session_id, request_key)
                 )
                 """);
         jdbc.execute("""
@@ -470,9 +474,10 @@ class TranscriptApiH2Test {
                                 """))
                 .andExpect(status().isOk());
 
-        // PENDING_REVIEW 상태에서는 보완 API 호출 불가
+        // PENDING_REVIEW 상태에서는 보완 API 호출 불가 & 키/기준버전 누락 거절
         String supplement1 = """
                 {
+                  "baseVersion": 1,
                   "employeeSpeaker": "A",
                   "userSpeaker": "A",
                   "contextRedacted": "환불 규정을 먼저 안내한 직후 상황",
@@ -483,8 +488,25 @@ class TranscriptApiH2Test {
                   ]
                 }
                 """;
+        String key1 = UUID.randomUUID().toString();
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1.replace("\"baseVersion\": 1,", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(supplement1))
@@ -495,6 +517,7 @@ class TranscriptApiH2Test {
         jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(supplement1))
@@ -503,9 +526,10 @@ class TranscriptApiH2Test {
                 .andExpect(jsonPath("$.maskState").value("REVIEWED"))
                 .andExpect(jsonPath("$.utterances.length()").value(3));
 
-        // 동일 보완 재전송은 200 OK로 기존 v2 재사용, 다른 내용은 409 거절
+        // 동일 키·내용 재전송은 200 OK로 기존 v2 재사용, 동일 키 다른 내용은 409 SUPPLEMENT_CONFLICT, 지나간 기준 버전은 409 SUPPLEMENT_VERSION_MISMATCH
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(supplement1))
@@ -513,32 +537,76 @@ class TranscriptApiH2Test {
                 .andExpect(jsonPath("$.versionNo").value(2));
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(supplement1.replace("직후 상황", "다른 상황")))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("TRANSCRIPT_LOCKED"));
-
-        // 다시 NEEDS_INFO 후 2차 보완 (v3 생성)
-        jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
+                .andExpect(jsonPath("$.code").value("SUPPLEMENT_CONFLICT"));
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(supplement1.replace("직후 상황", "2차 보완 관찰 사실")))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.versionNo").value(3));
+                        .content(supplement1.replace("직후 상황", "지연된 v1 보완")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUPPLEMENT_VERSION_MISMATCH"));
 
-        // v1, v2, v3 모두 보존되며 3차 보완은 한도 초과 거절
-        assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM transcript_revision WHERE session_id = ?", Integer.class, recordId))
-                .isEqualTo(3);
+        // v2 분석이 다시 NEEDS_INFO가 된 뒤에도 예전 v1 보완 요청이 v3를 소진하지 않음을 검증
         jdbc.update("UPDATE analysis_session SET status = 'NEEDS_INFO' WHERE id = ?", recordId);
         mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
                         .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key1)
                         .session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(supplement1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(2));
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUPPLEMENT_VERSION_MISMATCH"));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM transcript_revision WHERE session_id = ?", Integer.class, recordId))
+                .isEqualTo(2);
+
+        // 기준 버전 2로 2차 보완 (v3 생성)
+        String key2 = UUID.randomUUID().toString();
+        String supplement2 = supplement1
+                .replace("\"baseVersion\": 1,", "\"baseVersion\": 2,")
+                .replace("직후 상황", "2차 보완 관찰 사실");
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key2)
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement2))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.versionNo").value(3));
+
+        // v1, v2, v3 모두 보존되며 3차 보완은 한도 초과 거절 (단, v3의 동일 키 재전송은 200 반환)
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM transcript_revision WHERE session_id = ?", Integer.class, recordId))
+                .isEqualTo(3);
+        jdbc.update("UPDATE analysis_session SET status = 'LIMIT_REACHED' WHERE id = ?", recordId);
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", key2)
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(3));
+        mockMvc.perform(post("/api/v1/records/{id}/supplements", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(supplement2.replace("\"baseVersion\": 2,", "\"baseVersion\": 3,")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SUPPLEMENT_LIMIT_REACHED"));
     }

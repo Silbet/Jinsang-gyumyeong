@@ -9,4 +9,6 @@ public interface TranscriptRevisionRepository extends Repository<TranscriptRevis
     Optional<TranscriptRevision> findTopBySessionIdOrderByVersionNoDesc(long sessionId);
 
     Optional<TranscriptRevision> findBySessionIdAndVersionNo(long sessionId, int versionNo);
+
+    Optional<TranscriptRevision> findBySessionIdAndRequestKey(long sessionId, String requestKey);
 }

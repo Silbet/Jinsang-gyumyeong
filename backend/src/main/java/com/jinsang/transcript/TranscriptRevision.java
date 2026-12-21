@@ -24,6 +24,15 @@ public class TranscriptRevision {
     @Column(name = "version_no", nullable = false)
     private int versionNo;
 
+    @Column(name = "base_version")
+    private Integer baseVersion;
+
+    @Column(name = "request_key", length = 64)
+    private String requestKey;
+
+    @Column(name = "request_fingerprint", columnDefinition = "char(64)")
+    private String requestFingerprint;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "user_speaker", length = 8)
     private Speaker userSpeaker;
@@ -56,6 +65,23 @@ public class TranscriptRevision {
         revision.versionNo = versionNo;
         revision.maskState = MaskState.PENDING;
         revision.createdAt = Objects.requireNonNull(createdAtUtc, "createdAtUtc");
+        return revision;
+    }
+
+    public static TranscriptRevision supplementReviewed(long sessionId, int versionNo, int baseVersion,
+                                                        String requestKey, String requestFingerprint,
+                                                        Speaker employeeSpeaker, Speaker userSpeaker,
+                                                        String contextRedacted, LocalDateTime nowUtc) {
+        if (sessionId <= 0 || versionNo < 2 || baseVersion != versionNo - 1
+                || requestKey == null || requestKey.isBlank() || requestKey.length() > 64
+                || requestFingerprint == null || !requestFingerprint.matches("[a-f0-9]{64}")) {
+            throw new IllegalArgumentException("Invalid supplement revision metadata");
+        }
+        TranscriptRevision revision = initialPending(sessionId, versionNo, nowUtc);
+        revision.baseVersion = baseVersion;
+        revision.requestKey = requestKey;
+        revision.requestFingerprint = requestFingerprint;
+        revision.confirmReview(employeeSpeaker, userSpeaker, contextRedacted, nowUtc);
         return revision;
     }
 
@@ -102,6 +128,18 @@ public class TranscriptRevision {
 
     public int getVersionNo() {
         return versionNo;
+    }
+
+    public Integer getBaseVersion() {
+        return baseVersion;
+    }
+
+    public String getRequestKey() {
+        return requestKey;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
     }
 
     public Speaker getUserSpeaker() {

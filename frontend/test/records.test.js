@@ -4,7 +4,9 @@ import { message, recordApi, uploadRecording } from '../src/records/api.js'
 import {
   acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
 } from '../src/records/capture.js'
-import { createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt } from '../src/records/review.js'
+import {
+  canMergeNext, createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt, supplementBody,
+} from '../src/records/review.js'
 
 test('동의가 없으면 요청하지 않고 재시도는 같은 키와 원본만 보낸다', async () => {
   const calls = []
@@ -109,33 +111,50 @@ test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 
   assert.equal(turns[2].origin, 'MANUAL')
   assert.equal(turns[2].startMs, null)
 
-  // STT + MANUAL 병합 시 CORRECTED 및 null 시각
-  const mixed = [
-    { id: '1', speaker: 'A', redactedText: '앞부분', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 400, confidence: 0.9 },
-    { id: '2', speaker: 'A', redactedText: '추가부분', origin: 'MANUAL', maskMode: 'NONE', startMs: null, endMs: null, confidence: null },
+  // 직접 추가(MANUAL) 발언과 녹취(STT/CORRECTED) 발언은 합치지 못하도록 차단해 출처를 보존한다
+  const mixedSttManual = [
+    { id: '1', speaker: 'A', redactedText: '환불해 주세요', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 400, confidence: 0.9 },
+    { id: '2', speaker: 'A', redactedText: '말투가 위협적이었어요', origin: 'MANUAL', maskMode: 'NONE', startMs: null, endMs: null, confidence: null },
   ]
-  assert.equal(mergeNext(mixed, 0), true)
-  assert.equal(mixed[0].origin, 'CORRECTED')
-  assert.equal(mixed[0].startMs, null)
-  assert.equal(mixed[0].endMs, null)
+  assert.equal(canMergeNext(mixedSttManual, 0), false)
+  assert.equal(mergeNext(mixedSttManual, 0), false)
+  assert.equal(mixedSttManual.length, 2)
+  assert.equal(mixedSttManual[0].origin, 'STT')
+  assert.equal(mixedSttManual[1].origin, 'MANUAL')
 
-  const body = reviewBody('A', 'A', '관찰한 사실만 기록', turns)
+  const mixedManualCorrected = [
+    { id: '3', speaker: 'A', redactedText: '직접 추가 발언', origin: 'MANUAL', maskMode: 'NONE', startMs: null, endMs: null, confidence: null },
+    { id: '4', speaker: 'A', redactedText: '수정한 녹취 발언', origin: 'CORRECTED', maskMode: 'NONE', startMs: 500, endMs: 900, confidence: null },
+  ]
+  assert.equal(canMergeNext(mixedManualCorrected, 0), false)
+  assert.equal(mergeNext(mixedManualCorrected, 0), false)
+  assert.equal(mixedManualCorrected.length, 2)
+
+  assert.equal(supplementBody(0, 'A', 'A', '', turns), null)
+  assert.equal(supplementBody(3, 'A', 'A', '', turns), null)
+  const body = supplementBody(1, 'A', 'A', '관찰한 사실만 기록', turns)
+  assert.equal(body.baseVersion, 1)
   assert.equal(body.turns[2].redactedText, '이름은 [가림]으로 안내했습니다.')
   assert.equal(body.turns[2].origin, 'MANUAL')
   assert.equal(body.turns[2].maskMode, 'MANUAL')
   assert.equal(message({ code: 'SUPPLEMENT_LIMIT_REACHED' }), '보완 재분석 가능 횟수(2회)를 모두 사용했어요.')
   assert.equal(message({ code: 'SUPPLEMENT_NOT_ALLOWED' }), '판단 유보 상태에서만 보완할 수 있어요.')
+  assert.equal(message({ code: 'SUPPLEMENT_VERSION_MISMATCH' }), '이미 더 최신 대본이 있어요. 최신 기록을 다시 열어 확인해 주세요.')
+  assert.equal(message({ code: 'SUPPLEMENT_CONFLICT' }), '같은 보완 요청으로 다른 내용이 전송됐어요. 최신 기록을 다시 열어 확인해 주세요.')
   assert.equal(message({ code: 'INVALID_RECORD_ID' }), '올바른 기록 번호가 아니에요.')
   assert.equal(message({ code: 'INVALID_CURSOR' }), '목록 위치가 올바르지 않아요. 다시 불러와 주세요.')
 
   const requests = []
   const api = recordApi(9, new AbortController().signal, async (path, req) => {
     requests.push({ path, req })
-    return Response.json({ recordId: 42, versionNo: 2, maskState: 'REVIEWED' }, { status: 201 })
+    return Response.json({ recordId: 42, versionNo: 2, maskState: 'REVIEWED', sessionStatus: 'PENDING_REVIEW' }, { status: 201 })
   })
-  const res = await api('/42/supplements', { method: 'POST', body })
+  const key = crypto.randomUUID()
+  const res = await api('/42/supplements', { method: 'POST', body, key })
   assert.equal(res.versionNo, 2)
   assert.equal(requests[0].path, '/api/v1/records/42/supplements')
   assert.equal(requests[0].req.headers['X-Jinsang-Request'], '1')
   assert.equal(requests[0].req.headers['X-Jinsang-Member'], '9')
+  assert.equal(requests[0].req.headers['Idempotency-Key'], key)
+  assert.equal(JSON.parse(requests[0].req.body).baseVersion, 1)
 })

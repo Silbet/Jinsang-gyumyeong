@@ -13,12 +13,17 @@ import com.jinsang.transcript.stt.SttUtterance;
 import com.jinsang.work.RecordJobLease;
 import com.jinsang.work.RecordJobLease.Claim;
 import com.jinsang.work.RecordJobLease.Phase;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -28,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class TranscriptService {
+    private static final String UUID_V4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     private final AnalysisSessionRepository sessionRepository;
     private final TranscriptRevisionRepository revisionRepository;
     private final UtteranceRepository utteranceRepository;
@@ -189,61 +195,119 @@ public class TranscriptService {
     }
 
     /**
-     * 판단 유보(NEEDS_INFO) 상태의 기록에 대해 기존 대본 버전을 보존하고 새 보완 버전(최대 2회, v2~v3)을 생성한다.
-     * 동일 보완 요청의 응답 유실 재전송은 기존 보완 버전을 재사용한다.
+     * 판단 유보(NEEDS_INFO) 상태의 기록에 대해 기준 버전과 요청 ID·지문을 검증한 뒤 새 보완 버전(최대 2회, v2~v3)을 생성한다.
+     * 같은 요청 ID·내용의 재전송은 기존 보완본을 반환하고, 지나간 버전이나 충돌 요청은 새 버전을 만들지 않고 거절한다.
      */
     @Transactional
-    public SupplementOutcome createSupplement(long ownerId, long recordId, ReviewTranscriptRequest request) {
-        validateReviewRequest(request);
+    public SupplementOutcome createSupplement(long ownerId, long recordId, String requestKey,
+                                              SupplementTranscriptRequest request) {
+        if (requestKey == null || !requestKey.matches(UUID_V4)
+                || request == null || request.baseVersion() == null
+                || request.baseVersion() < 1 || request.baseVersion() > 3) {
+            throw new TranscriptDomainException(
+                    HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Valid Idempotency-Key and baseVersion are required");
+        }
+        ReviewTranscriptRequest reviewRequest = request.toReviewRequest();
+        validateReviewRequest(reviewRequest);
+        List<Utterance> validated = buildConfirmedUtterances(1L, reviewRequest.turns());
+        String fingerprint = supplementFingerprint(request.baseVersion(), reviewRequest, validated);
 
         AnalysisSession session = sessionRepository.lockOwned(recordId, ownerId)
-                .filter(s -> s.getStatus() != State.DELETING)
+                .filter(s -> s.getStatus() != State.DELETING && s.getStatus() != State.RECEIVING)
                 .orElseThrow(() -> new TranscriptDomainException(
                         HttpStatus.NOT_FOUND, "RECORD_NOT_FOUND", "No record"));
-        if (session.getStatus() == State.PENDING_REVIEW && session.getCurrentVersion() >= 2) {
-            TranscriptRevision existing = requireLatestRevision(session.getId());
-            if (existing.getMaskState() == MaskState.REVIEWED) {
-                List<Utterance> candidate = buildConfirmedUtterances(existing.getId(), request.turns());
+
+        Optional<TranscriptRevision> replayed = revisionRepository.findBySessionIdAndRequestKey(
+                session.getId(), requestKey);
+        if (replayed.isPresent()) {
+            TranscriptRevision existing = replayed.get();
+            if (Objects.equals(existing.getBaseVersion(), request.baseVersion())
+                    && Objects.equals(existing.getRequestFingerprint(), fingerprint)) {
                 List<Utterance> saved = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(existing.getId());
-                if (matchesReviewedRevision(existing, saved, request, candidate)) {
-                    return new SupplementOutcome(false,
-                            TranscriptResponse.from(session.getId(), session.getStatus().name(), existing, saved));
-                }
+                return new SupplementOutcome(false,
+                        TranscriptResponse.from(session.getId(), session.getStatus().name(), existing, saved));
             }
-            throw lockedReview();
+            throw new TranscriptDomainException(
+                    HttpStatus.CONFLICT, "SUPPLEMENT_CONFLICT", "Supplement request key conflicts with another payload");
         }
         if (session.getStatus() == State.LIMIT_REACHED) {
             throw new TranscriptDomainException(
                     HttpStatus.CONFLICT, "SUPPLEMENT_LIMIT_REACHED", "Supplement limit reached");
         }
+        if ((session.getStatus() == State.NEEDS_INFO
+                || (session.getStatus() == State.PENDING_REVIEW && session.getCurrentVersion() >= 2))
+                && request.baseVersion() != session.getCurrentVersion()) {
+            throw new TranscriptDomainException(
+                    HttpStatus.CONFLICT, "SUPPLEMENT_VERSION_MISMATCH", "Supplement baseVersion does not match current");
+        }
         if (session.getStatus() != State.NEEDS_INFO) {
             throw new TranscriptDomainException(
                     HttpStatus.CONFLICT, "SUPPLEMENT_NOT_ALLOWED", "Supplement is only allowed when NEEDS_INFO");
         }
-        int nextVersion = session.getCurrentVersion() + 1;
+        int nextVersion = request.baseVersion() + 1;
         if (nextVersion < 2 || nextVersion > 3) {
             throw new TranscriptDomainException(
                     HttpStatus.CONFLICT, "SUPPLEMENT_LIMIT_REACHED", "Supplement limit reached");
         }
-        TranscriptRevision latest = requireLatestRevision(session.getId());
-        if (latest.getMaskState() != MaskState.REVIEWED) {
+        TranscriptRevision baseRevision = revisionRepository.findBySessionIdAndVersionNo(
+                        session.getId(), request.baseVersion())
+                .orElseThrow(() -> new TranscriptDomainException(
+                        HttpStatus.NOT_FOUND, "TRANSCRIPT_NOT_FOUND", "Transcript not found"));
+        if (baseRevision.getMaskState() != MaskState.REVIEWED) {
             throw new TranscriptDomainException(
-                    HttpStatus.CONFLICT, "REVIEW_REQUIRED", "Initial review must be confirmed before supplement");
+                    HttpStatus.CONFLICT, "REVIEW_REQUIRED", "Base review must be confirmed before supplement");
         }
-        // 새 버전을 INSERT하기 전에 발언 제약(수동 가림·두 화자·시각 규칙)을 먼저 검증한다.
-        buildConfirmedUtterances(latest.getId(), request.turns());
 
         LocalDateTime now = utcNow();
-        TranscriptRevision revision = TranscriptRevision.initialPending(session.getId(), nextVersion, now);
-        revision.confirmReview(request.employeeSpeaker(), request.userSpeaker(), request.contextRedacted(), now);
-        revision = revisionRepository.save(revision);
-        List<Utterance> updated = buildConfirmedUtterances(revision.getId(), request.turns());
+        TranscriptRevision revision = revisionRepository.save(TranscriptRevision.supplementReviewed(
+                session.getId(),
+                nextVersion,
+                request.baseVersion(),
+                requestKey,
+                fingerprint,
+                request.employeeSpeaker(),
+                request.userSpeaker(),
+                request.contextRedacted(),
+                now));
+        List<Utterance> updated = buildConfirmedUtterances(revision.getId(), reviewRequest.turns());
         List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
         session.markPendingReview(nextVersion);
         sessionRepository.save(session);
 
         return new SupplementOutcome(true,
                 TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, savedUtterances));
+    }
+
+    private static String supplementFingerprint(int baseVersion, ReviewTranscriptRequest request,
+                                                List<Utterance> utterances) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String context = request.contextRedacted() == null ? "" : request.contextRedacted().trim();
+            addField(digest, Integer.toString(baseVersion));
+            addField(digest, request.employeeSpeaker().name());
+            addField(digest, request.userSpeaker().name());
+            addField(digest, context);
+            addField(digest, Integer.toString(utterances.size()));
+            for (Utterance u : utterances) {
+                addField(digest, u.getSpeaker().name());
+                addField(digest, u.getRedactedText());
+                addField(digest, u.getOrigin().name());
+                addField(digest, u.getMaskMode().name());
+                addField(digest, u.getStartMs() == null ? "" : u.getStartMs().toString());
+                addField(digest, u.getEndMs() == null ? "" : u.getEndMs().toString());
+                addField(digest, u.getConfidence() == null ? "" : u.getConfidence().stripTrailingZeros().toPlainString());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static void addField(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update((bytes.length + ":").getBytes(StandardCharsets.US_ASCII));
+        digest.update(bytes);
+        digest.update((byte) '\n');
     }
 
     private List<Utterance> buildConfirmedUtterances(long revisionId, List<TurnInput> turns) {

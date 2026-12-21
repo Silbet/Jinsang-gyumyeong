@@ -14,6 +14,7 @@ const screen = ref('record')
 const active = ref(false)
 const waiting = ref('')
 const error = ref('')
+const reloadSuggested = ref(false)
 const entries = ref([])
 const before = ref(null)
 const detail = ref(null)
@@ -31,6 +32,7 @@ const supplementDraft = computed(() => {
   const t = detail.value.transcript
   return {
     revisionId: 'supplement-' + t.version,
+    baseVersion: t.version,
     employeeSpeaker: t.employeeSpeaker,
     userSpeaker: t.userSpeaker,
     contextRedacted: t.contextRedacted,
@@ -49,6 +51,7 @@ function clear() {
   clearTimeout(poll)
   attempts = 0
   error.value = removal.value = ''
+  reloadSuggested.value = false
   supplementing.value = false
   detail.value = draft.value = id.value = before.value = null
   entries.value = []
@@ -58,6 +61,7 @@ async function perform(label, work) {
   if (waiting.value) return
   clearTimeout(poll)
   error.value = ''
+  reloadSuggested.value = false
   waiting.value = label
   try {
     await work()
@@ -65,6 +69,8 @@ async function perform(label, work) {
     if (abort.signal.aborted) return
     if (err.status === 401) return emit('expired')
     error.value = message(err)
+    reloadSuggested.value = ['SUPPLEMENT_VERSION_MISMATCH', 'SUPPLEMENT_CONFLICT',
+      'SUPPLEMENT_LIMIT_REACHED', 'SUPPLEMENT_NOT_ALLOWED'].includes(err.code)
     if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
       // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
       try { await refresh() } catch (again) {
@@ -142,12 +148,16 @@ function confirmReview(body) {
   })
 }
 
-function submitSupplement(body) {
+function submitSupplement({ body, key }) {
   perform('보완한 대본을 저장하고 있어요', async () => {
-    const response = await api(path.value + '/supplements', { method: 'POST', body })
+    const response = await api(path.value + '/supplements', { method: 'POST', body, key })
     if (response.recordId !== id.value || response.maskState !== 'REVIEWED') throw new Error('Not reviewed')
     supplementing.value = false
-    await analyse()
+    if (response.sessionStatus === 'PENDING_REVIEW') await analyse()
+    else {
+      await refresh()
+      focusPanel()
+    }
   })
 }
 
@@ -256,7 +266,9 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
       <div v-if="waiting" class="progress-note" role="status">{{ waiting }}</div>
       <div v-if="error" class="rec-alert" role="alert">
         {{ error }}
-        <button v-if="id && !draft && !supplementing" class="text-action" @click="open(id)">기록 다시 열기</button>
+        <button v-if="id && !draft && (!supplementing || reloadSuggested)" class="text-action" @click="open(id)">
+          {{ reloadSuggested ? '최신 기록 다시 열기' : '기록 다시 열기' }}
+        </button>
         <button v-if="screen === 'history'" class="text-action" @click="navigate('history')">다시 확인</button>
       </div>
     </div>

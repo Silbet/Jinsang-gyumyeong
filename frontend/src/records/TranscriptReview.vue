@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt } from './review.js'
+import { canMergeNext, createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt, supplementBody } from './review.js'
 import { clock } from './capture.js'
 
 const props = defineProps({
@@ -16,9 +16,20 @@ const self = ref(props.transcript.userSpeaker || '')
 const context = ref(props.transcript.contextRedacted ?? '')
 const checked = ref(false)
 const tip = ref('')
-const body = computed(() => reviewBody(employee.value, self.value, context.value, turns.value))
-watch(body, () => { checked.value = false })
+const requestKey = ref(crypto.randomUUID())
+const body = computed(() => isSupplement.value
+  ? supplementBody(props.transcript.baseVersion, employee.value, self.value, context.value, turns.value)
+  : reviewBody(employee.value, self.value, context.value, turns.value))
+watch(body, () => {
+  checked.value = false
+  requestKey.value = crypto.randomUUID()
+})
 const fields = new Map()
+
+function submitForm() {
+  if (!body.value || !checked.value || props.busy) return
+  emit('confirm', isSupplement.value ? { body: body.value, key: requestKey.value } : body.value)
+}
 
 function markEdited(turn) {
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
@@ -46,13 +57,13 @@ function edit(action, index) {
     tip.value = '문장을 나눌 위치에 커서를 놓고 다시 눌러 주세요.'
     field?.focus()
   } else if (action === 'merge' && !mergeNext(turns.value, index)) {
-    tip.value = '같은 화자의 다음 발언과 2,000자 이내로 합칠 수 있어요.'
+    tip.value = '같은 화자·같은 출처(녹취 또는 직접 추가)의 다음 발언과 2,000자 이내로 합칠 수 있어요.'
   }
 }
 </script>
 
 <template>
-  <form @submit.prevent="body && checked && !busy && emit('confirm', body)">
+  <form @submit.prevent="submitForm">
     <fieldset class="review" :disabled="busy">
       <legend>{{ isSupplement ? '빠진 맥락과 발언을 보완해 주세요' : '누가 어떤 말을 했나요?' }}</legend>
       <p v-if="isSupplement">실제 발언과 관찰한 사실만 적어 주세요. 추측은 제외하고, 이름·전화번호·주소 등 개인정보는 직접 가려 주세요. 원본 녹음은 바뀌지 않아요.</p>
@@ -86,7 +97,7 @@ function edit(action, index) {
         <div class="edit-tools">
           <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
           <button type="button" :disabled="turns.length >= 300" @mousedown.prevent @click="edit('split', i)">나누기</button>
-          <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
+          <button v-if="canMergeNext(turns, i)" type="button" @click="edit('merge', i)">다음과 합치기</button>
           <button v-if="turn.origin === 'MANUAL' && turns.length > 2" type="button" @click="removeManualTurn(i)">추가 발언 지우기</button>
         </div>
       </div>

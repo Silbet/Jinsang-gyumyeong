@@ -60,7 +60,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 | `POST /records/{id}/stt` | 소유자 확인과 전사 선점 후 동의가 기록된 원본만 전송한다. 대본과 외부 삭제 요청을 처리한다. 이미 만든 대본은 재사용한다. |
 | `GET /records/{id}/transcript` | 소유자가 검토할 대본을 읽는다. 미검토 대본은 목록과 상세에 포함하지 않는다. |
 | `PUT /records/{id}/transcript/review` | 양쪽 화자, 본인, 수정·수동 가림 발언과 상황 설명을 한 번 확정한다. 검토한 내용이 바뀐 재요청은 차단한다. |
-| `POST /records/{id}/supplements` | 판단 유보(`NEEDS_INFO`) 건의 기존 대본 버전을 보존하고 새 보완 버전(최대 2회, v2~v3)을 생성한다. 동일 내용 재시도는 200으로 재사용한다. |
+| `POST /records/{id}/supplements` | 헤더 `Idempotency-Key`(UUID v4)와 본문 `baseVersion`(1~2)으로 판단 유보(`NEEDS_INFO`) 건의 새 보완 버전(최대 2회, v2~v3)을 생성한다. 같은 키·내용 재시도는 200으로 기존 보완본을 반환하고, 키 충돌이나 지나간 기준 버전은 409로 거절한다. |
 | `POST /records/{id}/analyses` | 검토된 최신 버전(v1~v3)을 서버에서 읽는다. 처리 중이면 202, 이미 마친 요청은 200으로 상태를 재사용한다. 3차 시도(2회 보완)까지 유보되면 `LIMIT_REACHED`로 종료한다. |
 | `GET /records`, `GET /records?before=42` | 최신순 20건과 다음 페이지의 `nextBefore`를 반환한다. 페이지 경계를 소유자와 대조한다. |
 | `GET /records/{id}` | 대본과 같은 버전의 판정과 근거, 대응 문장 또는 유보 사유와 남은 보완 횟수(`supplementRemaining`)를 반환한다. |
@@ -69,7 +69,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 
 ### 구현 경계
 
-- 개발 환경은 Flyway V7의 InnoDB 비공개 BLOB에 원본과 서버 동의 시각을 보관한다. V6는 전사 상태 변경 전용이다. 예전 기기 내 전사 시안의 별도 V6 스크립트를 함께 사용하지 않는다. 운영 객체 저장소는 별도 결정이다.
+- 개발 환경은 Flyway V7의 InnoDB 비공개 BLOB에 원본과 서버 동의 시각을 보관하고, V8의 작업 리스(`job_token`/`job_deadline`)와 V9의 보완 요청 멱등성(`base_version`/`request_key`/`request_fingerprint`)으로 중복·지연 요청을 차단한다. V6는 전사 상태 변경 전용이다. 예전 기기 내 전사 시안의 별도 V6 스크립트를 함께 사용하지 않는다. 운영 객체 저장소는 별도 결정이다.
 - 녹음 상한은 브라우저에서 10분, 서버 수신은 25MiB다. WebM, MP4, Ogg의 MIME과 기본 컨테이너 서명을 검사하며 실제 재생과 음성 인식은 별도로 검증한다.
 - 판단 입력은 가림 검토된 양측 발언, 발언 ID, 역할, 수정 출처, 대본 버전, 선택 상황 설명뿐이다. 가림은 수동이다. 사용자가 남긴 개인정보는 그대로 전송될 수 있다.
 - 현행 기획의 6개 행동 유형을 적용한다. 모델은 발언별 근거와 등급을 제안하고 서버가 역할과 발언 ID를 대조한 뒤 화자별 최고 등급으로 판정한다. 기술 실패는 `FAILED`, 맥락 부족은 `NEEDS_INFO`이며 둘 다 최종 판정을 만들지 않는다. 유보 건은 최대 2회 보완(`POST /records/{id}/supplements`) 후 재분석할 수 있고, 기술 실패 재시도는 보완 횟수를 소모하지 않는다. 운영 모델 선정, 별도 규칙 조회 도구와 후속 채팅은 이 경로에 포함하지 않았다.

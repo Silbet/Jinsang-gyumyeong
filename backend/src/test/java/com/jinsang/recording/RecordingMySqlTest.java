@@ -327,9 +327,11 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.supplementRemaining").value(2));
 
         // 1차 보완 (v2) 후 기술 실패(504) -> 같은 v2 재시도는 보완 횟수를 추가 소모하지 않음
-        String sup1 = REVIEW.replace("가상 상황", "1차 보완 관찰 사실");
+        String sup1 = REVIEW.replace("{\"employeeSpeaker\":", "{\"baseVersion\":1,\"employeeSpeaker\":")
+                .replace("가상 상황", "1차 보완 관찰 사실");
+        String sup1Key = UUID.randomUUID().toString();
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
-                        .contentType("application/json").content(sup1))
+                        .header("Idempotency-Key", sup1Key).contentType("application/json").content(sup1))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
         mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
                 .andExpect(status().isGatewayTimeout());
@@ -340,10 +342,27 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.supplementRemaining").value(1))
                 .andExpect(jsonPath("$.missing.reason").value("2차 맥락 부족"));
 
-        // 2차 보완 (v3) 후에도 유보 -> LIMIT_REACHED (상세는 NEEDS_INFO + supplementRemaining=0, NEITHER 대체 금지)
-        String sup2 = REVIEW.replace("가상 상황", "2차 보완 관찰 사실");
+        // v2 유보 후 지연된 v1 보완 요청(동일 키 재전송 vs 신규 키 지연 요청) 모두 v3를 소진하지 않음
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
-                        .contentType("application/json").content(sup2))
+                        .header("Idempotency-Key", sup1Key).contentType("application/json").content(sup1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.versionNo").value(2));
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .header("Idempotency-Key", sup1Key).contentType("application/json")
+                        .content(sup1.replace("1차 보완 관찰 사실", "다른 내용")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_CONFLICT"));
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType("application/json")
+                        .content(sup1))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_VERSION_MISMATCH"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?", Integer.class, id))
+                .isEqualTo(2);
+
+        // 2차 보완 (baseVersion=2 -> v3) 후에도 유보 -> LIMIT_REACHED (상세는 NEEDS_INFO + supplementRemaining=0, NEITHER 대체 금지)
+        String sup2 = REVIEW.replace("{\"employeeSpeaker\":", "{\"baseVersion\":2,\"employeeSpeaker\":")
+                .replace("가상 상황", "2차 보완 관찰 사실");
+        String sup2Key = UUID.randomUUID().toString();
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .header("Idempotency-Key", sup2Key).contentType("application/json").content(sup2))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(3));
         mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIMIT_REACHED"));
@@ -354,7 +373,8 @@ class RecordingMySqlTest {
 
         // 3차 보완 차단 & 원본 보존 확인 후 정리
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
-                        .contentType("application/json").content(sup2))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType("application/json")
+                        .content(sup2.replace("\"baseVersion\":2,", "\"baseVersion\":3,")))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_LIMIT_REACHED"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?", Integer.class, id))
                 .isEqualTo(3);
@@ -397,7 +417,7 @@ class RecordingMySqlTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
 
         String supplementWithManual = """
-                {"employeeSpeaker":"A","userSpeaker":"A","contextRedacted":"환불 규정을 먼저 안내한 직후",
+                {"baseVersion":1,"employeeSpeaker":"A","userSpeaker":"A","contextRedacted":"환불 규정을 먼저 안내한 직후",
                  "turns":[
                    {"speaker":"A","redactedText":"[가림]으로 접수했어요.","origin":"CORRECTED","maskMode":"MANUAL"},
                    {"speaker":"B","redactedText":"확인해 주세요.","origin":"STT","maskMode":"NONE"},
@@ -405,6 +425,7 @@ class RecordingMySqlTest {
                  ]}
                 """;
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType("application/json").content(supplementWithManual))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
         mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
@@ -424,7 +445,9 @@ class RecordingMySqlTest {
 
         // 완료 후 추가 보완 차단 (FR-024, FR-025)
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
-                        .contentType("application/json").content(supplementWithManual))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json")
+                        .content(supplementWithManual.replace("\"baseVersion\":1,", "\"baseVersion\":2,")))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_NOT_ALLOWED"));
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
     }

@@ -5,6 +5,8 @@ import com.jinsang.transcript.TranscriptService.SupplementOutcome;
 import com.jinsang.transcript.TranscriptService.TranscribeOutcome;
 import com.jinsang.transcript.stt.SttException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.CacheControl;
@@ -112,7 +114,7 @@ public class TranscriptController {
 
     @PostMapping(path = "/{recordId}/supplements", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> supplement(@PathVariable String recordId,
-                                        @RequestBody ReviewTranscriptRequest body,
+                                        @RequestBody SupplementTranscriptRequest body,
                                         HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
             return error(HttpStatus.FORBIDDEN, "REQUEST_ORIGIN_REJECTED");
@@ -125,7 +127,12 @@ public class TranscriptController {
         if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        SupplementOutcome outcome = transcriptService.createSupplement(ownerId.get(), parsedId.get(), body);
+        List<String> keys = Collections.list(request.getHeaders("Idempotency-Key"));
+        if (keys.size() != 1) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        }
+        SupplementOutcome outcome = transcriptService.createSupplement(
+                ownerId.get(), parsedId.get(), keys.get(0), body);
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .cacheControl(CacheControl.noStore())
