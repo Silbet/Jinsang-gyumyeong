@@ -10,6 +10,15 @@ spring:
     multipart:
       max-file-size: 25MB
       max-request-size: 30MB
+  ai:
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        transcription: none
+        speech: none
 
 mybatis:
   configuration:
