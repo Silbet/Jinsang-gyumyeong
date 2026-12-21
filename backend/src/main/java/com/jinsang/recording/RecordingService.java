@@ -1,5 +1,6 @@
 package com.jinsang.recording;
 
+import com.jinsang.work.RecordJobLease;
 import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -14,9 +15,11 @@ class RecordingService {
     record Receipt(long recordId, String status, boolean created) {}
     private record Existing(long id, String fingerprint, String status) {}
     private final JdbcTemplate jdbc;
+    private final RecordJobLease leases;
 
-    RecordingService(JdbcTemplate jdbc) {
+    RecordingService(JdbcTemplate jdbc, RecordJobLease leases) {
         this.jdbc = jdbc;
+        this.leases = leases;
     }
 
     @Transactional
@@ -55,6 +58,7 @@ class RecordingService {
 
     @Transactional
     public void delete(long owner, long id, boolean onlyAudio) {
+        leases.recover(owner, id);
         String state = jdbc.queryForList("""
                 SELECT status FROM analysis_session WHERE id=? AND owner_id=? AND saved_at IS NOT NULL
                   AND status NOT IN ('RECEIVING', 'DELETING') FOR UPDATE

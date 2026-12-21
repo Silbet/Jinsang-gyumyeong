@@ -14,7 +14,7 @@
 | 양측 판별·심각도·유형·판단 유보 | [FR-017~020](planning/analysis.md#fr-017) | [판정 규칙](planning/analysis.md#판정-규칙) · [판단 신뢰성](planning/quality.md#nfr-009) · [검토 자료](planning/README.md#프로젝트와-검토-자료) |
 | 대본 확인·수정·상황 추가·재분석 | [FR-021~024](planning/analysis.md#fr-021) | [D-001 최초 검토와 보완](planning/decisions.md#d-001) |
 | 판정 요약·위로·근거·대응 조언 | [FR-025~028](planning/analysis.md#fr-025) | [D-002 별명 표기 상태](planning/decisions.md#d-002) · [별명 사전](planning/behavior-nicknames.md) |
-| 결과 저장·기록 목록·상세·삭제 | [FR-029~032](planning/history-chat.md#fr-029) | [상세 API](record-detail-local.md) · [접근 제어](planning/quality.md#nfr-003) · [삭제 범위](planning/quality.md#nfr-007) |
+| 결과 저장·기록 목록·상세·삭제 | [FR-029~032](planning/history-chat.md#fr-029) | [접근 제어](planning/quality.md#nfr-003) · [삭제 범위](planning/quality.md#nfr-007) · [로컬 기록 상세 API](record-detail-local.md) · [모바일 녹음부터 결과까지](mobile-recording.md) |
 | 원본 보관·재생·다운로드·삭제 | [FR-033~036](planning/history-chat.md#fr-033) | [원본 무결성](planning/quality.md#nfr-004) · [삭제 범위](planning/quality.md#nfr-007) |
 | 추가 질문·맥락·대화 저장·이어가기 | [FR-037~040](planning/history-chat.md#fr-037) | [접근 제어](planning/quality.md#nfr-003) |
 
@@ -24,7 +24,7 @@
 
 | 작업 | 바로가기 |
 | --- | --- |
-| 휴대폰 HTTPS 녹음·분석 검증 | [시작 방법, 연동 설정과 기기 검증](mobile-recording.md) |
+| 휴대폰 HTTPS 녹음·분석 검증 | [시작 방법, 연동 설정과 기기 검증](mobile-recording.md) · [서버 재시작 이후 작업 복구](recording-job-recovery.md) |
 | 환경 구성·실행·테스트 | [실행 안내](../README.md) · [JPA와 MyBatis](../README.md#jpa--mybatis의-경계) · [문제 해결](../README.md#문제가-생기면) |
 | 인증 설정·DB 확인 | [소셜 로그인](auth-local.md#optional-social-sign-in) · [비밀번호 재설정](auth-local.md#optional-password-reset-delivery) · [DB 검토](auth-local.md#database-and-review) |
 | 프로젝트 범위·설계 배경 | [MVP와 시나리오](planning/overview.md) · [API·데이터 검토안](planning/interfaces.md) · [회의 기록](planning/meeting-decisions.md) |

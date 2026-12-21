@@ -15,6 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jinsang.testing.IsolatedTestDatabase;
+import com.jinsang.analysis.Judgment;
+import com.jinsang.analysis.JudgmentClient;
 import com.jinsang.transcript.audio.AudioStorage;
 import com.jinsang.transcript.audio.StoredAudio;
 import com.jinsang.transcript.stt.SttClient;
@@ -22,6 +24,8 @@ import com.jinsang.transcript.stt.SttException;
 import com.jinsang.transcript.stt.SttException.ErrorCode;
 import com.jinsang.transcript.stt.SttTranscription;
 import com.jinsang.transcript.stt.SttUtterance;
+import com.jinsang.work.RecordJobLease;
+import com.jinsang.work.RecordJobLease.Phase;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -40,6 +44,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -51,11 +57,20 @@ class TranscriptApiH2Test {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private RecordJobLease leases;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @MockitoBean
     private AudioStorage audioStorage;
 
     @MockitoBean
     private SttClient sttClient;
+
+    @MockitoBean
+    private JudgmentClient judgments;
 
     @DynamicPropertySource
     static void configureH2(DynamicPropertyRegistry registry) {
@@ -84,7 +99,9 @@ class TranscriptApiH2Test {
                     current_version INT NOT NULL DEFAULT 0,
                     recorded_at TIMESTAMP NOT NULL,
                     saved_at TIMESTAMP NULL,
-                    error_code VARCHAR(50) NULL
+                    error_code VARCHAR(50) NULL,
+                    job_token CHAR(36) NULL,
+                    job_deadline DATETIME(3) NULL
                 )
                 """);
         jdbc.execute("""
@@ -524,6 +541,112 @@ class TranscriptApiH2Test {
                         .content(supplement1))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SUPPLEMENT_LIMIT_REACHED"));
+    }
+
+    @Test
+    void recoverCrashedSttAndIgnoreExpiredCallbacksBeforeRetry() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "TRANSCRIBING", 0);
+        jdbc.update("""
+                UPDATE analysis_session SET job_token=?, job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3))
+                WHERE id=?
+                """, UUID.randomUUID().toString(), recordId);
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
+        var neutral = List.of(new SttUtterance(Speaker.A, "가상 음성 안내", 0, 500, null));
+        when(sttClient.transcribe(any(byte[].class), eq("audio/webm"))).thenAnswer(invocation -> {
+            jdbc.update("UPDATE analysis_session SET job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=?",
+                    recordId);
+            return new SttTranscription("fixture-expired", neutral);
+        }).thenReturn(new SttTranscription("fixture-success", neutral));
+
+        String path = "/api/v1/records/" + recordId + "/stt";
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("STT_JOB_EXPIRED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?",
+                Integer.class, recordId)).isZero();
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?",
+                Integer.class, recordId)).isEqualTo(1);
+        verify(sttClient).deleteExternalTranscript("fixture-expired");
+        verify(sttClient).deleteExternalTranscript("fixture-success");
+        verify(sttClient, times(2)).transcribe(any(byte[].class), eq("audio/webm"));
+    }
+
+    @Test
+    void expiredAnalysisReturnsNoResultAndExplicitRetrySavesOneDeferredResult() throws Exception {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS analysis_result (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY, session_id BIGINT NOT NULL, revision_id BIGINT NOT NULL,
+                    attempt_no INT NOT NULL, request_key VARCHAR(64), request_fingerprint CHAR(64),
+                    status VARCHAR(16), disposition VARCHAR(16), missing_context_json TEXT,
+                    prompt_version VARCHAR(32), UNIQUE (session_id, attempt_no))
+                """);
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "PROCESSING", 1);
+        jdbc.update("""
+                UPDATE analysis_session SET job_token=?, job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3))
+                WHERE id=?
+                """, UUID.randomUUID().toString(), recordId);
+        jdbc.update("""
+                INSERT INTO transcript_revision
+                    (session_id,version_no,user_speaker,employee_speaker,mask_state,confirmed_at,created_at)
+                VALUES (?,1,'A','A','REVIEWED',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))
+                """, recordId);
+        long revision = jdbc.queryForObject("SELECT id FROM transcript_revision WHERE session_id=?", Long.class, recordId);
+        jdbc.update("""
+                INSERT INTO utterance (revision_id,seq_no,speaker,redacted_text,origin,review_status,mask_mode)
+                VALUES (?,1,'A','가상 안내','CORRECTED','CONFIRMED','MANUAL'),
+                       (?,2,'B','가상 응답','CORRECTED','CONFIRMED','MANUAL')
+                """, revision, revision);
+        Judgment deferred = new Judgment("NEEDS_INFO", null, null, null, null, null, "맥락 부족", List.of("어떤 안내였나요?"));
+        when(judgments.evaluate(any())).thenAnswer(invocation -> {
+            jdbc.update("UPDATE analysis_session SET job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=?",
+                    recordId);
+            return deferred;
+        }).thenReturn(deferred);
+
+        String path = "/api/v1/records/" + recordId + "/analyses";
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_JOB_EXPIRED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?",
+                Integer.class, recordId)).isZero();
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?",
+                Integer.class, recordId)).isEqualTo(1);
+        verify(judgments, times(2)).evaluate(any());
+    }
+
+    @Test
+    void activeGenerationIsBusyAndExpiredGenerationCannotOverwriteCurrentOwnerRetry() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long id = createSession(owner.memberId(), "STORED", 0);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        var previous = tx.execute(s -> leases.start(owner.memberId(), id, Phase.TRANSCRIPTION));
+        assertThat(previous).isNotNull();
+        mockMvc.perform(post("/api/v1/records/{id}/stt", id)
+                .header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("STT_IN_PROGRESS"));
+        verifyNoInteractions(sttClient);
+        jdbc.update("UPDATE analysis_session SET job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=?",
+                id);
+        var current = tx.execute(s -> {
+            leases.recover(owner.memberId(), id);
+            return leases.start(owner.memberId(), id, Phase.TRANSCRIPTION);
+        });
+        assertThat(current.generation()).isNotEqualTo(previous.generation());
+        leases.fail(previous, "TRANSCRIPT_SAVE_FAILED");
+        Boolean oldPublished = tx.execute(s -> leases.publish(previous, "PENDING_REVIEW"));
+        assertThat(oldPublished).isFalse();
+        assertThat(leases.canStartProvider(current)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT status FROM analysis_session WHERE id=?", String.class, id))
+                .isEqualTo("TRANSCRIBING");
     }
 
     private AuthenticatedSession signUpAndLogin() throws Exception {

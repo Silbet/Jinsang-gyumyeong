@@ -10,6 +10,9 @@ import com.jinsang.transcript.stt.SttClient;
 import com.jinsang.transcript.stt.SttException;
 import com.jinsang.transcript.stt.SttTranscription;
 import com.jinsang.transcript.stt.SttUtterance;
+import com.jinsang.work.RecordJobLease;
+import com.jinsang.work.RecordJobLease.Claim;
+import com.jinsang.work.RecordJobLease.Phase;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -32,6 +35,7 @@ public class TranscriptService {
     private final SttClient sttClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private final RecordJobLease leases;
 
     @Autowired
     public TranscriptService(AnalysisSessionRepository sessionRepository,
@@ -39,9 +43,10 @@ public class TranscriptService {
                              UtteranceRepository utteranceRepository,
                              AudioStorage audioStorage,
                              SttClient sttClient,
-                             PlatformTransactionManager transactionManager) {
+                             PlatformTransactionManager transactionManager,
+                             RecordJobLease leases) {
         this(sessionRepository, revisionRepository, utteranceRepository,
-                audioStorage, sttClient, transactionManager, Clock.systemUTC());
+                audioStorage, sttClient, transactionManager, Clock.systemUTC(), leases);
     }
 
     TranscriptService(AnalysisSessionRepository sessionRepository,
@@ -50,7 +55,7 @@ public class TranscriptService {
                       AudioStorage audioStorage,
                       SttClient sttClient,
                       PlatformTransactionManager transactionManager,
-                      Clock clock) {
+                      Clock clock, RecordJobLease leases) {
         this.sessionRepository = Objects.requireNonNull(sessionRepository);
         this.revisionRepository = Objects.requireNonNull(revisionRepository);
         this.utteranceRepository = Objects.requireNonNull(utteranceRepository);
@@ -58,6 +63,7 @@ public class TranscriptService {
         this.sttClient = Objects.requireNonNull(sttClient);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.clock = Objects.requireNonNull(clock);
+        this.leases = Objects.requireNonNull(leases);
     }
 
     public record TranscribeOutcome(boolean created, TranscriptResponse transcript) {}
@@ -70,9 +76,11 @@ public class TranscriptService {
      * DB 저장 성공·실패 경로 모두에서 외부 전사 삭제를 시도한다.
      */
     public TranscribeOutcome transcribeAndStore(long ownerId, long recordId) {
-        Boolean claimed = transactionTemplate.execute(
-                status -> sessionRepository.claimForTranscription(recordId, ownerId) == 1);
-        if (!Boolean.TRUE.equals(claimed)) {
+        Claim claim = transactionTemplate.execute(status -> {
+            leases.recover(ownerId, recordId);
+            return leases.start(ownerId, recordId, Phase.TRANSCRIPTION);
+        });
+        if (claim == null) {
             return handleUnclaimedTranscription(ownerId, recordId);
         }
 
@@ -82,30 +90,34 @@ public class TranscriptService {
                     .orElseThrow(() -> new TranscriptDomainException(
                             HttpStatus.NOT_FOUND, "AUDIO_NOT_FOUND", "Original audio not found"));
         } catch (TranscriptDomainException ex) {
-            markSttFailedBestEffort(ownerId, recordId, ex.code());
+            markSttFailedBestEffort(claim, ex.code());
             throw ex;
         } catch (RuntimeException ex) {
-            markSttFailedBestEffort(ownerId, recordId, "AUDIO_STORAGE_ERROR");
+            markSttFailedBestEffort(claim, "AUDIO_STORAGE_ERROR");
             throw ex;
         }
 
         SttTranscription transcription;
         try {
+            if (!leases.canStartProvider(claim)) throw expired();
             transcription = sttClient.transcribe(storedAudio.bytes(), storedAudio.contentType());
+        } catch (TranscriptDomainException ex) {
+            markSttFailedBestEffort(claim, ex.code());
+            throw ex;
         } catch (SttException ex) {
-            markSttFailedBestEffort(ownerId, recordId, ex.errorCode().name());
+            markSttFailedBestEffort(claim, ex.errorCode().name());
             throw ex;
         } catch (RuntimeException ex) {
-            markSttFailedBestEffort(ownerId, recordId, "STT_UNEXPECTED_ERROR");
+            markSttFailedBestEffort(claim, "STT_UNEXPECTED_ERROR");
             throw ex;
         }
 
         try {
             TranscriptResponse saved = transactionTemplate.execute(
-                    status -> persistSttResult(ownerId, recordId, transcription));
+                    status -> persistSttResult(claim, transcription));
             return new TranscribeOutcome(true, saved);
         } catch (RuntimeException ex) {
-            markSttFailedBestEffort(ownerId, recordId, "TRANSCRIPT_SAVE_FAILED");
+            markSttFailedBestEffort(claim, "TRANSCRIPT_SAVE_FAILED");
             throw ex;
         } finally {
             sttClient.deleteExternalTranscript(transcription.externalTranscriptId());
@@ -295,15 +307,12 @@ public class TranscriptService {
         });
     }
 
-    private TranscriptResponse persistSttResult(long ownerId, long recordId, SttTranscription transcription) {
-        AnalysisSession session = requireOwnedSession(ownerId, recordId);
-        if (session.getStatus() != State.TRANSCRIBING || session.getCurrentVersion() != 0) {
-            throw new TranscriptDomainException(
-                    HttpStatus.CONFLICT, "INVALID_RECORD_STATE", "Record state changed during STT");
-        }
+    private TranscriptResponse persistSttResult(Claim claim, SttTranscription transcription) {
+        requireOwnedSession(claim.owner(), claim.id());
+        if (!leases.lockCurrent(claim)) throw expired();
 
         TranscriptRevision revision = revisionRepository.save(
-                TranscriptRevision.initialPending(session.getId(), 1, utcNow()));
+                TranscriptRevision.initialPending(claim.id(), 1, utcNow()));
 
         List<Utterance> utterances = new ArrayList<>(transcription.utterances().size());
         int seqNo = 1;
@@ -321,24 +330,22 @@ public class TranscriptService {
                     item.confidence()));
         }
         List<Utterance> savedUtterances = utteranceRepository.saveAll(utterances);
-        session.markPendingReview(1);
-        sessionRepository.save(session);
+        utteranceRepository.flush();
+        if (!leases.publish(claim, State.PENDING_REVIEW.name())) throw expired();
 
-        return TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, savedUtterances);
+        return TranscriptResponse.from(claim.id(), State.PENDING_REVIEW.name(), revision, savedUtterances);
     }
 
-    private void markSttFailedBestEffort(long ownerId, long recordId, String errorCode) {
+    private void markSttFailedBestEffort(Claim claim, String errorCode) {
         try {
-            transactionTemplate.executeWithoutResult(status ->
-                    sessionRepository.findByIdAndOwnerId(recordId, ownerId)
-                            .filter(session -> session.getStatus() == State.TRANSCRIBING)
-                            .ifPresent(session -> {
-                                session.markSttFailed(errorCode);
-                                sessionRepository.save(session);
-                            }));
+            leases.fail(claim, errorCode);
         } catch (RuntimeException ignored) {
             // 최초 예외를 보존한다.
         }
+    }
+
+    private static TranscriptDomainException expired() {
+        return new TranscriptDomainException(HttpStatus.CONFLICT, "STT_JOB_EXPIRED", "Record job expired");
     }
 
     private static TranscriptDomainException lockedReview() {
