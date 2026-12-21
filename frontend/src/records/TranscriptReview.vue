@@ -39,12 +39,12 @@ function edit(action, index) {
   const turn = turns.value[index]
   const field = fields.get(turn.id)
   tip.value = ''
-  if (action === 'mask' && !redact(turn, field.selectionStart, field.selectionEnd)) {
+  if (action === 'mask' && !redact(turn, field?.selectionStart, field?.selectionEnd)) {
     tip.value = '가릴 글자만 선택한 뒤 ‘선택 가리기’를 눌러 주세요.'
-    field.focus()
-  } else if (action === 'split' && !splitAt(turns.value, index, field.selectionStart)) {
+    field?.focus()
+  } else if (action === 'split' && !splitAt(turns.value, index, field?.selectionStart)) {
     tip.value = '문장을 나눌 위치에 커서를 놓고 다시 눌러 주세요.'
-    field.focus()
+    field?.focus()
   } else if (action === 'merge' && !mergeNext(turns.value, index)) {
     tip.value = '같은 화자의 다음 발언과 2,000자 이내로 합칠 수 있어요.'
   }

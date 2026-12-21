@@ -204,7 +204,7 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
             <h1>빠진 맥락을 보완해 주세요</h1>
           </template>
           <AnalysisResult v-else-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail"
-            :busy="!!waiting" @supplement="supplementing = true; focusPanel()" />
+            :busy="!!waiting || !!removal" @supplement="removal = ''; supplementing = true; focusPanel()" />
           <template v-else-if="draft">
             <span class="marker">02 &nbsp; 대본 검토</span>
             <h1>대화 내용을 확인해 주세요</h1>

@@ -361,4 +361,71 @@ class RecordingMySqlTest {
         mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isOk()).andExpect(content().bytes(AUDIO));
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
     }
+
+    @Test
+    void completesRecordAfterDeferralSupplementWithManualUtterance() throws Exception {
+        var owner = login();
+        String body = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub-sup-done", List.of(
+                new SttUtterance(Speaker.A, "초기 직원 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "초기 고객 발언", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW)).andExpect(status().isOk());
+
+        when(judgments.evaluate(any()))
+                .thenReturn(new Judgment("NEEDS_INFO", null, null, null, null, null, "안내 여부 부족", List.of("안내했나요?")))
+                .thenAnswer(call -> {
+                    JudgmentClient.Conversation input = call.getArgument(0);
+                    assertThat(input.version()).isEqualTo(2);
+                    assertThat(input.turns()).hasSize(3);
+                    assertThat(input.turns().get(2).origin()).isEqualTo("MANUAL");
+                    var findings = List.of(
+                            new Judgment.Finding("EMPLOYEE", Judgment.Level.NONE, null,
+                                    List.of(input.turns().get(0).id(), input.turns().get(2).id()),
+                                    "절차를 안내했습니다.", null, null),
+                            new Judgment.Finding("CUSTOMER", Judgment.Level.MILD, "반복 요구·운영 방해",
+                                    List.of(input.turns().get(1).id()), "다소 성급한 표현", "응대 지연", "천천히 확인해 주세요."));
+                    return new Judgment("READY", findings, "보완 후 정상 정리", "고생하셨어요.", "차분히 안내하세요.",
+                            "영수증 확인 후 도와드릴게요.", null, null);
+                });
+
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+
+        String supplementWithManual = """
+                {"employeeSpeaker":"A","userSpeaker":"A","contextRedacted":"환불 규정을 먼저 안내한 직후",
+                 "turns":[
+                   {"speaker":"A","redactedText":"[가림]으로 접수했어요.","origin":"CORRECTED","maskMode":"MANUAL"},
+                   {"speaker":"B","redactedText":"확인해 주세요.","origin":"STT","maskMode":"NONE"},
+                   {"speaker":"A","redactedText":"영수증 지참이 필요하다고 먼저 안내했습니다.","origin":"MANUAL","maskMode":"NONE"}
+                 ]}
+                """;
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(supplementWithManual))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        mvc.perform(get(path).session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.supplementRemaining").value(0))
+                .andExpect(jsonPath("$.missing").isEmpty())
+                .andExpect(jsonPath("$.transcript.version").value(2))
+                .andExpect(jsonPath("$.transcript.turns.length()").value(3))
+                .andExpect(jsonPath("$.transcript.turns[2].origin").value("MANUAL"))
+                .andExpect(jsonPath("$.result.verdict").value("NEITHER"))
+                .andExpect(jsonPath("$.result.customerLevel").value("MILD"))
+                .andExpect(jsonPath("$.result.findings.length()").value(2));
+
+        // 완료 후 추가 보완 차단 (FR-024, FR-025)
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(supplementWithManual))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_NOT_ALLOWED"));
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
 }
