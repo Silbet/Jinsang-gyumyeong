@@ -75,7 +75,8 @@ class RecordDetailService {
             String employee = rows.getString("employee_speaker");
             String context = rows.getString("context_redacted");
             Instant confirmedAt = instant(rows, "confirmed_at");
-            boolean current = "review-v1".equals(rows.getString("prompt_version"));
+            String prompt = rows.getString("prompt_version");
+            boolean current = "review-v1".equals(prompt) || "review-v2".equals(prompt);
             var missing = read(rows.getString("missing_context_json"), Judgment.Missing.class);
             Result result = rows.getObject("result_id") == null ? null : new Result(
                     rows.getString("verdict"), rows.getString("employee_level"), rows.getString("customer_level"),

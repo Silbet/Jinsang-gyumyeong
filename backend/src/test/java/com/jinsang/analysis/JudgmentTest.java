@@ -39,6 +39,20 @@ class JudgmentTest {
     }
 
     @Test
+    void acceptsSeveralNormalFindingsButRejectsContradictoryLevelsForTheSameSide() {
+        var dialogue = new Conversation(1, "EMPLOYEE", null, List.of(input.turns().get(0), input.turns().get(1),
+                new Line(13, "EMPLOYEE", "확인", "STT")));
+        var first = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "안내", null, null);
+        var second = new Finding("CUSTOMER", Level.NONE, null, List.of(12L), "문의", null, null);
+        var last = new Finding("EMPLOYEE", Level.NONE, null, List.of(13L), "확인", null, null);
+        var normal = ready(first, second, last);
+        normal.validate(dialogue);
+        assertThat(Judgment.verdict(normal.level("EMPLOYEE"), normal.level("CUSTOMER"))).isEqualTo("NEITHER");
+        var mixed = new Finding("EMPLOYEE", Level.MILD, "폭언·모욕", List.of(13L), "가상", "가상", "가상");
+        assertThatThrownBy(() -> ready(first, second, mixed).validate(dialogue)).isInstanceOf(RecordFailure.class);
+    }
+
+    @Test
     void preservesHighestLevelOnEachSide() {
         var a = new Finding("EMPLOYEE", Level.SEVERE, "신체 위협·폭력", List.of(11L), "가상", "가상", "가상");
         var b = new Finding("EMPLOYEE", Level.MILD, "폭언·모욕", List.of(11L), "가상", "가상", "가상");

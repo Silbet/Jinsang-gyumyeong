@@ -121,7 +121,7 @@ class AnalysisService {
             jdbc.update("""
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, missing_context_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v1')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v2')
                     """, id, job.revision, attemptNo, key, fingerprint,
                     write(new Judgment.Missing(result.reason(), result.questions())));
         } else {
@@ -131,7 +131,7 @@ class AnalysisService {
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, employee_level, customer_level, verdict, summary, empathy_text,
                         assessments_json, response_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v1')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v2')
                     """, id, job.revision, attemptNo, key, fingerprint, employee.name(), customer.name(),
                     Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.findings()),
                     write(new Judgment.Response(result.advice(), result.example())));

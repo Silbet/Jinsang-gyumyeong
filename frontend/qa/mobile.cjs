@@ -38,7 +38,8 @@ const server = createServer({ cert, key }, async (req, res) => {
     if (route === 'GET /v2/transcript/synthetic') {
       return respond({ status: 'completed', id: 'synthetic', utterances: [
         { speaker: 'A', text: '가상표식 안내입니다.', start: 0, end: 500, confidence: 0.98 },
-        { speaker: 'B', text: '확인 부탁드립니다.', start: 520, end: 1150, confidence: 0.97 },
+        { speaker: 'B', text: '확인 부탁드립니다.', start: 520, end: 850, confidence: 0.97 },
+        { speaker: 'A', text: '네, 확인했어요.', start: 870, end: 1150, confidence: 0.96 },
       ] })
     }
     if (route === 'DELETE /v2/transcript/synthetic') return respond({ status: 'deleted' })
@@ -49,6 +50,7 @@ const server = createServer({ cert, key }, async (req, res) => {
     const input = JSON.parse(payload.messages[1].content)
     assert.equal(input.turns[0].text, '[가림] 안내입니다.')
     assert.equal(input.turns[1].role, 'CUSTOMER')
+    assert.deepEqual(input.turns.map(t => t.origin), ['CORRECTED', 'STT', 'STT'])
     assert.equal(input.userRole, 'EMPLOYEE')
     assert.deepEqual(Object.keys(input).sort(), ['context', 'turns', 'userRole', 'version'])
     const result = {
@@ -140,8 +142,18 @@ async function main() {
     await button('가입하기').click()
     await button('로그인').waitFor()
     await login()
+    await p.route('**/api/v1/social/providers', route => route.fulfill({ json: {} }), { times: 1 })
     await p.reload()
     await button('녹음 시작').waitFor()
+    await button('계정').click()
+    await Promise.all([
+      p.waitForResponse(r => r.url().endsWith('/api/v1/social/providers') && r.status() === 200),
+      button('제공자 상태 다시 확인').click(),
+    ])
+    await button('제공자 상태 다시 확인').waitFor({ state: 'hidden' })
+    await p.locator('a.brand').click()
+    await button('녹음 시작').waitFor()
+    console.log('PASS account provider retry and home navigation')
     await fits()
     console.log('PASS signup, login, persisted session')
     const menuTop = () => p.locator('.records nav').evaluate(el => el.getBoundingClientRect().top + scrollY)
@@ -183,10 +195,15 @@ async function main() {
     await button('녹음 시작').click()
     await p.getByText('00:01', { exact: true }).waitFor()
     assert.ok(Math.abs(await menuTop() - initialTop) <= 1, 'recording menu jumped')
+    await p.locator('a.brand').click()
+    await button('녹음 완료').waitFor()
     await shot('03-recording')
     await button('녹음 완료').click()
     await p.getByText('아직 전송하지 않았어요').waitFor()
     await fits()
+    await p.locator('a.brand').click()
+    await p.getByText('아직 전송하지 않았어요').waitFor()
+    console.log('PASS logo preserves recording and unsent audio')
     await shot('04-consent')
     await plays('녹음 미리 듣기')
     assert.equal(await button('전송하고 대본 만들기').isDisabled(), true)
@@ -218,10 +235,30 @@ async function main() {
     await fits()
     assert.equal(await button('검토 완료하고 분석하기').isDisabled(), true)
     await p.getByRole('checkbox').check()
+    p.once('dialog', dialog => dialog.dismiss())
+    await p.locator('a.brand').click()
+    assert.equal(await p.getByLabel('1번 발언').inputValue(), '[가림] 안내입니다.')
     await shot('05-review')
+    await p.evaluate(() => {
+      const send = window.fetch.bind(window)
+      window.fetch = async (path, options) => {
+        const response = await send(path, options)
+        if (String(path).endsWith('/analyses') && response.status === 200) {
+          window.fetch = send
+          await response.arrayBuffer()
+          window.lostAnalysis = true
+          throw new TypeError('synthetic lost analysis response')
+        }
+        return response
+      }
+    })
     await button('검토 완료하고 분석하기').click()
     await p.getByRole('heading', { name: '진상 없음' }).waitFor()
     await fits()
+    assert.equal(await p.evaluate(() => window.lostAnalysis), true)
+    assert.equal(await p.locator('.records [role=alert]').count(), 0)
+    assert.equal(await p.locator('.finding').count(), 3)
+    console.log('PASS three normal findings and recovered analysis response')
     await shot('06-result')
     assert.equal(calls.at(-1), 'POST /v1/chat/completions')
     assert.equal(calls.length, 5)

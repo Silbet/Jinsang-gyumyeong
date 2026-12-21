@@ -54,7 +54,8 @@ public record Judgment(String status, List<Finding> findings, String summary, St
         if (!roles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) throw invalid();
         for (String role : roles) {
             var side = findings.stream().filter(f -> role.equals(f.role)).toList();
-            if (side.size() > 1 && side.stream().anyMatch(f -> f.level == Level.NONE)) throw invalid();
+            if (side.stream().anyMatch(f -> f.level == Level.NONE)
+                    && side.stream().anyMatch(f -> f.level != Level.NONE)) throw invalid();
         }
     }
 
