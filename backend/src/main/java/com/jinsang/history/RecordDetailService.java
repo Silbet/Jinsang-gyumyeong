@@ -19,6 +19,8 @@ class RecordDetailService {
     // One owner-scoped read keeps transcript, final verdict and audio availability in the same snapshot.
     private static final String READ_DETAIL = """
             SELECT s.id, s.status, s.recorded_at, s.saved_at,
+                   CASE WHEN s.status IN ('TRANSCRIBING','PROCESSING') AND s.job_token IS NOT NULL
+                          AND s.job_deadline <= CURRENT_TIMESTAMP(3) THEN 'FAILED' ELSE s.status END AS detail_status,
                    EXISTS (SELECT 1 FROM audio_asset a WHERE a.session_id = s.id AND a.status = 'ACTIVE') AS has_audio,
                    t.version_no, t.user_speaker, t.employee_speaker, t.context_redacted, t.confirmed_at,
                    u.id AS turn_id, u.seq_no, u.speaker, u.redacted_text, u.origin, u.mask_mode, u.start_ms, u.end_ms,
@@ -58,7 +60,7 @@ class RecordDetailService {
             }
 
             long id = rows.getLong("id");
-            Status status = status(rows.getString("status"));
+            Status status = status(rows.getString("detail_status"));
             Instant recordedAt = instant(rows, "recorded_at");
             Instant savedAt = instant(rows, "saved_at");
             boolean hasAudio = rows.getBoolean("has_audio");

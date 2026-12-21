@@ -45,7 +45,8 @@ class RecordDetailH2Test {
         jdbc.execute("CREATE TABLE IF NOT EXISTS app_user (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
                 + "email VARCHAR(254) UNIQUE, password_hash VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_session (id BIGINT PRIMARY KEY, owner_id BIGINT, "
-                + "status VARCHAR(24), current_version INT, recorded_at DATETIME(3), saved_at DATETIME(3))");
+                + "status VARCHAR(24), current_version INT, recorded_at DATETIME(3), saved_at DATETIME(3), "
+                + "job_token CHAR(36), job_deadline DATETIME(3))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS audio_asset (session_id BIGINT PRIMARY KEY, status VARCHAR(16), "
                 + "storage_key VARCHAR(255))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS transcript_revision (id BIGINT PRIMARY KEY, session_id BIGINT, "
@@ -68,7 +69,7 @@ class RecordDetailH2Test {
         ownerId = jdbc.queryForObject("SELECT id FROM app_user WHERE email = ?", Long.class,
                 "detail-owner@example.invalid");
         jdbc.update("""
-                INSERT INTO analysis_session VALUES
+                INSERT INTO analysis_session (id,owner_id,status,current_version,recorded_at,saved_at) VALUES
                   (100, ?, 'COMPLETED', 2, '2026-12-20 02:03:04.123', '2026-12-20 02:04:05'),
                   (101, ?, 'STORED', 1, '2026-12-20 02:03:04', '2026-12-20 02:04:05'),
                   (102, ?, 'FAILED', 0, '2026-12-20 02:03:04', '2026-12-20 02:04:05'),
@@ -168,6 +169,36 @@ class RecordDetailH2Test {
                 .andExpect(jsonPath("$.code").value("RECORD_RESULT_UNAVAILABLE"));
         mvc.perform(get(BASE + "bad-id").session(owner)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+    }
+
+    @Test
+    void expiredOwnedJobShowsRetryWithoutWritingOnGet() throws Exception {
+        jdbc.update("""
+                UPDATE analysis_session SET status='PROCESSING', job_token='expired-generation',
+                    job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=101
+                """);
+        jdbc.update("""
+                UPDATE analysis_session SET status='TRANSCRIBING', job_token='active-generation',
+                    job_deadline=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP(3)) WHERE id=102
+                """);
+        mvc.perform(get(BASE + 101).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"));
+        mvc.perform(get(BASE + 102).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("TRANSCRIBING"));
+        mvc.perform(get(BASE + 101).session(other)).andExpect(status().isNotFound());
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+                "SELECT status FROM analysis_session WHERE id=101", String.class)).isEqualTo("PROCESSING");
+    }
+
+    @Test
+    void returnsNewSttStatesWithoutExposingUnreviewedTranscript() throws Exception {
+        for (String state : new String[] {"TRANSCRIBING", "PENDING_REVIEW"}) {
+            jdbc.update("UPDATE analysis_session SET status = ? WHERE id = 101", state);
+            mvc.perform(get(BASE + 101).session(owner))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(state))
+                    .andExpect(jsonPath("$.transcript").value(nullValue()))
+                    .andExpect(jsonPath("$.result").value(nullValue()));
+        }
     }
 
     private MockHttpSession login(String email) throws Exception {

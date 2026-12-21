@@ -12,6 +12,8 @@ import com.jinsang.transcript.ReviewStatus;
 import com.jinsang.transcript.Speaker;
 import com.jinsang.transcript.TranscriptRevisionRepository;
 import com.jinsang.transcript.UtteranceRepository;
+import com.jinsang.work.RecordJobLease;
+import com.jinsang.work.RecordJobLease.Phase;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,10 +33,11 @@ class AnalysisService {
     private final TransactionTemplate tx;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final RecordJobLease leases;
 
     AnalysisService(AnalysisSessionRepository sessions, TranscriptRevisionRepository revisions,
                     UtteranceRepository utterances, JudgmentClient client, PlatformTransactionManager manager,
-                    JdbcTemplate jdbc, ObjectMapper json) {
+                    JdbcTemplate jdbc, ObjectMapper json, RecordJobLease leases) {
         this.sessions = sessions;
         this.revisions = revisions;
         this.utterances = utterances;
@@ -42,35 +45,39 @@ class AnalysisService {
         this.tx = new TransactionTemplate(manager);
         this.jdbc = jdbc;
         this.json = json;
+        this.leases = leases;
     }
 
-    private record Claim(String state, long revision, Conversation input) {}
+    private record Claim(String state, long revision, Conversation input, RecordJobLease.Claim lease) {}
 
     String analyse(long owner, long id) {
         Claim job = tx.execute(status -> claim(owner, id));
         if (job.input() == null) return job.state();
         // 모델 응답을 기다리는 동안 DB 연결과 잠금을 점유하지 않는다.
         try {
+            if (!leases.canStartProvider(job.lease())) throw expired();
             Judgment result = client.evaluate(job.input());
             if (result == null) throw Judgment.invalid();
             result.validate(job.input());
-            return tx.execute(status -> save(owner, id, job, result));
+            return tx.execute(status -> save(id, job, result));
         } catch (RuntimeException ex) {
             var failure = ex instanceof RecordFailure known ? known : new RecordFailure(503, "ANALYSIS_FAILED");
-            jdbc.update("""
-                    UPDATE analysis_session SET status='FAILED', error_code=?
-                    WHERE id=? AND owner_id=? AND status='PROCESSING' AND current_version=?
-                    """, failure.getMessage(), id, owner, job.input().version());
+            try {
+                leases.fail(job.lease(), failure.getMessage());
+            } catch (RuntimeException ignored) {
+                // Preserve the original error; the exact lease can still expire.
+            }
             throw failure;
         }
     }
 
     private Claim claim(long owner, long id) {
+        leases.recover(owner, id);
         var session = sessions.lockOwned(id, owner).filter(s -> s.getStatus() != AnalysisSession.State.DELETING
                 && s.getStatus() != AnalysisSession.State.RECEIVING).orElseThrow(RecordFailure::missing);
         String state = session.getStatus().name();
         if (Set.of("COMPLETED", "NEEDS_INFO", "LIMIT_REACHED", "PROCESSING").contains(state)) {
-            return new Claim(state, 0, null);
+            return new Claim(state, 0, null, null);
         }
         if (!Set.of("PENDING_REVIEW", "FAILED").contains(state) || session.getCurrentVersion() != 1) {
             throw reviewRequired();
@@ -90,13 +97,13 @@ class AnalysisService {
         if (lines.stream().map(Line::role).distinct().count() != 2) throw reviewRequired();
         var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
                 revision.getContextRedacted(), lines);
-        jdbc.update("UPDATE analysis_session SET status='PROCESSING', error_code=NULL WHERE id=? AND owner_id=?", id, owner);
-        return new Claim("PROCESSING", revision.getId(), input);
+        var lease = leases.start(owner, id, Phase.ANALYSIS);
+        if (lease == null) throw reviewRequired();
+        return new Claim("PROCESSING", revision.getId(), input, lease);
     }
 
-    private String save(long owner, long id, Claim job, Judgment result) {
-        sessions.lockOwned(id, owner).filter(s -> s.getStatus() == AnalysisSession.State.PROCESSING
-                && s.getCurrentVersion() == job.input.version()).orElseThrow(RecordFailure::missing);
+    private String save(long id, Claim job, Judgment result) {
+        if (!leases.lockCurrent(job.lease())) throw expired();
         String key = "initial-" + job.revision;
         String fingerprint = fingerprint(write(job.input));
         if (result.deferred()) {
@@ -129,12 +136,16 @@ class AnalysisService {
             }
         }
         String next = result.deferred() ? "NEEDS_INFO" : "COMPLETED";
-        jdbc.update("UPDATE analysis_session SET status=?, error_code=NULL WHERE id=? AND owner_id=?", next, id, owner);
+        if (!leases.publish(job.lease(), next)) throw expired();
         return next;
     }
 
     private static String role(Speaker employee, Speaker speaker) {
         return employee == speaker ? "EMPLOYEE" : "CUSTOMER";
+    }
+
+    private static RecordFailure expired() {
+        return new RecordFailure(409, "ANALYSIS_JOB_EXPIRED");
     }
 
     private static RecordFailure reviewRequired() {
