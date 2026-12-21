@@ -406,7 +406,19 @@ class TranscriptApiH2Test {
         AuthenticatedSession owner = signUpAndLogin();
         long recordId = createSession(owner.memberId(), "STORED", 0);
 
+        mockMvc.perform(get("/api/v1/records/not-a-number/transcript"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        mockMvc.perform(post("/api/v1/records/not-a-number/supplements")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("REQUEST_ORIGIN_REJECTED"));
         mockMvc.perform(get("/api/v1/records/0/transcript").session(owner.session()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+        mockMvc.perform(get("/api/v1/records/01/transcript").session(owner.session()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
         mockMvc.perform(get("/api/v1/records/not-a-number/transcript").session(owner.session()))

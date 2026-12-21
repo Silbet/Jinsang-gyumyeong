@@ -218,6 +218,8 @@ public class TranscriptService {
             throw new TranscriptDomainException(
                     HttpStatus.CONFLICT, "REVIEW_REQUIRED", "Initial review must be confirmed before supplement");
         }
+        // 새 버전을 INSERT하기 전에 발언 제약(수동 가림·두 화자·시각 규칙)을 먼저 검증한다.
+        buildConfirmedUtterances(latest.getId(), request.turns());
 
         LocalDateTime now = utcNow();
         TranscriptRevision revision = TranscriptRevision.initialPending(session.getId(), nextVersion, now);

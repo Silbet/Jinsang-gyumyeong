@@ -79,8 +79,10 @@ test('두 화자와 본인 확인, 수동 가림, 분할 및 병합 후 검토�
   assert.ok(!('id' in body.turns[0]))
 })
 
-test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 검증한다', () => {
+test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 검증한다', async () => {
   assert.equal(maxUploadBytes, 25 * 1024 * 1024)
+  assert.equal(formatBytes(-1), '0 B')
+  assert.equal(formatBytes(Number.NaN), '0 B')
   assert.equal(formatBytes(512), '512 B')
   assert.equal(formatBytes(1536), '1.5 KB')
   assert.equal(formatBytes(2.5 * 1024 * 1024), '2.5 MB')
@@ -97,10 +99,43 @@ test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 
   assert.equal(manual.startMs, null)
   assert.equal(manual.endMs, null)
   turns.push(manual)
+
+  // MANUAL 발언 분할·병합 시 origin=MANUAL 및 null 시각 유지
+  assert.equal(splitAt(turns, 2, 10), true)
+  assert.equal(turns[2].origin, 'MANUAL')
+  assert.equal(turns[3].origin, 'MANUAL')
+  assert.equal(turns[3].startMs, null)
+  assert.equal(mergeNext(turns, 2), true)
+  assert.equal(turns[2].origin, 'MANUAL')
+  assert.equal(turns[2].startMs, null)
+
+  // STT + MANUAL 병합 시 CORRECTED 및 null 시각
+  const mixed = [
+    { id: '1', speaker: 'A', redactedText: '앞부분', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 400, confidence: 0.9 },
+    { id: '2', speaker: 'A', redactedText: '추가부분', origin: 'MANUAL', maskMode: 'NONE', startMs: null, endMs: null, confidence: null },
+  ]
+  assert.equal(mergeNext(mixed, 0), true)
+  assert.equal(mixed[0].origin, 'CORRECTED')
+  assert.equal(mixed[0].startMs, null)
+  assert.equal(mixed[0].endMs, null)
+
   const body = reviewBody('A', 'A', '관찰한 사실만 기록', turns)
   assert.equal(body.turns[2].redactedText, '이름은 [가림]으로 안내했습니다.')
   assert.equal(body.turns[2].origin, 'MANUAL')
   assert.equal(body.turns[2].maskMode, 'MANUAL')
   assert.equal(message({ code: 'SUPPLEMENT_LIMIT_REACHED' }), '보완 재분석 가능 횟수(2회)를 모두 사용했어요.')
+  assert.equal(message({ code: 'SUPPLEMENT_NOT_ALLOWED' }), '판단 유보 상태에서만 보완할 수 있어요.')
   assert.equal(message({ code: 'INVALID_RECORD_ID' }), '올바른 기록 번호가 아니에요.')
+  assert.equal(message({ code: 'INVALID_CURSOR' }), '목록 위치가 올바르지 않아요. 다시 불러와 주세요.')
+
+  const requests = []
+  const api = recordApi(9, new AbortController().signal, async (path, req) => {
+    requests.push({ path, req })
+    return Response.json({ recordId: 42, versionNo: 2, maskState: 'REVIEWED' }, { status: 201 })
+  })
+  const res = await api('/42/supplements', { method: 'POST', body })
+  assert.equal(res.versionNo, 2)
+  assert.equal(requests[0].path, '/api/v1/records/42/supplements')
+  assert.equal(requests[0].req.headers['X-Jinsang-Request'], '1')
+  assert.equal(requests[0].req.headers['X-Jinsang-Member'], '9')
 })

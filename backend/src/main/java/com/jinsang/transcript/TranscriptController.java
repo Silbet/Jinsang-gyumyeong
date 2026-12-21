@@ -33,7 +33,7 @@ public class TranscriptController {
     }
 
     @PostMapping("/{recordId}/stt")
-    public ResponseEntity<?> transcribe(@PathVariable long recordId, HttpServletRequest request) {
+    public ResponseEntity<?> transcribe(@PathVariable String recordId, HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
             return error(HttpStatus.FORBIDDEN, "REQUEST_ORIGIN_REJECTED");
         }
@@ -41,10 +41,11 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (recordId < 1) {
+        Optional<Long> parsedId = parseRecordId(recordId);
+        if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        TranscribeOutcome outcome = transcriptService.transcribeAndStore(ownerId.get(), recordId);
+        TranscribeOutcome outcome = transcriptService.transcribeAndStore(ownerId.get(), parsedId.get());
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .cacheControl(CacheControl.noStore())
@@ -52,22 +53,23 @@ public class TranscriptController {
     }
 
     @GetMapping("/{recordId}/transcript")
-    public ResponseEntity<?> getTranscript(@PathVariable long recordId, HttpServletRequest request) {
+    public ResponseEntity<?> getTranscript(@PathVariable String recordId, HttpServletRequest request) {
         Optional<Long> ownerId = sessionAuth.authenticatedMemberId(request);
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (recordId < 1) {
+        Optional<Long> parsedId = parseRecordId(recordId);
+        if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        TranscriptResponse response = transcriptService.getLatestTranscript(ownerId.get(), recordId);
+        TranscriptResponse response = transcriptService.getLatestTranscript(ownerId.get(), parsedId.get());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(response);
     }
 
     @PutMapping(path = "/{recordId}/roles", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> assignRoles(@PathVariable long recordId,
+    public ResponseEntity<?> assignRoles(@PathVariable String recordId,
                                          @RequestBody AssignRolesRequest body,
                                          HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
@@ -77,17 +79,18 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (recordId < 1) {
+        Optional<Long> parsedId = parseRecordId(recordId);
+        if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        TranscriptResponse response = transcriptService.assignRoles(ownerId.get(), recordId, body);
+        TranscriptResponse response = transcriptService.assignRoles(ownerId.get(), parsedId.get(), body);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(response);
     }
 
     @PutMapping(path = "/{recordId}/transcript/review", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> confirmReview(@PathVariable long recordId,
+    public ResponseEntity<?> confirmReview(@PathVariable String recordId,
                                            @RequestBody ReviewTranscriptRequest body,
                                            HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
@@ -97,17 +100,18 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (recordId < 1) {
+        Optional<Long> parsedId = parseRecordId(recordId);
+        if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        TranscriptResponse response = transcriptService.confirmReview(ownerId.get(), recordId, body);
+        TranscriptResponse response = transcriptService.confirmReview(ownerId.get(), parsedId.get(), body);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(response);
     }
 
     @PostMapping(path = "/{recordId}/supplements", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> supplement(@PathVariable long recordId,
+    public ResponseEntity<?> supplement(@PathVariable String recordId,
                                         @RequestBody ReviewTranscriptRequest body,
                                         HttpServletRequest request) {
         if (!sessionAuth.isSameOriginMutation(request)) {
@@ -117,10 +121,11 @@ public class TranscriptController {
         if (ownerId.isEmpty()) {
             return error(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED");
         }
-        if (recordId < 1) {
+        Optional<Long> parsedId = parseRecordId(recordId);
+        if (parsedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_RECORD_ID");
         }
-        SupplementOutcome outcome = transcriptService.createSupplement(ownerId.get(), recordId, body);
+        SupplementOutcome outcome = transcriptService.createSupplement(ownerId.get(), parsedId.get(), body);
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .cacheControl(CacheControl.noStore())
@@ -147,6 +152,18 @@ public class TranscriptController {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<Map<String, String>> handleBadRequest() {
         return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+    }
+
+    private static Optional<Long> parseRecordId(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            long id = Long.parseLong(raw);
+            return id >= 1 && Long.toString(id).equals(raw) ? Optional.of(id) : Optional.empty();
+        } catch (NumberFormatException ex) {
+            return Optional.empty();
+        }
     }
 
     private ResponseEntity<Map<String, String>> error(HttpStatus status, String code) {

@@ -21,10 +21,23 @@ public class RecordFailure extends RuntimeException {
         return new RecordFailure(404, "RECORD_NOT_FOUND");
     }
 
-    public static void requirePositiveId(long id) {
-        if (id < 1) {
-            throw new RecordFailure(400, "INVALID_RECORD_ID");
+    public static long parsePositiveId(String raw, String errorCode) {
+        if (raw == null || raw.isEmpty()) {
+            throw new RecordFailure(400, errorCode);
         }
+        try {
+            long id = Long.parseLong(raw);
+            if (id < 1 || !Long.toString(id).equals(raw)) {
+                throw new RecordFailure(400, errorCode);
+            }
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new RecordFailure(400, errorCode);
+        }
+    }
+
+    public static long parseRecordId(String raw) {
+        return parsePositiveId(raw, "INVALID_RECORD_ID");
     }
 
     @RestControllerAdvice
@@ -43,7 +56,9 @@ public class RecordFailure extends RuntimeException {
 
         @ExceptionHandler(MethodArgumentTypeMismatchException.class)
         ResponseEntity<?> badArgument(MethodArgumentTypeMismatchException error) {
-            String code = "before".equals(error.getName()) ? "INVALID_CURSOR" : "INVALID_RECORD_ID";
+            String name = error.getName();
+            String code = "before".equals(name) ? "INVALID_CURSOR"
+                    : "recordId".equals(name) ? "INVALID_RECORD_ID" : "INVALID_REQUEST";
             return handle(new RecordFailure(400, code));
         }
     }

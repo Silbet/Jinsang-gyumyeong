@@ -212,7 +212,8 @@ class RecordingMySqlTest {
         mvc.perform(get(path).session(other)).andExpect(status().isNotFound());
         mvc.perform(get(path + "/audio").session(other)).andExpect(status().isNotFound());
         mvc.perform(delete(path).session(other).header(HEADER, "1")).andExpect(status().isNotFound());
-        mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
+        mvc.perform(get(path + "/audio?download=true").header("Range", "bytes=0-3").session(owner))
+                .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control","no-store"))
                 .andExpect(header().string("Accept-Ranges", "bytes"))
                 .andExpect(content().bytes(AUDIO));
@@ -221,13 +222,26 @@ class RecordingMySqlTest {
                 .andExpect(header().string("Accept-Ranges", "bytes"))
                 .andExpect(header().string("Content-Range", "bytes 0-3/" + AUDIO.length))
                 .andExpect(content().bytes("OggS".getBytes(StandardCharsets.US_ASCII)));
+        mvc.perform(get(path + "/audio").header("Range", "bytes=5-12").session(owner))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().string("Content-Range", "bytes 5-12/" + AUDIO.length))
+                .andExpect(content().bytes("OpusHead".getBytes(StandardCharsets.US_ASCII)));
         mvc.perform(get(path + "/audio").header("Range", "bytes=9999-").session(owner))
                 .andExpect(status().isRequestedRangeNotSatisfiable())
                 .andExpect(header().string("Content-Range", "bytes */" + AUDIO.length));
+        mvc.perform(get(BASE + "/not-a-number/audio")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        mvc.perform(get(BASE + "?before=not-a-number")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
         mvc.perform(get(BASE + "/0/audio").session(owner)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+        mvc.perform(get(BASE + "/01/audio").session(owner)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
         mvc.perform(get(BASE + "/not-a-number/audio").session(owner)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+        mvc.perform(get(path + "/audio?download=maybe").session(owner)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         when(stt.transcribe(any(byte[].class), eq("audio/ogg"))).thenReturn(new SttTranscription("stub", List.of(
                 new SttUtterance(Speaker.A, "가상 원문으로 접수했어요.", 0, 900, null),
                 new SttUtterance(Speaker.B, "확인해 주세요.", 950, 1500, null))));

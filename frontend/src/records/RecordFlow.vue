@@ -65,7 +65,7 @@ async function perform(label, work) {
     if (abort.signal.aborted) return
     if (err.status === 401) return emit('expired')
     error.value = message(err)
-    if (id.value && !draft.value && err.status !== 404) {
+    if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
       // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
       try { await refresh() } catch (again) {
         if (again.status === 401) emit('expired')
@@ -256,7 +256,7 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
       <div v-if="waiting" class="progress-note" role="status">{{ waiting }}</div>
       <div v-if="error" class="rec-alert" role="alert">
         {{ error }}
-        <button v-if="id && !draft" class="text-action" @click="open(id)">기록 다시 열기</button>
+        <button v-if="id && !draft && !supplementing" class="text-action" @click="open(id)">기록 다시 열기</button>
         <button v-if="screen === 'history'" class="text-action" @click="navigate('history')">다시 확인</button>
       </div>
     </div>

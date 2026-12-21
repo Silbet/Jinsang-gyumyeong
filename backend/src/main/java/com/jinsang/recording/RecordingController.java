@@ -10,7 +10,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -62,21 +61,19 @@ class RecordingController {
     }
 
     @GetMapping
-    ResponseEntity<?> list(@RequestParam(required = false) Long before, HttpServletRequest request) {
+    ResponseEntity<?> list(@RequestParam(required = false) String before, HttpServletRequest request) {
         long memberId = owner(request);
-        if (before != null && before < 1) {
-            throw new RecordFailure(400, "INVALID_CURSOR");
-        }
-        var page = history.recent(new AuthenticatedOwner(memberId), before);
+        Long cursor = before == null ? null : RecordFailure.parsePositiveId(before, "INVALID_CURSOR");
+        var page = history.recent(new AuthenticatedOwner(memberId), cursor);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
     }
 
     @GetMapping("/{recordId}/audio")
-    ResponseEntity<?> audio(@PathVariable long recordId, @RequestParam(defaultValue = "false") boolean download,
+    ResponseEntity<?> audio(@PathVariable String recordId, @RequestParam(defaultValue = "false") boolean download,
                             HttpServletRequest request) {
         long memberId = owner(request);
-        RecordFailure.requirePositiveId(recordId);
-        var file = storage.forMember(memberId, recordId);
+        long id = RecordFailure.parseRecordId(recordId);
+        var file = storage.forMember(memberId, id);
         String extension = switch (file.contentType()) {
             case "audio/mp4" -> "m4a";
             case "audio/ogg" -> "ogg";
@@ -84,7 +81,7 @@ class RecordingController {
             default -> throw new RecordFailure(415, "UNSUPPORTED_AUDIO");
         };
         var disposition = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
-                .filename("recording-" + recordId + "." + extension).build();
+                .filename("recording-" + id + "." + extension).build();
         byte[] bytes = file.bytes();
         MediaType mediaType = MediaType.parseMediaType(file.contentType());
         String rangeHeader = download ? null : request.getHeader(HttpHeaders.RANGE);
@@ -112,7 +109,7 @@ class RecordingController {
                         .header("Cross-Origin-Resource-Policy", "same-origin")
                         .contentLength(slice.length)
                         .contentType(mediaType)
-                        .body(new ByteArrayResource(slice));
+                        .body(slice);
             }
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -122,22 +119,22 @@ class RecordingController {
                 .header("Cross-Origin-Resource-Policy", "same-origin")
                 .contentLength(bytes.length)
                 .contentType(mediaType)
-                .body(new ByteArrayResource(bytes));
+                .body(bytes);
     }
 
     @DeleteMapping("/{recordId}/audio")
-    ResponseEntity<?> deleteAudio(@PathVariable long recordId, HttpServletRequest request) {
+    ResponseEntity<?> deleteAudio(@PathVariable String recordId, HttpServletRequest request) {
         long memberId = owner(request);
-        RecordFailure.requirePositiveId(recordId);
-        recordings.delete(memberId, recordId, true);
+        long id = RecordFailure.parseRecordId(recordId);
+        recordings.delete(memberId, id, true);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @DeleteMapping("/{recordId}")
-    ResponseEntity<?> deleteRecord(@PathVariable long recordId, HttpServletRequest request) {
+    ResponseEntity<?> deleteRecord(@PathVariable String recordId, HttpServletRequest request) {
         long memberId = owner(request);
-        RecordFailure.requirePositiveId(recordId);
-        recordings.delete(memberId, recordId, false);
+        long id = RecordFailure.parseRecordId(recordId);
+        recordings.delete(memberId, id, false);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
