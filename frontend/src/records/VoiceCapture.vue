@@ -120,7 +120,7 @@ async function send() {
       phase.value = 'expired'
       return
     }
-    phase.value = 'consent'
+    phase.value = err.code === 'UPLOAD_RETIRED' ? 'retired' : 'consent'
     error.value = message(err)
   }
 }
@@ -175,6 +175,10 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
           <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
           <button class="secondary" @click="emit('expired')">임시본 닫고 로그인</button>
         </div>
+      </div>
+      <div v-else-if="phase === 'retired' && !discard" class="actions">
+        <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
+        <button class="text-action" @click="discard = true">기기 임시본 닫기</button>
       </div>
       <div v-else-if="phase === 'consent' && !discard">
         <p v-if="tooLarge" class="rec-alert" role="alert">25MB를 넘어 서버로 전송할 수 없어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.</p>

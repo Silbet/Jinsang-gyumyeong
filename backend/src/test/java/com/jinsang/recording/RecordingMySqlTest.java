@@ -343,6 +343,15 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
                 .andExpect(jsonPath("$.supplementRemaining").value(2));
 
+        String unchanged = REVIEW.replace("{\"employeeSpeaker\":", "{\"baseVersion\":1,\"employeeSpeaker\":")
+                .replace("가상 상황", "  가상   상황  ").replace("확인해 주세요.", "확인해   주세요. ");
+        mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(unchanged))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_UNCHANGED"));
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.supplementRemaining").value(2))
+                .andExpect(jsonPath("$.transcript.version").value(1));
+
         // 1차 보완 (v2) 후 기술 실패(504) -> 같은 v2 재시도는 보완 횟수를 추가 소모하지 않음
         String sup1 = REVIEW.replace("{\"employeeSpeaker\":", "{\"baseVersion\":1,\"employeeSpeaker\":")
                 .replace("가상 상황", "1차 보완 관찰 사실");
@@ -430,6 +439,7 @@ class RecordingMySqlTest {
                     JudgmentClient.Conversation input = call.getArgument(0);
                     assertThat(input.version()).isEqualTo(2);
                     assertThat(input.turns()).hasSize(3);
+                    assertThat(input.turns().get(1).origin()).isEqualTo("CORRECTED");
                     assertThat(input.turns().get(2).origin()).isEqualTo("MANUAL");
                     var findings = List.of(
                             new Judgment.Finding("EMPLOYEE", Judgment.Level.NONE, null,

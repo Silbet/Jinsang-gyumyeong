@@ -55,6 +55,9 @@ class TranscriptApiH2Test {
     private MockMvc mockMvc;
 
     @Autowired
+    private TranscriptService transcripts;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
@@ -138,6 +141,58 @@ class TranscriptApiH2Test {
                     UNIQUE (revision_id, seq_no)
                 )
                 """);
+    }
+
+    @Test
+    void reviewsLongDialogueAndDerivesOriginOnlyFromTheCurrentRevision() throws Exception {
+        var owner = signUpAndLogin();
+        long id = createSession(owner.memberId(), "STORED", 0);
+        var lines = java.util.stream.IntStream.range(0, 301)
+                .mapToObj(i -> new SttUtterance(i % 2 == 0 ? Speaker.A : Speaker.B,
+                        "합성 발언 " + i, i * 1700, i * 1700 + 1000, BigDecimal.ONE)).toList();
+        when(audioStorage.loadOriginalAudio(id))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1}, "audio/webm")));
+        when(sttClient.transcribe(any(), any())).thenReturn(new SttTranscription("long", lines));
+        var original = transcripts.transcribeAndStore(owner.memberId(), id).transcript().utterances();
+        var turns = new java.util.ArrayList<ReviewTranscriptRequest.TurnInput>();
+        for (var line : original) {
+            turns.add(new ReviewTranscriptRequest.TurnInput(
+                    line.seqNo() == 2 ? Speaker.A : line.speaker(),
+                    line.seqNo() == 1 ? "수정한 문구" : line.redactedText(),
+                    UtteranceOrigin.STT, MaskMode.NONE, line.startMs(), line.endMs(), line.confidence(), line.id()));
+        }
+        var request = new ReviewTranscriptRequest(Speaker.A, Speaker.B, null, turns);
+        turns.add(new ReviewTranscriptRequest.TurnInput(Speaker.B, "추가", UtteranceOrigin.STT,
+                MaskMode.NONE, null, null, null, Long.MAX_VALUE));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> transcripts.confirmReview(owner.memberId(), id, request))
+                .isInstanceOf(TranscriptDomainException.class).hasMessage("Unknown source utterance");
+        turns.remove(turns.size() - 1);
+        var result = transcripts.confirmReview(owner.memberId(), id, request);
+        assertThat(result.utterances()).hasSize(301);
+        assertThat(result.utterances().get(0).origin()).isEqualTo(UtteranceOrigin.CORRECTED);
+        assertThat(result.utterances().get(1).origin()).isEqualTo(UtteranceOrigin.CORRECTED);
+        assertThat(result.utterances().get(2).origin()).isEqualTo(UtteranceOrigin.STT);
+        assertThat(transcripts.confirmReview(owner.memberId(), id, request).utterances())
+                .isEqualTo(result.utterances());
+    }
+
+    @Test
+    void rejectsOversizedTranscriptionBeforePublishingAnUnreviewableDraft() throws Exception {
+        var owner = signUpAndLogin();
+        long id = createSession(owner.memberId(), "STORED", 0);
+        when(audioStorage.loadOriginalAudio(id))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1}, "audio/webm")));
+        var tooMany = java.util.Collections.nCopies(TranscriptService.MAX_TURNS + 1,
+                new SttUtterance(Speaker.A, "합성 발언", 0, 100, null));
+        when(sttClient.transcribe(any(), any())).thenReturn(new SttTranscription("oversize", tooMany));
+        mockMvc.perform(post("/api/v1/records/{id}/stt", id).session(owner.session())
+                .header("X-Jinsang-Request", "1")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REVIEW_TOO_LONG"));
+        assertThat(jdbc.queryForObject("SELECT status FROM analysis_session WHERE id=?", String.class, id))
+                .isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transcript_revision WHERE session_id=?", Integer.class, id))
+                .isZero();
+        verify(sttClient).deleteExternalTranscript("oversize");
     }
 
     @Test

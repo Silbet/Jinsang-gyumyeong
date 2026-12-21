@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -33,6 +34,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class TranscriptService {
+    static final int MAX_TURNS = 1200;
+    private static final int MAX_TEXT = 2000;
+    private static final int MAX_TOTAL = 30000;
     private static final String UUID_V4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     private final AnalysisSessionRepository sessionRepository;
     private final TranscriptRevisionRepository revisionRepository;
@@ -122,6 +126,9 @@ public class TranscriptService {
             TranscriptResponse saved = transactionTemplate.execute(
                     status -> persistSttResult(claim, transcription));
             return new TranscribeOutcome(true, saved);
+        } catch (TranscriptDomainException ex) {
+            markSttFailedBestEffort(claim, ex.code());
+            throw ex;
         } catch (RuntimeException ex) {
             markSttFailedBestEffort(claim, "TRANSCRIPT_SAVE_FAILED");
             throw ex;
@@ -171,14 +178,15 @@ public class TranscriptService {
         requireInitialReviewState(session);
         TranscriptRevision revision = requireLatestRevision(session.getId());
 
-        List<Utterance> updated = buildConfirmedUtterances(revision.getId(), request.turns());
+        var candidate = buildConfirmedUtterances(revision.getId(), request.turns());
+        var saved = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(revision.getId());
         if (revision.getMaskState() == MaskState.REVIEWED) {
-            var saved = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(revision.getId());
-            if (!matchesReviewedRevision(revision, saved, request, updated)) {
+            if (!matchesReviewedRevision(revision, saved, request, candidate)) {
                 throw lockedReview();
             }
             return TranscriptResponse.from(session.getId(), session.getStatus().name(), revision, saved);
         }
+        var updated = attribute(revision.getId(), saved, request.turns(), candidate);
         utteranceRepository.deleteByRevisionId(revision.getId());
         utteranceRepository.flush();
         List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
@@ -258,6 +266,12 @@ public class TranscriptService {
                     HttpStatus.CONFLICT, "REVIEW_REQUIRED", "Base review must be confirmed before supplement");
         }
 
+        var base = utteranceRepository.findByRevisionIdOrderBySeqNoAsc(baseRevision.getId());
+        if (sameInformation(baseRevision, base, reviewRequest, validated)) {
+            throw new TranscriptDomainException(
+                    HttpStatus.CONFLICT, "SUPPLEMENT_UNCHANGED", "No changes to the reviewed conversation");
+        }
+
         LocalDateTime now = utcNow();
         TranscriptRevision revision = revisionRepository.save(TranscriptRevision.supplementReviewed(
                 session.getId(),
@@ -269,7 +283,7 @@ public class TranscriptService {
                 request.userSpeaker(),
                 request.contextRedacted(),
                 now));
-        List<Utterance> updated = buildConfirmedUtterances(revision.getId(), reviewRequest.turns());
+        var updated = attribute(revision.getId(), base, reviewRequest.turns(), validated);
         List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
         session.markPendingReview(nextVersion);
         sessionRepository.save(session);
@@ -296,6 +310,10 @@ public class TranscriptService {
                 addField(digest, u.getStartMs() == null ? "" : u.getStartMs().toString());
                 addField(digest, u.getEndMs() == null ? "" : u.getEndMs().toString());
                 addField(digest, u.getConfidence() == null ? "" : u.getConfidence().stripTrailingZeros().toPlainString());
+            }
+            // 기존 요청의 지문은 유지하고, 기준 발언이 지정된 요청은 참조 순서까지 구분한다.
+            if (request.turns().stream().anyMatch(t -> t.sourceTurnId() != null)) {
+                for (TurnInput t : request.turns()) addField(digest, Objects.toString(t.sourceTurnId(), ""));
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException ex) {
@@ -342,14 +360,76 @@ public class TranscriptService {
         return updated;
     }
 
+    // 출처는 잠근 기록의 직전 버전에서만 결정한다. 대본을 교체한 뒤 원문을 따로 남기지 않는다.
+    private static List<Utterance> attribute(long revisionId, List<Utterance> base, List<TurnInput> input,
+                                            List<Utterance> candidate) {
+        var byId = new HashMap<Long, Utterance>();
+        for (var turn : base) byId.put(turn.getId(), turn);
+        var references = new HashMap<Long, Integer>();
+        for (var turn : input) {
+            if (turn.sourceTurnId() != null) references.merge(turn.sourceTurnId(), 1, Integer::sum);
+        }
+        var result = new ArrayList<Utterance>(candidate.size());
+        for (int i = 0; i < candidate.size(); i++) {
+            Utterance turn = candidate.get(i);
+            Long id = input.get(i).sourceTurnId();
+            // 기존 클라이언트는 기준 ID가 없으므로 같은 순번에서만 원문을 대조한다.
+            Utterance source = references.isEmpty() && i < base.size() ? base.get(i) : byId.get(id);
+            if (id != null && source == null) {
+                throw new TranscriptDomainException(
+                        HttpStatus.BAD_REQUEST, "INVALID_SOURCE_TURN", "Unknown source utterance");
+            }
+            boolean manual = source == null || source.getOrigin() == UtteranceOrigin.MANUAL
+                    || turn.getOrigin() == UtteranceOrigin.MANUAL;
+            boolean original = !manual && source.getOrigin() == UtteranceOrigin.STT
+                    && turn.getOrigin() == UtteranceOrigin.STT && references.getOrDefault(id, 1) == 1
+                    && source.getSpeaker() == turn.getSpeaker()
+                    && source.getRedactedText().equals(turn.getRedactedText())
+                    && source.getMaskMode() == turn.getMaskMode()
+                    && Objects.equals(source.getStartMs(), turn.getStartMs())
+                    && Objects.equals(source.getEndMs(), turn.getEndMs())
+                    && (turn.getConfidence() == null || Objects.equals(source.getConfidence(), turn.getConfidence()));
+            UtteranceOrigin origin = manual ? UtteranceOrigin.MANUAL
+                    : original ? UtteranceOrigin.STT : UtteranceOrigin.CORRECTED;
+            result.add(Utterance.of(revisionId, i + 1, turn.getSpeaker(), turn.getRedactedText(), origin,
+                    ReviewStatus.CONFIRMED, turn.getMaskMode(), manual ? null : turn.getStartMs(),
+                    manual ? null : turn.getEndMs(), original ? source.getConfidence() : null));
+        }
+        return result;
+    }
+
+    private static boolean sameInformation(TranscriptRevision revision, List<Utterance> saved,
+                                           ReviewTranscriptRequest request, List<Utterance> candidate) {
+        if (revision.getEmployeeSpeaker() != request.employeeSpeaker()
+                || revision.getUserSpeaker() != request.userSpeaker() || saved.size() != candidate.size()
+                || !normalized(revision.getContextRedacted()).equals(normalized(request.contextRedacted()))) {
+            return false;
+        }
+        for (int i = 0; i < saved.size(); i++) {
+            var a = saved.get(i);
+            var b = candidate.get(i);
+            if (a.getSpeaker() != b.getSpeaker()
+                    || !normalized(a.getRedactedText()).equals(normalized(b.getRedactedText()))) return false;
+        }
+        return true;
+    }
+
+    private static String normalized(String text) {
+        return text == null ? "" : text.replaceAll("(?U)\\s+", " ").trim();
+    }
+
     private static boolean matchesReviewedRevision(TranscriptRevision revision, List<Utterance> saved,
                                                    ReviewTranscriptRequest request, List<Utterance> candidate) {
-        String context = request.contextRedacted() == null ? "" : request.contextRedacted().trim();
-        return revision.getEmployeeSpeaker() == request.employeeSpeaker()
-                && revision.getUserSpeaker() == request.userSpeaker()
-                && Objects.equals(revision.getContextRedacted(), context.isEmpty() ? null : context)
-                && saved.stream().map(TranscriptService::content).toList()
-                        .equals(candidate.stream().map(TranscriptService::content).toList());
+        // 재시도에는 이미 교체된 ID와 서버가 정정하기 전의 출처가 들어온다. 저장된 값을 그대로 반환한다.
+        if (!sameInformation(revision, saved, request, candidate)
+                || !Objects.toString(revision.getContextRedacted(), "").equals(
+                        Objects.toString(request.contextRedacted(), "").trim())) return false;
+        for (int i = 0; i < saved.size(); i++) {
+            var a = saved.get(i);
+            var b = candidate.get(i);
+            if (!a.getRedactedText().equals(b.getRedactedText()) || a.getMaskMode() != b.getMaskMode()) return false;
+        }
+        return true;
     }
 
     private TranscribeOutcome handleUnclaimedTranscription(long ownerId, long recordId) {
@@ -374,6 +454,13 @@ public class TranscriptService {
     private TranscriptResponse persistSttResult(Claim claim, SttTranscription transcription) {
         requireOwnedSession(claim.owner(), claim.id());
         if (!leases.lockCurrent(claim)) throw expired();
+
+        int total = 0;
+        if (transcription.utterances().size() > MAX_TURNS) throw tooLong();
+        for (var line : transcription.utterances()) {
+            int length = line.text().trim().length();
+            if (length > MAX_TEXT || (total += length) > MAX_TOTAL) throw tooLong();
+        }
 
         TranscriptRevision revision = revisionRepository.save(
                 TranscriptRevision.initialPending(claim.id(), 1, utcNow()));
@@ -416,9 +503,8 @@ public class TranscriptService {
         return new TranscriptDomainException(HttpStatus.CONFLICT, "TRANSCRIPT_LOCKED", "Review already confirmed");
     }
 
-    private static TurnInput content(Utterance turn) {
-        return new TurnInput(turn.getSpeaker(), turn.getRedactedText(), turn.getOrigin(), turn.getMaskMode(),
-                turn.getStartMs(), turn.getEndMs(), turn.getConfidence());
+    private static TranscriptDomainException tooLong() {
+        return new TranscriptDomainException(HttpStatus.BAD_REQUEST, "REVIEW_TOO_LONG", "Review too long");
     }
 
     private void validateReviewRequest(ReviewTranscriptRequest request) {
@@ -435,20 +521,19 @@ public class TranscriptService {
                     HttpStatus.BAD_REQUEST, "EMPTY_TRANSCRIPT", "At least one utterance is required");
         }
         int total = request.contextRedacted() == null ? 0 : request.contextRedacted().length();
-        if (request.turns().size() > 300 || total > 2000) {
-            throw new TranscriptDomainException(HttpStatus.BAD_REQUEST, "REVIEW_TOO_LONG", "Review too long");
-        }
+        if (request.turns().size() > MAX_TURNS || total > MAX_TEXT) throw tooLong();
         for (TurnInput turn : request.turns()) {
             if (turn == null || turn.speaker() == null || !turn.speaker().isAssignedRoleSpeaker()) {
                 throw new TranscriptDomainException(
                         HttpStatus.BAD_REQUEST, "INVALID_SPEAKER", "Each reviewed utterance must specify speaker A or B");
             }
             if (turn.redactedText() == null || turn.redactedText().isBlank()
-                    || turn.redactedText().length() > 2000 || (total += turn.redactedText().length()) > 30000
                     || turn.origin() == UtteranceOrigin.AUDIO_AI) {
                 throw new TranscriptDomainException(
                         HttpStatus.BAD_REQUEST, "INVALID_UTTERANCE", "Utterance text must not be blank");
             }
+            int length = turn.redactedText().length();
+            if (length > MAX_TEXT || (total += length) > MAX_TOTAL) throw tooLong();
         }
     }
 

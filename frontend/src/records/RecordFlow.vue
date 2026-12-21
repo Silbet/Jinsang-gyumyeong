@@ -42,6 +42,7 @@ const supplementDraft = computed(() => {
 const tabs = { record: '녹음', history: '내 기록', account: '계정' }
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0
+let completedAfterRetry = null
 
 function focusPanel() {
   nextTick(() => title.value?.focus({ preventScroll: false }))
@@ -73,11 +74,15 @@ async function perform(label, work) {
       'SUPPLEMENT_LIMIT_REACHED', 'SUPPLEMENT_NOT_ALLOWED', 'ANALYSIS_VERSION_MISMATCH'].includes(err.code)
     if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
       // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
-      try { await refresh() } catch (again) {
+      try {
+        await refresh()
+        if ((!err.status || err.status >= 500) && completedAfterRetry?.()) error.value = ''
+      } catch (again) {
         if (again.status === 401) emit('expired')
       }
     }
   } finally {
+    completedAfterRetry = null
     waiting.value = ''
   }
 }
@@ -116,6 +121,7 @@ async function refresh() {
 }
 
 async function transcribe() {
+  completedAfterRetry = () => !!draft.value || !!detail.value?.transcript
   const text = await api(path.value + '/stt', { method: 'POST', timeout: 150000 })
   if (text.recordId !== id.value) throw new Error('Wrong transcript')
   await refresh()
@@ -134,6 +140,8 @@ function open(recordId, start = false) {
 
 async function analyse(versionNo) {
   if (!validId(versionNo)) throw new Error('Invalid version')
+  completedAfterRetry = () => detail.value?.transcript?.version === versionNo &&
+    ['COMPLETED', 'NEEDS_INFO'].includes(detail.value.status)
   waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
   await api(path.value + '/analyses', { method: 'POST', body: { versionNo }, timeout: 75000 })
   await refresh()
@@ -158,11 +166,11 @@ function submitSupplement({ body, key }) {
       throw new Error('Not reviewed')
     }
     supplementing.value = false
-    if (response.sessionStatus === 'PENDING_REVIEW') await analyse(response.versionNo)
-    else {
-      await refresh()
-      focusPanel()
-    }
+    // 같은 키 재시도는 이전 보완본을 반환할 수 있다. 사용자가 확인한 현재 버전만 분석한다.
+    await refresh()
+    if (detail.value.status === 'PENDING_REVIEW' && detail.value.transcript?.version === response.versionNo) {
+      await analyse(response.versionNo)
+    } else focusPanel()
   })
 }
 
@@ -185,7 +193,7 @@ function leave() {
   return !(active.value || draft.value || supplementing.value)
     || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
-defineExpose({ leave })
+defineExpose({ leave, goHome: () => navigate('record') })
 onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
 </script>
 

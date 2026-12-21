@@ -1,6 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { canMergeNext, createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt, supplementBody } from './review.js'
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext, redact,
+  reviewBody, splitAt, supplementBody, unchanged,
+} from './review.js'
 import { clock } from './capture.js'
 
 const props = defineProps({
@@ -17,8 +20,11 @@ const context = ref(props.transcript.contextRedacted ?? '')
 const checked = ref(false)
 const tip = ref('')
 const requestKey = ref(crypto.randomUUID())
+const warning = computed(() => lengthWarning(context.value, turns.value))
+const noChange = computed(() => isSupplement.value &&
+  unchanged(props.transcript, employee.value, self.value, context.value, turns.value))
 const body = computed(() => isSupplement.value
-  ? supplementBody(props.transcript.baseVersion, employee.value, self.value, context.value, turns.value)
+  ? supplementBody(props.transcript.baseVersion, employee.value, self.value, context.value, turns.value, props.transcript)
   : reviewBody(employee.value, self.value, context.value, turns.value))
 watch(body, () => {
   checked.value = false
@@ -35,9 +41,11 @@ function markEdited(turn) {
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
 }
 
-function addTurn() {
-  if (turns.value.length >= 300) return
-  turns.value.push(createManualTurn(employee.value || 'A'))
+function addTurn(index) {
+  if (insertManualTurn(turns.value, index, employee.value || 'A')) {
+    const id = turns.value[index].id
+    nextTick(() => fields.get(id)?.focus())
+  }
 }
 
 function removeManualTurn(index) {
@@ -96,20 +104,24 @@ function edit(action, index) {
           rows="2" @input="markEdited(turn); tip = ''" />
         <div class="edit-tools">
           <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
-          <button type="button" :disabled="turns.length >= 300" @mousedown.prevent @click="edit('split', i)">나누기</button>
+          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
           <button v-if="canMergeNext(turns, i)" type="button" @click="edit('merge', i)">다음과 합치기</button>
+          <button v-if="isSupplement" type="button" :disabled="turns.length >= maxTurns"
+            :aria-label="(i + 1) + '번 앞에 발언 추가'" @click="addTurn(i)">앞에 발언 추가</button>
           <button v-if="turn.origin === 'MANUAL' && turns.length > 2" type="button" @click="removeManualTurn(i)">추가 발언 지우기</button>
         </div>
       </div>
       <div v-if="isSupplement" class="edit-tools">
-        <button type="button" :disabled="turns.length >= 300" @click="addTurn">누락된 발언 추가</button>
+        <button type="button" :disabled="turns.length >= maxTurns" @click="addTurn(turns.length)">누락된 발언 추가</button>
       </div>
       <p v-if="tip" role="status" class="rec-alert">{{ tip }}</p>
       <label>상황 설명 <span class="optional">선택</span>
         <textarea v-model="context" rows="2" maxlength="2000"
           :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'" />
       </label>
-      <p v-if="!body">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
+      <p v-if="warning" role="alert">{{ warning }}</p>
+      <p v-else-if="noChange" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>
+      <p v-else-if="!body">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
       <label class="check"><input type="checkbox" v-model="checked" :disabled="!body">
         화자와 개인정보 가림을 확인했어요. {{ isSupplement ? '보완한 대본과 상황 설명을 외부 AI에 보내 다시 분석하는 데 동의해요.' : '검토한 대본과 상황 설명을 외부 AI에 보내 분석하는 데 동의해요.' }}</label>
       <button class="wide" :disabled="!body || !checked || busy">

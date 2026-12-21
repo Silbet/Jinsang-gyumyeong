@@ -2,6 +2,9 @@ const errors = {
   INVALID_RECORDED_AT: '휴대폰의 날짜와 시간을 확인해 주세요.',
   UNSUPPORTED_AUDIO: '지원하지 않는 녹음 형식이에요. 다른 브라우저에서 시도해 주세요.',
   AUDIO_TOO_LARGE: '25MB를 넘었어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.',
+  UPLOAD_RETIRED: '이미 전체 삭제한 녹음이에요. 다시 전송할 수 없어요.',
+  INVALID_SOURCE_TURN: '기준 발언이 바뀌었어요. 내 기록에서 최신 대본을 열어 주세요.',
+  SUPPLEMENT_UNCHANGED: '발언, 화자 또는 상황 설명을 수정해 주세요. 보완 횟수는 그대로예요.',
   UPLOAD_CONFLICT: '이미 전송된 녹음과 내용이 달라요. 내 기록을 확인해 주세요.',
   STT_IN_PROGRESS: '이미 음성을 변환하고 있어요. 잠시 후 상태를 확인해 주세요.',
   STT_NOT_CONFIGURED: '원본을 저장했어요. 서버에 AssemblyAI 키를 설정한 뒤 이 기록에서 다시 시도해 주세요.',
@@ -28,7 +31,7 @@ const errors = {
   SUPPLEMENT_CONFLICT: '같은 보완 요청으로 다른 내용이 전송됐어요. 최신 기록을 다시 열어 확인해 주세요.',
   INVALID_RECORD_ID: '올바른 기록 번호가 아니에요.',
   INVALID_CURSOR: '목록 위치가 올바르지 않아요. 다시 불러와 주세요.',
-  REVIEW_TOO_LONG: '발언은 300개, 전체 내용은 3만 자까지 검토할 수 있어요.',
+  REVIEW_TOO_LONG: '발언 1,200개, 한 발언 2,000자, 전체 3만 자까지 가능해요. 원본은 내 기록에서 저장하고 짧게 나눠 녹음해 주세요.',
   REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
 }
 
@@ -83,7 +86,8 @@ export function uploadRecording(api, capture, consent) {
   body.append('recordedAt', capture.recordedAt)
   body.append('sttConsent', 'true')
   return api('', { method: 'POST', body, key: capture.key, timeout: 120000 }).then(receipt => {
-    if (!validId(receipt?.recordId) || !Object.hasOwn(states, receipt.status)) throw new Error('Invalid receipt')
-    return receipt
+    const status = receipt?.status === 'LIMIT_REACHED' ? 'NEEDS_INFO' : receipt?.status
+    if (!validId(receipt?.recordId) || !Object.hasOwn(states, status)) throw new Error('Invalid receipt')
+    return { ...receipt, status }
   })
 }

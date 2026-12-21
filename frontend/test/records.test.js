@@ -5,7 +5,7 @@ import {
   acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
 } from '../src/records/capture.js'
 import {
-  canMergeNext, createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt, supplementBody,
+  canMergeNext, createManualTurn, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext, redact, reviewBody, splitAt, supplementBody,
 } from '../src/records/review.js'
 
 test('동의가 없으면 요청하지 않고 재시도는 같은 키와 원본만 보낸다', async () => {
@@ -168,4 +168,45 @@ test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 
   assert.equal(requests[1].req.headers['X-Jinsang-Request'], '1')
   assert.equal(requests[1].req.headers['Content-Type'], 'application/json')
   assert.deepEqual(JSON.parse(requests[1].req.body), { versionNo: 2 })
+})
+
+test('보완 한도 도달 후 같은 업로드 응답을 판단 유보로 연다', async () => {
+  const capture = captureFrom([new Blob(['a'])], 'audio/webm', new Date().toISOString())
+  const api = recordApi(3, new AbortController().signal,
+    async () => Response.json({ recordId: 7, status: 'LIMIT_REACHED' }))
+  assert.deepEqual(await uploadRecording(api, capture, true), { recordId: 7, status: 'NEEDS_INFO' })
+})
+
+test('공백과 메타데이터만 달라진 보완은 막고 중간에 추가한 발언의 순서와 출처를 유지한다', () => {
+  const base = { employeeSpeaker: 'A', userSpeaker: 'B', contextRedacted: '가상 상황', utterances: [
+    { turnId: 1, speaker: 'A', redactedText: '첫 안내', origin: 'STT', confidence: 0.91 },
+    { turnId: 2, speaker: 'B', redactedText: '마지막 문의', origin: 'STT' },
+  ] }
+  const turns = draftTurns(base.utterances)
+  turns[0].redactedText = ' 첫  안내 '
+  turns[0].confidence = null
+  turns[0].origin = 'CORRECTED'
+  const submit = () => supplementBody(1, 'A', 'B', '가상   상황 ', turns, base)
+  assert.equal(submit(), null)
+  assert.ok(supplementBody(1, 'A', 'A', '가상 상황', turns, base))
+  assert.ok(supplementBody(1, 'A', 'B', '새 상황', turns, base))
+  assert.equal(insertManualTurn(turns, 1, 'B'), true)
+  assert.equal(submit(), null)
+  turns[1].redactedText = '중간 문의'
+  assert.deepEqual(submit().turns.map(t => t.sourceTurnId), [1, null, 2])
+  assert.equal(submit().turns[1].origin, 'MANUAL')
+  assert.equal(splitAt(turns, 2, 3), true)
+  assert.deepEqual(submit().turns.map(t => t.sourceTurnId), [1, null, 2, 2])
+})
+
+test('301개 교차 발언도 검토하며 발언 수와 글자 수 한도를 안내한다', () => {
+  const turns = Array.from({ length: maxTurns }, (_, i) => ({ speaker: i % 2 ? 'B' : 'A', redactedText: '예시' }))
+  assert.equal(reviewBody('A', 'B', '', turns.slice(0, 301)).turns.length, 301)
+  assert.equal(reviewBody('A', 'B', '', turns).turns.length, maxTurns)
+  assert.equal(insertManualTurn(turns, 0, 'B'), false)
+  assert.equal(splitAt(turns, 0, 1), false)
+  assert.equal(reviewBody('A', 'B', '', [...turns, turns[0]]), null)
+  assert.match(lengthWarning('', [...turns, turns[0]]), /1,200/)
+  assert.match(lengthWarning('', turns.map(t => ({ ...t, redactedText: '가'.repeat(30) }))), /30,000/)
+  assert.match(lengthWarning('가'.repeat(2001), turns), /2,000/)
 })

@@ -16,6 +16,12 @@ public record ReviewTranscriptRequest(
             MaskMode maskMode,
             Integer startMs,
             Integer endMs,
-            BigDecimal confidence
-    ) {}
+            BigDecimal confidence,
+            Long sourceTurnId
+    ) {
+        public TurnInput(Speaker speaker, String redactedText, UtteranceOrigin origin, MaskMode maskMode,
+                         Integer startMs, Integer endMs, BigDecimal confidence) {
+            this(speaker, redactedText, origin, maskMode, startMs, endMs, confidence, null);
+        }
+    }
 }

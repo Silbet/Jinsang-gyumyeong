@@ -1,6 +1,11 @@
+export const maxTurns = 1200
+const maxText = 2000
+const maxTotal = 30000
+
 export function draftTurns(utterances) {
   return utterances.map(({ id, turnId, speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
     id: id ?? turnId ?? crypto.randomUUID(),
+    sourceTurnId: id ?? turnId ?? null,
     speaker: speaker === 'UNKNOWN' ? '' : speaker,
     redactedText,
     origin,
@@ -14,6 +19,7 @@ export function draftTurns(utterances) {
 export function createManualTurn(speaker = '') {
   return {
     id: crypto.randomUUID(),
+    sourceTurnId: null,
     speaker,
     redactedText: '',
     origin: 'MANUAL',
@@ -22,6 +28,12 @@ export function createManualTurn(speaker = '') {
     endMs: null,
     confidence: null,
   }
+}
+
+export function insertManualTurn(turns, index, speaker) {
+  if (turns.length >= maxTurns || !Number.isInteger(index) || index < 0 || index > turns.length) return false
+  turns.splice(index, 0, createManualTurn(speaker))
+  return true
 }
 
 export function redact(turn, start, end) {
@@ -33,6 +45,7 @@ export function redact(turn, start, end) {
 }
 
 export function splitAt(turns, index, position) {
+  if (turns.length >= maxTurns) return false
   const line = turns[index]
   const left = line.redactedText.slice(0, position).trim()
   const right = line.redactedText.slice(position).trim()
@@ -54,7 +67,7 @@ export function mergeNext(turns, index) {
   if (!canMergeNext(turns, index)) return false
   const line = turns[index], next = turns[index + 1]
   const text = (line.redactedText + ' ' + next.redactedText).trim()
-  if (text.length > 2000) return false
+  if (text.length > maxText) return false
   const manual = line.origin === 'MANUAL'
   const timed = !manual && line.startMs != null && next.endMs != null && next.endMs >= line.startMs
   Object.assign(line, { redactedText: text, startMs: timed ? line.startMs : null, endMs: timed ? next.endMs : null,
@@ -64,7 +77,28 @@ export function mergeNext(turns, index) {
   return true
 }
 
-export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, context, turns) {
+const normalized = text => (text ?? '').replace(/\s+/gu, ' ').trim()
+
+export function unchanged(base, employee, self, context, turns) {
+  return employee === base.employeeSpeaker && self === base.userSpeaker &&
+    normalized(context) === normalized(base.contextRedacted) && turns.length === base.utterances.length &&
+    turns.every((turn, i) => turn.speaker === base.utterances[i].speaker &&
+      normalized(turn.redactedText) === normalized(base.utterances[i].redactedText))
+}
+
+export function lengthWarning(context, turns) {
+  if (turns.length > maxTurns) return '발언은 1,200개까지 검토할 수 있어요.'
+  if (context.length > maxText) return '상황 설명은 2,000자까지 적을 수 있어요.'
+  const long = turns.findIndex(t => t.redactedText.length > maxText)
+  if (long !== -1) return (long + 1) + '번 발언을 2,000자 이내로 나눠 주세요.'
+  if (turns.reduce((size, t) => size + t.redactedText.length, context.length) > maxTotal) {
+    return '발언과 상황 설명을 합쳐 30,000자까지 검토할 수 있어요.'
+  }
+  return ''
+}
+
+export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, context, turns, base) {
+  if (base && unchanged(base, employeeSpeaker, userSpeaker, context, turns)) return null
   if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > 2) return null
   const review = reviewBody(employeeSpeaker, userSpeaker, context, turns)
   return review ? { baseVersion, ...review } : null
@@ -72,12 +106,12 @@ export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, contex
 
 export function reviewBody(employeeSpeaker, userSpeaker, context, turns) {
   const valid = value => value === 'A' || value === 'B'
-  if (!valid(employeeSpeaker) || !valid(userSpeaker) || !turns.length || turns.length > 300
-    || turns.some(line => !valid(line.speaker) || !line.redactedText.trim() || line.redactedText.length > 2000)
-    || new Set(turns.map(line => line.speaker)).size !== 2
-    || turns.reduce((size, t) => size + t.redactedText.length, context.length) > 30000) return null
+  if (!valid(employeeSpeaker) || !valid(userSpeaker) || !turns.length || lengthWarning(context, turns)
+    || turns.some(line => !valid(line.speaker) || !line.redactedText.trim())
+    || new Set(turns.map(line => line.speaker)).size !== 2) return null
   return { employeeSpeaker, userSpeaker, contextRedacted: context.trim() || null,
-    turns: turns.map(({ speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
+    turns: turns.map(({ sourceTurnId, speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
+      sourceTurnId,
       speaker, redactedText: redactedText.trim(), origin, maskMode, startMs, endMs, confidence,
     })) }
 }

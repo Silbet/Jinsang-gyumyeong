@@ -165,6 +165,12 @@ async function submit() {
   }
 }
 
+function goHome(event) {
+  if (!flow.value) return
+  event.preventDefault()
+  flow.value.goHome()
+}
+
 async function logout() {
   if (busy.value || flow.value?.leave() === false) return
   busy.value = true
@@ -320,7 +326,7 @@ onMounted(() => {
   <div v-else class="shell">
     <a class="skip" href="#main-content">본문으로 바로가기</a>
     <header class="shell-header">
-      <a href="/" class="brand">
+      <a href="/" class="brand" @click="goHome">
         <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
           <rect width="40" height="40" rx="14" fill="#163d34" />
           <path d="M10 18v4m5-9v14m5-18v22m5-18v14m5-9v4" stroke="#cbf197" stroke-width="2.2" stroke-linecap="round" />
@@ -370,10 +376,10 @@ onMounted(() => {
         <span class="eyebrow">내 계정</span>
         <h1 ref="title" tabindex="-1">계정 관리</h1>
         <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
-        <div v-if="member.email && socialConfigured" class="social-note">
+        <div v-if="member.email" class="social-note">
           <strong>소셜 계정 연결</strong>
           <small>기존 이메일 계정에 소셜 계정을 직접 연결할 수 있어요.</small>
-          <div class="account-links">
+          <div v-if="socialConfigured" class="account-links">
             <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
               :disabled="busy || !socialAvailability[provider]"
               @click="openSocialLink(provider, $event.currentTarget)">{{ label }} 연결</button>
