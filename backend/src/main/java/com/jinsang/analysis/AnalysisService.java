@@ -50,8 +50,11 @@ class AnalysisService {
 
     private record Claim(String state, long revision, Conversation input, RecordJobLease.Claim lease) {}
 
-    String analyse(long owner, long id) {
-        Claim job = tx.execute(status -> claim(owner, id));
+    String analyse(long owner, long id, int expectedVersion) {
+        if (expectedVersion < 1 || expectedVersion > 3) {
+            throw new RecordFailure(400, "INVALID_REQUEST");
+        }
+        Claim job = tx.execute(status -> claim(owner, id, expectedVersion));
         if (job.input() == null) return job.state();
         // 모델 응답을 기다리는 동안 DB 연결과 잠금을 점유하지 않는다.
         try {
@@ -71,15 +74,21 @@ class AnalysisService {
         }
     }
 
-    private Claim claim(long owner, long id) {
+    private Claim claim(long owner, long id, int expectedVersion) {
         leases.recover(owner, id);
         var session = sessions.lockOwned(id, owner).filter(s -> s.getStatus() != AnalysisSession.State.DELETING
                 && s.getStatus() != AnalysisSession.State.RECEIVING).orElseThrow(RecordFailure::missing);
         String state = session.getStatus().name();
+        int version = session.getCurrentVersion();
+        if (version == 0) {
+            throw reviewRequired();
+        }
+        if (version != expectedVersion) {
+            throw versionMismatch();
+        }
         if (Set.of("COMPLETED", "NEEDS_INFO", "LIMIT_REACHED", "PROCESSING").contains(state)) {
             return new Claim(state, 0, null, null);
         }
-        int version = session.getCurrentVersion();
         if (!Set.of("PENDING_REVIEW", "FAILED").contains(state) || version < 1 || version > 3) {
             throw reviewRequired();
         }
@@ -149,6 +158,10 @@ class AnalysisService {
 
     private static RecordFailure expired() {
         return new RecordFailure(409, "ANALYSIS_JOB_EXPIRED");
+    }
+
+    private static RecordFailure versionMismatch() {
+        return new RecordFailure(409, "ANALYSIS_VERSION_MISMATCH");
     }
 
     private static RecordFailure reviewRequired() {

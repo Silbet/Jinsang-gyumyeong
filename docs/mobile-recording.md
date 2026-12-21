@@ -61,7 +61,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 | `GET /records/{id}/transcript` | 소유자가 검토할 대본을 읽는다. 미검토 대본은 목록과 상세에 포함하지 않는다. |
 | `PUT /records/{id}/transcript/review` | 양쪽 화자, 본인, 수정·수동 가림 발언과 상황 설명을 한 번 확정한다. 검토한 내용이 바뀐 재요청은 차단한다. |
 | `POST /records/{id}/supplements` | 헤더 `Idempotency-Key`(UUID v4)와 본문 `baseVersion`(1~2)으로 판단 유보(`NEEDS_INFO`) 건의 새 보완 버전(최대 2회, v2~v3)을 생성한다. 같은 키·내용 재시도는 200으로 기존 보완본을 반환하고, 키 충돌이나 지나간 기준 버전은 409로 거절한다. |
-| `POST /records/{id}/analyses` | 검토된 최신 버전(v1~v3)을 서버에서 읽는다. 처리 중이면 202, 이미 마친 요청은 200으로 상태를 재사용한다. 3차 시도(2회 보완)까지 유보되면 `LIMIT_REACHED`로 종료한다. |
+| `POST /records/{id}/analyses` | 본문 `{"versionNo": 1~3}`으로 확인한 대본 버전을 검증한 뒤 해당 검토 완료본을 분석한다. DB 현재 버전과 다르면 외부 호출 없이 `409 ANALYSIS_VERSION_MISMATCH`를 반환한다. 같은 버전이 처리 중이면 202, 이미 마친 요청은 200으로 상태를 재사용한다. 3차 시도(2회 보완)까지 유보되면 `LIMIT_REACHED`로 종료한다. |
 | `GET /records`, `GET /records?before=42` | 최신순 20건과 다음 페이지의 `nextBefore`를 반환한다. 페이지 경계를 소유자와 대조한다. |
 | `GET /records/{id}` | 대본과 같은 버전의 판정과 근거, 대응 문장 또는 유보 사유와 남은 보완 횟수(`supplementRemaining`)를 반환한다. |
 | `GET /records/{id}/audio` | 원본 바이트를 돌려준다. `Accept-Ranges: bytes`와 단일 `Range` 요청(`206`/`416`)을 지원하며 `?download=true`는 전체 첨부 응답이다. |

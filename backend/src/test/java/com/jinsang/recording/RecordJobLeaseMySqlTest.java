@@ -144,13 +144,15 @@ class RecordJobLeaseMySqlTest {
 
         var pool = Executors.newFixedThreadPool(2);
         try {
+            String v1 = "{\"versionNo\":1}";
             var old = pool.submit(() -> mvc.perform(post(record.path() + "/analyses")
-                    .session(record.session()).header(HEADER, "1"))
+                    .session(record.session()).header(HEADER, "1").contentType("application/json").content(v1))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_JOB_EXPIRED")));
             assertThat(oldEntered.await(20, TimeUnit.SECONDS)).isTrue();
             String oldToken = token(record);
             assertThat(oldToken).isNotBlank();
-            mvc.perform(post(record.path() + "/analyses").session(record.session()).header(HEADER, "1"))
+            mvc.perform(post(record.path() + "/analyses").session(record.session()).header(HEADER, "1")
+                            .contentType("application/json").content(v1))
                     .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PROCESSING"));
             assertThat(token(record)).isEqualTo(oldToken);
             mvc.perform(delete(record.path()).session(record.session()).header(HEADER, "1"))
@@ -160,7 +162,7 @@ class RecordJobLeaseMySqlTest {
             mvc.perform(get(record.path()).session(record.session())).andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.result").isEmpty());
             var next = pool.submit(() -> mvc.perform(post(record.path() + "/analyses")
-                    .session(record.session()).header(HEADER, "1"))
+                    .session(record.session()).header(HEADER, "1").contentType("application/json").content(v1))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED")));
             assertThat(nextEntered.await(20, TimeUnit.SECONDS)).isTrue();
             String nextToken = token(record);
@@ -181,7 +183,8 @@ class RecordJobLeaseMySqlTest {
         }
 
         assertThat(token(record)).isNull();
-        mvc.perform(post(record.path() + "/analyses").session(record.session()).header(HEADER, "1"))
+        mvc.perform(post(record.path() + "/analyses").session(record.session()).header(HEADER, "1")
+                        .contentType("application/json").content("{\"versionNo\":1}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
         mvc.perform(get(record.path()).session(record.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.summary").value("새로 검증한 접수"));

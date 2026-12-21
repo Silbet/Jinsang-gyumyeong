@@ -13,6 +13,7 @@ const errors = {
   ANALYSIS_NOT_CONFIGURED: '검토한 대본을 저장했어요. 서버에 판정 모델을 설정한 뒤 다시 분석해 주세요.',
   INVALID_ANALYSIS: '응답 형식이나 발언 근거를 확인할 수 없어 결과를 저장하지 않았어요. 다시 분석해 주세요.',
   ANALYSIS_JOB_EXPIRED: '분석이 중단됐어요. 검토한 대본으로 다시 시도해 주세요.',
+  ANALYSIS_VERSION_MISMATCH: '최신 대본을 다시 확인해 주세요.',
   ANALYSIS_TIMEOUT: '분석 시간이 초과됐어요. 검토한 대본으로 다시 시도해 주세요.',
   ANALYSIS_UNAVAILABLE: '판정 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.',
   ANALYSIS_FAILED: '결과를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',

@@ -70,7 +70,7 @@ async function perform(label, work) {
     if (err.status === 401) return emit('expired')
     error.value = message(err)
     reloadSuggested.value = ['SUPPLEMENT_VERSION_MISMATCH', 'SUPPLEMENT_CONFLICT',
-      'SUPPLEMENT_LIMIT_REACHED', 'SUPPLEMENT_NOT_ALLOWED'].includes(err.code)
+      'SUPPLEMENT_LIMIT_REACHED', 'SUPPLEMENT_NOT_ALLOWED', 'ANALYSIS_VERSION_MISMATCH'].includes(err.code)
     if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
       // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
       try { await refresh() } catch (again) {
@@ -132,9 +132,10 @@ function open(recordId, start = false) {
   focusPanel()
 }
 
-async function analyse() {
+async function analyse(versionNo) {
+  if (!validId(versionNo)) throw new Error('Invalid version')
   waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
-  await api(path.value + '/analyses', { method: 'POST', timeout: 75000 })
+  await api(path.value + '/analyses', { method: 'POST', body: { versionNo }, timeout: 75000 })
   await refresh()
   focusPanel()
 }
@@ -142,18 +143,22 @@ async function analyse() {
 function confirmReview(body) {
   perform('검토한 대본을 저장하고 있어요', async () => {
     const response = await api(path.value + '/transcript/review', { method: 'PUT', body })
-    if (response.recordId !== id.value || response.maskState !== 'REVIEWED') throw new Error('Not reviewed')
+    if (response.recordId !== id.value || response.maskState !== 'REVIEWED' || !validId(response.versionNo)) {
+      throw new Error('Not reviewed')
+    }
     draft.value = null
-    await analyse()
+    await analyse(response.versionNo)
   })
 }
 
 function submitSupplement({ body, key }) {
   perform('보완한 대본을 저장하고 있어요', async () => {
     const response = await api(path.value + '/supplements', { method: 'POST', body, key })
-    if (response.recordId !== id.value || response.maskState !== 'REVIEWED') throw new Error('Not reviewed')
+    if (response.recordId !== id.value || response.maskState !== 'REVIEWED' || !validId(response.versionNo)) {
+      throw new Error('Not reviewed')
+    }
     supplementing.value = false
-    if (response.sessionStatus === 'PENDING_REVIEW') await analyse()
+    if (response.sessionStatus === 'PENDING_REVIEW') await analyse(response.versionNo)
     else {
       await refresh()
       focusPanel()
@@ -242,7 +247,7 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
         </details>
         <template v-if="!waiting && !removal && !supplementDraft">
           <button v-if="working" class="secondary wide" @click="perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
-          <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', analyse)">검토한 대본으로 분석하기</button>
+          <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', () => analyse(detail.transcript.version))">검토한 대본으로 분석하기</button>
           <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
             @click="perform('녹음을 대본으로 바꾸고 있어요', transcribe)">대본 변환 재시도</button>
           <div v-if="!working && !draft" class="actions">

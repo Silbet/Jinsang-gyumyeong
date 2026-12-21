@@ -150,10 +150,12 @@ class RecordingMySqlTest {
         });
         var worker = Executors.newSingleThreadExecutor();
         try {
-            var first = worker.submit(() -> mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+            var first = worker.submit(() -> mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                            .contentType("application/json").content(analysisBody(1)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO")));
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                            .contentType("application/json").content(analysisBody(1)))
                     .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PROCESSING"));
             for (String target : List.of(path, path + "/audio")) {
                 mvc.perform(delete(target).session(owner).header(HEADER, "1"))
@@ -185,10 +187,12 @@ class RecordingMySqlTest {
         when(judgments.evaluate(any())).thenReturn(
                 new Judgment("READY", List.of(), "근거 없음", "가상", "가상", "가상", null, null),
                 new Judgment("NEEDS_INFO", null, null, null, null, null, "앞부분 누락", List.of("어떤 절차였나요?")));
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")).andExpect(status().isBadGateway());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(analysisBody(1))).andExpect(status().isBadGateway());
         mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("FAILED"))
                 .andExpect(jsonPath("$.result").isEmpty()).andExpect(jsonPath("$.hasAudio").value(true));
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")).andExpect(status().isOk());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(analysisBody(1))).andExpect(status().isOk());
         mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("NEEDS_INFO"))
                 .andExpect(jsonPath("$.result").isEmpty()).andExpect(jsonPath("$.missing.reason").value("앞부분 누락"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?", Integer.class, id))
@@ -254,7 +258,8 @@ class RecordingMySqlTest {
         mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.status").value("PENDING_REVIEW"))
                 .andExpect(jsonPath("$.transcript").isEmpty());
         mvc.perform(delete(path + "/audio").session(owner).header(HEADER, "1")).andExpect(status().isConflict());
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(1)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REVIEW_REQUIRED"));
         org.mockito.Mockito.verifyNoInteractions(judgments);
         for (int i = 0; i < 2; i++) {
@@ -274,9 +279,11 @@ class RecordingMySqlTest {
                     null, List.of(line.id()), "통상적인 절차", null, null)).toList();
             return new Judgment("READY", findings, "접수 확인", "수고했어요.", "확인하기", "확인했어요.", null, null);
         });
-        mvc.perform(post(path + "/analyses").session(other).header(HEADER, "1")).andExpect(status().isNotFound());
+        mvc.perform(post(path + "/analyses").session(other).header(HEADER, "1")
+                .contentType("application/json").content(analysisBody(1))).andExpect(status().isNotFound());
         for (int i = 0; i < 2; i++) {
-            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                            .contentType("application/json").content(analysisBody(1)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
         }
         verify(judgments).evaluate(any());
@@ -320,7 +327,8 @@ class RecordingMySqlTest {
                 .thenReturn(new Judgment("NEEDS_INFO", null, null, null, null, null, "3차 맥락 부족", List.of("질문 3")));
 
         // 1차 분석 유보 -> 남은 보완 2회
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(1)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
         mvc.perform(get(path).session(owner))
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
@@ -333,9 +341,16 @@ class RecordingMySqlTest {
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
                         .header("Idempotency-Key", sup1Key).contentType("application/json").content(sup1))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        // 뒤처진 v1 분석 요청은 외부 호출 없이 409 거절
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(1)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_VERSION_MISMATCH"));
+        verify(judgments, org.mockito.Mockito.times(1)).evaluate(any());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(2)))
                 .andExpect(status().isGatewayTimeout());
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(2)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
         mvc.perform(get(path).session(owner))
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
@@ -364,7 +379,11 @@ class RecordingMySqlTest {
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
                         .header("Idempotency-Key", sup2Key).contentType("application/json").content(sup2))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(3));
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(2)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_VERSION_MISMATCH"));
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(3)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIMIT_REACHED"));
         mvc.perform(get(path).session(owner))
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
@@ -413,7 +432,8 @@ class RecordingMySqlTest {
                             "영수증 확인 후 도와드릴게요.", null, null);
                 });
 
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(1)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
 
         String supplementWithManual = """
@@ -428,8 +448,15 @@ class RecordingMySqlTest {
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType("application/json").content(supplementWithManual))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.versionNo").value(2));
-        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1"))
+        // 뒤처진 화면의 v1 분석 요청은 외부 판정 호출 없이 409 거절, 최신 v2 요청만 정상 분석
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(1)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_VERSION_MISMATCH"));
+        verify(judgments, org.mockito.Mockito.times(1)).evaluate(any());
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                        .contentType("application/json").content(analysisBody(2)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        verify(judgments, org.mockito.Mockito.times(2)).evaluate(any());
 
         mvc.perform(get(path).session(owner))
                 .andExpect(status().isOk())
@@ -450,5 +477,9 @@ class RecordingMySqlTest {
                         .content(supplementWithManual.replace("\"baseVersion\":1,", "\"baseVersion\":2,")))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUPPLEMENT_NOT_ALLOWED"));
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    private static String analysisBody(int versionNo) {
+        return "{\"versionNo\":" + versionNo + "}";
     }
 }

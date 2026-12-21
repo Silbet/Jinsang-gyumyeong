@@ -678,17 +678,89 @@ class TranscriptApiH2Test {
         }).thenReturn(deferred);
 
         String path = "/api/v1/records/" + recordId + "/analyses";
-        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+        String v1 = "{\"versionNo\":1}";
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content(v1))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_JOB_EXPIRED"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?",
                 Integer.class, recordId)).isZero();
-        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content(v1))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
-        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content(v1))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_result WHERE session_id=?",
                 Integer.class, recordId)).isEqualTo(1);
         verify(judgments, times(2)).evaluate(any());
+    }
+
+    @Test
+    void rejectsStaleOrInvalidAnalysisVersionWithoutCallingProviderAndAllowsCurrentVersion() throws Exception {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS analysis_result (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY, session_id BIGINT NOT NULL, revision_id BIGINT NOT NULL,
+                    attempt_no INT NOT NULL, request_key VARCHAR(64), request_fingerprint CHAR(64),
+                    status VARCHAR(16), disposition VARCHAR(16), missing_context_json TEXT,
+                    prompt_version VARCHAR(32), UNIQUE (session_id, attempt_no))
+                """);
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "PENDING_REVIEW", 2);
+        jdbc.update("""
+                INSERT INTO transcript_revision
+                    (session_id,version_no,user_speaker,employee_speaker,mask_state,confirmed_at,created_at)
+                VALUES (?,1,'A','A','REVIEWED',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+                       (?,2,'A','A','REVIEWED',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))
+                """, recordId, recordId);
+        long rev2 = jdbc.queryForObject(
+                "SELECT id FROM transcript_revision WHERE session_id=? AND version_no=2", Long.class, recordId);
+        jdbc.update("""
+                INSERT INTO utterance (revision_id,seq_no,speaker,redacted_text,origin,review_status,mask_mode)
+                VALUES (?,1,'A','보완된 직원 발언','CORRECTED','CONFIRMED','MANUAL'),
+                       (?,2,'B','보완된 고객 발언','STT','CONFIRMED','NONE')
+                """, rev2, rev2);
+
+        String path = "/api/v1/records/" + recordId + "/analyses";
+        // 출처·인증·ID 검증이 본문 파싱보다 먼저 실행됨
+        mockMvc.perform(post(path).session(owner.session()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("REQUEST_ORIGIN_REJECTED"));
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        mockMvc.perform(post("/api/v1/records/01/analyses").header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_RECORD_ID"));
+
+        // 버전 누락·타입 불일치·범위 초과 거절 (외부 호출 0회)
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        for (String badBody : List.of("{}", "{\"versionNo\":\"2\"}", "{\"versionNo\":0}", "{\"versionNo\":4}",
+                "{\"versionNo\":2,\"extra\":true}")) {
+            mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                            .contentType(MediaType.APPLICATION_JSON).content(badBody))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+
+        // 뒤처진 화면의 v1 분석 요청은 외부 호출 0회로 거절
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"versionNo\":1}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_VERSION_MISMATCH"));
+        verifyNoInteractions(judgments);
+
+        // 최신 v2 요청은 정상 분석
+        when(judgments.evaluate(any())).thenAnswer(invocation -> {
+            JudgmentClient.Conversation input = invocation.getArgument(0);
+            assertThat(input.version()).isEqualTo(2);
+            return new Judgment("NEEDS_INFO", null, null, null, null, null, "맥락 부족", List.of("추가 확인 질문"));
+        });
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"versionNo\":2}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        verify(judgments, times(1)).evaluate(any());
+
+        // v2 분석 완료 뒤에도 뒤처진 v1 요청은 여전히 409 거절, 외부 호출 증가 없음
+        mockMvc.perform(post(path).header("X-Jinsang-Request", "1").session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"versionNo\":1}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_VERSION_MISMATCH"));
+        verify(judgments, times(1)).evaluate(any());
     }
 
     @Test

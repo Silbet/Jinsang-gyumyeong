@@ -141,12 +141,16 @@ test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 
   assert.equal(message({ code: 'SUPPLEMENT_NOT_ALLOWED' }), '판단 유보 상태에서만 보완할 수 있어요.')
   assert.equal(message({ code: 'SUPPLEMENT_VERSION_MISMATCH' }), '이미 더 최신 대본이 있어요. 최신 기록을 다시 열어 확인해 주세요.')
   assert.equal(message({ code: 'SUPPLEMENT_CONFLICT' }), '같은 보완 요청으로 다른 내용이 전송됐어요. 최신 기록을 다시 열어 확인해 주세요.')
+  assert.equal(message({ code: 'ANALYSIS_VERSION_MISMATCH' }), '최신 대본을 다시 확인해 주세요.')
   assert.equal(message({ code: 'INVALID_RECORD_ID' }), '올바른 기록 번호가 아니에요.')
   assert.equal(message({ code: 'INVALID_CURSOR' }), '목록 위치가 올바르지 않아요. 다시 불러와 주세요.')
 
   const requests = []
   const api = recordApi(9, new AbortController().signal, async (path, req) => {
     requests.push({ path, req })
+    if (path.endsWith('/analyses')) {
+      return Response.json({ recordId: 42, status: 'COMPLETED' }, { status: 200 })
+    }
     return Response.json({ recordId: 42, versionNo: 2, maskState: 'REVIEWED', sessionStatus: 'PENDING_REVIEW' }, { status: 201 })
   })
   const key = crypto.randomUUID()
@@ -157,4 +161,11 @@ test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 
   assert.equal(requests[0].req.headers['X-Jinsang-Member'], '9')
   assert.equal(requests[0].req.headers['Idempotency-Key'], key)
   assert.equal(JSON.parse(requests[0].req.body).baseVersion, 1)
+
+  const analysed = await api('/42/analyses', { method: 'POST', body: { versionNo: res.versionNo } })
+  assert.equal(analysed.status, 'COMPLETED')
+  assert.equal(requests[1].path, '/api/v1/records/42/analyses')
+  assert.equal(requests[1].req.headers['X-Jinsang-Request'], '1')
+  assert.equal(requests[1].req.headers['Content-Type'], 'application/json')
+  assert.deepEqual(JSON.parse(requests[1].req.body), { versionNo: 2 })
 })
