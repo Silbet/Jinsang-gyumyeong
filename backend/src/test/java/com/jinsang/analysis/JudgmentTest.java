@@ -1,0 +1,75 @@
+package com.jinsang.analysis;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.jinsang.analysis.Judgment.Finding;
+import com.jinsang.analysis.Judgment.Level;
+import com.jinsang.analysis.JudgmentClient.Conversation;
+import com.jinsang.analysis.JudgmentClient.Line;
+import com.jinsang.recording.RecordFailure;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class JudgmentTest {
+    private final Conversation input = new Conversation(1, "EMPLOYEE", null,
+            List.of(new Line(11, "EMPLOYEE", "안내", "STT"), new Line(12, "CUSTOMER", "문의", "CORRECTED")));
+
+    @Test
+    void computesAllSixteenPairsWithoutAveraging() {
+        for (var employee : Level.values()) {
+            for (var customer : Level.values()) {
+                boolean staff = employee == Level.CAUTION || employee == Level.SEVERE;
+                boolean guest = customer == Level.CAUTION || customer == Level.SEVERE;
+                String expected = staff && guest ? "BOTH" : staff ? "EMPLOYEE" : guest ? "CUSTOMER" : "NEITHER";
+                assertThat(Judgment.verdict(employee, customer)).isEqualTo(expected);
+            }
+        }
+    }
+
+    @Test
+    void rejectsOtherSpeakerUnknownTurnOrMissingAdvice() {
+        var normal = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "절차 안내", null, null);
+        for (long invalid : List.of(11L, 999L)) {
+            var wrong = new Finding("CUSTOMER", Level.MILD, "폭언·모욕", List.of(invalid), "가상", "가상", "가상");
+            assertThatThrownBy(() -> ready(normal, wrong).validate(input)).isInstanceOf(RecordFailure.class);
+        }
+        var incomplete = new Finding("CUSTOMER", Level.MILD, "폭언·모욕", List.of(12L), "가상", "가상", null);
+        assertThatThrownBy(() -> ready(normal, incomplete).validate(input)).isInstanceOf(RecordFailure.class);
+    }
+
+    @Test
+    void acceptsSeveralNormalFindingsButRejectsContradictoryLevelsForTheSameSide() {
+        var dialogue = new Conversation(1, "EMPLOYEE", null, List.of(input.turns().get(0), input.turns().get(1),
+                new Line(13, "EMPLOYEE", "확인", "STT")));
+        var first = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "안내", null, null);
+        var second = new Finding("CUSTOMER", Level.NONE, null, List.of(12L), "문의", null, null);
+        var last = new Finding("EMPLOYEE", Level.NONE, null, List.of(13L), "확인", null, null);
+        var normal = ready(first, second, last);
+        normal.validate(dialogue);
+        assertThat(Judgment.verdict(normal.level("EMPLOYEE"), normal.level("CUSTOMER"))).isEqualTo("NEITHER");
+        var mixed = new Finding("EMPLOYEE", Level.MILD, "폭언·모욕", List.of(13L), "가상", "가상", "가상");
+        assertThatThrownBy(() -> ready(first, second, mixed).validate(dialogue)).isInstanceOf(RecordFailure.class);
+    }
+
+    @Test
+    void preservesHighestLevelOnEachSide() {
+        var a = new Finding("EMPLOYEE", Level.SEVERE, "신체 위협·폭력", List.of(11L), "가상", "가상", "가상");
+        var b = new Finding("EMPLOYEE", Level.MILD, "폭언·모욕", List.of(11L), "가상", "가상", "가상");
+        var c = new Finding("CUSTOMER", Level.CAUTION, "보상·특혜 압박", List.of(12L), "가상", "가상", "가상");
+        var result = ready(a, b, c);
+        result.validate(input);
+        assertThat(result.level("EMPLOYEE")).isEqualTo(Level.SEVERE);
+        assertThat(result.level("CUSTOMER")).isEqualTo(Level.CAUTION);
+    }
+
+    @Test
+    void missingConfigurationDoesNotInventResults() {
+        assertThatThrownBy(() -> new ChatJudgmentClient("", "", "").evaluate(input))
+                .isInstanceOf(RecordFailure.class).hasMessage("ANALYSIS_NOT_CONFIGURED");
+    }
+
+    private Judgment ready(Finding... findings) {
+        return new Judgment("READY", List.of(findings), "요약", "공감", "조언", "예시", null, null);
+    }
+}

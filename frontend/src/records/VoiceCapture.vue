@@ -1,0 +1,205 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import {
+  acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
+  watchCaptureVisibility,
+} from './capture.js'
+import { message, uploadRecording } from './api.js'
+
+const props = defineProps({ api: { type: Function, required: true } })
+const emit = defineEmits(['stored', 'expired', 'active'])
+const phase = ref('idle')
+const error = ref('')
+const elapsed = ref(0)
+const timedOut = ref(false)
+const discard = ref(false)
+const consent = ref(false)
+const sent = ref(false)
+const draft = shallowRef(null)
+const playback = ref('')
+const tooLarge = computed(() => (draft.value?.audio?.size ?? 0) > maxUploadBytes)
+let revision = 0
+let recorder, stream, timer, unsubscribe
+
+function release() {
+  clearInterval(timer)
+  releaseAudio(recorder, stream)
+  recorder = stream = null
+}
+
+function reset(reason = '') {
+  revision++
+  release()
+  if (playback.value) URL.revokeObjectURL(playback.value)
+  draft.value = null
+  playback.value = ''
+  phase.value = 'idle'
+  error.value = reason
+  elapsed.value = 0
+  timedOut.value = discard.value = consent.value = sent.value = false
+  emit('active', false)
+}
+
+function finish(expired = false) {
+  if (phase.value !== 'recording') return
+  timedOut.value = expired === true
+  discard.value = false
+  phase.value = 'finishing'
+  clearInterval(timer)
+  try { recorder.stop() } catch { reset('마이크가 중단되어 녹음을 마치지 못했어요.') }
+}
+
+async function start() {
+  if (phase.value !== 'idle' || document.hidden) return
+  if (!globalThis.isSecureContext) return reset('휴대폰에서 마이크를 쓰려면 신뢰할 수 있는 HTTPS 주소로 열어 주세요.')
+  if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder || !crypto.randomUUID) {
+    return reset('이 브라우저에서는 녹음할 수 없어요. 최신 Safari나 Chrome에서 열어 주세요.')
+  }
+  const current = ++revision
+  error.value = ''
+  phase.value = 'requesting'
+  emit('active', true)
+  try {
+    const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (!acceptCaptureStream(media, current === revision && !document.hidden)) {
+      if (current === revision) reset()
+      return
+    }
+    stream = media
+    recorder = makeRecorder(stream)
+    const parts = []
+    const recordedAt = new Date().toISOString()
+    const started = performance.now()
+    const interrupted = () => {
+      if (current === revision) reset('녹음이 중단됐어요. 전송된 내용은 없어요.')
+    }
+    stream.getAudioTracks().forEach(track => track.addEventListener('ended', interrupted, { once: true }))
+    recorder.ondataavailable = event => {
+      if (current === revision && event.data.size) parts.push(event.data)
+    }
+    recorder.onerror = interrupted
+    recorder.onstop = () => {
+      if (current !== revision) return
+      if (phase.value !== 'finishing') return interrupted()
+      try {
+        elapsed.value = Math.min(limit, performance.now() - started)
+        draft.value = captureFrom(parts, recorder.mimeType, recordedAt)
+        playback.value = URL.createObjectURL(draft.value.audio)
+        phase.value = 'consent'
+        revision++
+        release()
+      } catch {
+        reset('녹음된 소리를 읽을 수 없어요. 다른 브라우저에서 다시 시도해 주세요.')
+      }
+    }
+    recorder.start(1000)
+    phase.value = 'recording'
+    timer = setInterval(() => {
+      elapsed.value = performance.now() - started
+      if (elapsed.value >= limit) finish(true)
+    }, 200)
+  } catch (err) {
+    if (revision === current) reset(err.name === 'NotAllowedError'
+      ? '마이크 접근을 허용한 뒤 다시 눌러 주세요.' : '마이크를 열지 못했어요. 기기 설정을 확인해 주세요.')
+  }
+}
+
+async function send() {
+  if (phase.value !== 'consent' || !consent.value || !draft.value || discard.value || tooLarge.value) return
+  const current = revision
+  phase.value = 'uploading'
+  sent.value = true
+  error.value = ''
+  try {
+    const receipt = await uploadRecording(props.api, draft.value, consent.value)
+    if (current === revision) emit('stored', receipt)
+  } catch (err) {
+    if (current !== revision) return
+    if (err.status === 401) {
+      // 세션이 바뀌었을 때는 이전 녹음을 다른 회원에게 다시 보내지 않는다.
+      phase.value = 'expired'
+      return
+    }
+    phase.value = err.code === 'UPLOAD_RETIRED' ? 'retired' : 'consent'
+    error.value = message(err)
+  }
+}
+
+onMounted(() => {
+  unsubscribe = watchCaptureVisibility(document, window, () => {
+    if (['recording', 'requesting'].includes(phase.value)) reset('화면을 벗어나 녹음을 중단했어요. 전송된 내용은 없어요.')
+  })
+})
+onBeforeUnmount(() => { unsubscribe?.(); reset() })
+</script>
+
+<template>
+  <div class="capture">
+    <div v-if="phase === 'idle'" class="rec-intro">
+      <div class="rec-copy">
+        <span class="marker">새 녹음</span>
+        <h1>대화를 차분히<br>돌아볼까요?</h1>
+        <p>녹음을 마친 뒤 전송 여부를 정할 수 있어요.<br>화면을 열어 둔 채 최대 10분간 녹음해 주세요.</p>
+      </div>
+      <button class="mic" @click="start">
+        <svg width="42" height="48" viewBox="0 0 40 46" fill="none" aria-hidden="true">
+          <rect x="13" y="3" width="14" height="25" rx="7" fill="currentColor" />
+          <path d="M7 20a13 13 0 0 0 26 0M20 34v8m-6 0h12" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+        </svg>
+        녹음 시작
+      </button>
+    </div>
+    <div v-else-if="phase === 'requesting'" class="centered">
+      <h1>마이크 권한을 확인하고 있어요</h1>
+      <button class="secondary" @click="reset()">취소</button>
+    </div>
+    <div v-else-if="phase === 'recording' || phase === 'finishing'" class="centered">
+      <strong class="live" role="status">{{ phase === 'recording' ? '녹음 중' : '녹음을 마치고 있어요' }}</strong>
+      <div class="time" role="timer">{{ clock(elapsed) }}</div>
+      <progress :value="elapsed" :max="limit" aria-label="녹음 경과 시간" />
+      <div v-if="!discard && phase === 'recording'" class="actions">
+        <button class="secondary" @click="discard = true">녹음 취소</button>
+        <button @click="finish(false)">녹음 완료</button>
+      </div>
+    </div>
+    <div v-else>
+      <span class="marker">01 &nbsp; 전송 확인</span>
+      <h1 v-if="phase === 'expired'">로그인 상태가 바뀌었어요</h1>
+      <h1 v-else>{{ phase === 'uploading' ? '녹음을 전송하고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}</h1>
+      <p>{{ clock(elapsed) }}<template v-if="draft"> · {{ formatBytes(draft.audio.size) }}</template> · 이 기기에서 녹음한 원본</p>
+      <p v-if="timedOut && phase === 'consent'" role="status">최대 10분에 도달해 녹음을 마쳤어요. 전송 여부를 직접 선택해 주세요.</p>
+      <audio controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
+      <div v-if="phase === 'expired'">
+        <p role="alert">전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.</p>
+        <div class="actions">
+          <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
+          <button class="secondary" @click="emit('expired')">임시본 닫고 로그인</button>
+        </div>
+      </div>
+      <div v-else-if="phase === 'retired' && !discard" class="actions">
+        <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
+        <button class="text-action" @click="discard = true">기기 임시본 닫기</button>
+      </div>
+      <div v-else-if="phase === 'consent' && !discard">
+        <p v-if="tooLarge" class="rec-alert" role="alert">25MB를 넘어 서버로 전송할 수 없어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.</p>
+        <p>전송하면 진상규명에 원본을 비공개로 보관하고 AssemblyAI에서 대본을 만들어요. 변환 후 외부 자료 삭제를 요청해요.</p>
+        <p>원본 음성은 가려지지 않아요. 대본을 검토하기 전에는 기록 전체를, 검토한 뒤에는 녹음만 따로 삭제할 수 있어요.</p>
+        <label class="check"><input type="checkbox" v-model="consent" :disabled="tooLarge"> 원본 보관과 AssemblyAI 음성 전송에 동의해요.</label>
+        <button class="wide" :disabled="!consent || tooLarge" @click="send">{{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}</button>
+        <div class="actions">
+          <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
+          <button class="text-action" @click="discard = true">{{ sent ? '기기 임시본 닫기' : '녹음 폐기' }}</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="discard" role="group" aria-label="폐기 확인" class="prompt">
+      <strong>녹음을 폐기할까요?</strong>
+      <p v-if="sent">기기에 남은 임시본만 지워요. 서버 접수 여부는 내 기록에서 확인해 주세요.</p>
+      <div class="actions">
+        <button class="secondary" @click="discard = false">{{ phase === 'recording' ? '계속 녹음' : '돌아가기' }}</button>
+        <button class="danger" @click="reset()">폐기하기</button>
+      </div>
+    </div>
+    <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
+  </div>
+</template>

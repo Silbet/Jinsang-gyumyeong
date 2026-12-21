@@ -38,6 +38,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Download verified Maven distribution
+        run: ./mvnw --version || (sleep 5 && ./mvnw --version) || (sleep 15 && ./mvnw --version)
       - name: Run startup safety and H2 tests
         run: ./mvnw -B clean verify
 
@@ -92,12 +94,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Download verified Maven distribution
+        run: ./mvnw --version || (sleep 5 && ./mvnw --version) || (sleep 15 && ./mvnw --version)
       - name: Run dedicated MySQL suite
         env:
           JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
           JG_MYSQL_IT_USER: jinsang_ci
           JG_MYSQL_IT_PASSWORD: jinsang_ci_password
-        run: ./mvnw -B -Dtest=HistorySearchMySqlTest,AuthMySqlTest,RecordDetailMySqlTest,TranscriptMySqlTest clean verify
+        run: ./mvnw -B -Dtest=HistorySearchMySqlTest,AuthMySqlTest,RecordDetailMySqlTest,TranscriptMySqlTest,RecordingMySqlTest,RecordJobLeaseMySqlTest clean verify
       - name: Require all MySQL cases to execute
         run: |
           python3 - <<'PY'
@@ -109,6 +113,8 @@ jobs:
               "com.jinsang.auth.AuthMySqlTest": 7,
               "com.jinsang.history.RecordDetailMySqlTest": 1,
               "com.jinsang.transcript.TranscriptMySqlTest": 1,
+              "com.jinsang.recording.RecordingMySqlTest": 7,
+              "com.jinsang.recording.RecordJobLeaseMySqlTest": 3,
           }
           for name, minimum in suites.items():
               suite = ET.parse(Path(f"target/surefire-reports/TEST-{name}.xml")).getroot()
@@ -117,3 +123,94 @@ jobs:
                   raise SystemExit(f"{name} was not executed successfully: {counts}")
               print(f"{name}: {counts['tests']} executed, no skips or failures")
           PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Prepare mobile browser test with a disposable loopback certificate
+        run: |
+          npm ci --prefix ../frontend
+          npm run build --prefix ../frontend
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --ignore-scripts playwright-core@1.62.1
+          mkdir -m 700 "$RUNNER_TEMP/tls"
+          cd "$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout test.key -out test.crt
+          keytool -importcert -noprompt -alias loopback -file test.crt -keystore trust.p12 -storepass changeit
+      - name: Verify mobile Vue to Spring and MySQL over HTTPS with synthetic audio
+        env:
+          JG_MYSQL_IT_PORT: ${{ job.services.mysql.ports['3306'] }}
+          JG_MYSQL_IT_USER: jinsang_ci
+          JG_MYSQL_IT_PASSWORD: jinsang_ci_password
+          JG_BROWSER_IT: 'true'
+        run: |
+          if ! fc-list :lang=ko | grep -q .; then
+            mkdir -p "$HOME/.local/share/fonts"
+            (cd "$RUNNER_TEMP" && apt-get download fonts-noto-cjk && dpkg-deb -x fonts-noto-cjk*.deb fonts \
+              && cp fonts/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc "$HOME/.local/share/fonts/") || echo "Use runner fonts"
+          fi
+          export JG_QA_SCREENS="$RUNNER_TEMP/screens"
+          export JG_TEST_TLS="$RUNNER_TEMP/tls"
+          export JG_CHROME="$(command -v google-chrome)"
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          ./mvnw -o -B -Dtest=MobileFlowMySqlTest -Djavax.net.ssl.trustStore="$JG_TEST_TLS/trust.p12" \
+            -Djavax.net.ssl.trustStorePassword=changeit test
+          grep -q 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0' \
+            target/surefire-reports/com.jinsang.recording.MobileFlowMySqlTest.txt
+      - name: Save synthetic mobile screens
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mobile-screens
+          path: ${{ runner.temp }}/screens/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Start the ordinary local application and check Vite, Spring and Compose
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test ! -e .env
+          node scripts/init.mjs
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 240 db
+          (cd backend && exec java -jar target/jinsang-api-0.0.1-SNAPSHOT.jar) > "$RUNNER_TEMP/server.log" 2>&1 &
+          api_pid=$!
+          (cd frontend && exec node node_modules/vite/bin/vite.js) > "$RUNNER_TEMP/vite.log" 2>&1 &
+          vue_pid=$!
+          trap 'kill "$api_pid" "$vue_pid" 2>/dev/null || true; docker compose stop db' EXIT
+          for attempt in {1..60}; do
+            if curl --fail --silent -o /dev/null http://127.0.0.1:5173/api/v1/health; then break; fi
+            if ! kill -0 "$api_pid" || ! kill -0 "$vue_pid"; then
+              grep -E '^(Caused by:|Description:|Action:)' "$RUNNER_TEMP/server.log" | tail -6
+              exit 1
+            fi
+            sleep 1
+          done
+          node scripts/smoke.mjs
+      - name: Verify the phone launcher on the runner's private Docker bridge
+        working-directory: .
+        run: |
+          set -euo pipefail
+          docker compose up -d --wait --wait-timeout 240 db
+          trap 'docker compose stop db' EXIT
+          ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q db)")"
+          tls="$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=development' -addext "subjectAltName=IP:$ip" \
+            -keyout "$tls/phone.key" -out "$tls/phone.crt"
+          node scripts/phone.mjs "$ip" "$tls/phone.crt" "$tls/phone.key" --check
+          setsid node scripts/phone.mjs "$ip" "$tls/phone.crt" "$tls/phone.key" > "$RUNNER_TEMP/phone.log" 2>&1 &
+          phone_pid=$!
+          trap 'kill -- "-$phone_pid" 2>/dev/null || true; docker compose stop db' EXIT
+          origin="https://$ip:8443"
+          read_page() {
+            curl --noproxy '*' --max-time 5 --cacert "$tls/phone.crt" --silent --fail "$origin$1"
+          }
+          for attempt in {1..180}; do
+            if read_page /api/v1/health | grep -q '"database":"UP"'; then
+              read_page / | grep -q '<div id="app">'
+              echo 'OK  Phone launcher, trusted IP certificate, Vue and MySQL'
+              exit 0
+            fi
+            if ! kill -0 "$phone_pid"; then break; fi
+            sleep 1
+          done
+          grep -E '^(Caused by:|Description:|Action:|\[ERROR\]|npm error)' "$RUNNER_TEMP/phone.log" | tail -10
+          exit 1

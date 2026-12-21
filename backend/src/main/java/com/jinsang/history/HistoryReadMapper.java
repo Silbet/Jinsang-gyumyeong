@@ -10,6 +10,12 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface HistoryReadMapper {
+    @org.apache.ibatis.annotations.Select("""
+            SELECT saved_at FROM analysis_session WHERE id=#{id} AND owner_id=#{ownerId}
+              AND status NOT IN ('RECEIVING', 'DELETING')
+            """)
+    LocalDateTime findBoundary(@Param("ownerId") long ownerId, @Param("id") long id);
+
     List<Item> search(
             @Param("ownerId") long ownerId,
             @Param("from") LocalDateTime from,
