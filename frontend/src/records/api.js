@@ -19,6 +19,10 @@ const errors = {
   BOTH_SPEAKERS_REQUIRED: '화자 A와 B의 발언을 모두 확인해 주세요.',
   RECORD_NOT_FOUND: '이 기록을 찾을 수 없어요.',
   TRANSCRIPT_LOCKED: '이미 확정한 대본이에요. 내 기록에서 다시 열어 주세요.',
+  SUPPLEMENT_LIMIT_REACHED: '보완 재분석 가능 횟수(2회)를 모두 사용했어요.',
+  SUPPLEMENT_NOT_ALLOWED: '판단 유보 상태에서만 보완할 수 있어요.',
+  INVALID_RECORD_ID: '올바른 기록 번호가 아니에요.',
+  INVALID_CURSOR: '목록 위치가 올바르지 않아요. 다시 불러와 주세요.',
   REVIEW_TOO_LONG: '발언은 300개, 전체 내용은 3만 자까지 검토할 수 있어요.',
   REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
 }

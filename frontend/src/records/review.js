@@ -1,14 +1,34 @@
 export function draftTurns(utterances) {
-  return utterances.map(({ id, speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
-    id, speaker: speaker === 'UNKNOWN' ? '' : speaker, redactedText, origin, maskMode, startMs, endMs, confidence,
+  return utterances.map(({ id, turnId, speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
+    id: id ?? turnId ?? crypto.randomUUID(),
+    speaker: speaker === 'UNKNOWN' ? '' : speaker,
+    redactedText,
+    origin,
+    maskMode,
+    startMs: startMs ?? null,
+    endMs: endMs ?? null,
+    confidence: confidence ?? null,
   }))
+}
+
+export function createManualTurn(speaker = '') {
+  return {
+    id: crypto.randomUUID(),
+    speaker,
+    redactedText: '',
+    origin: 'MANUAL',
+    maskMode: 'NONE',
+    startMs: null,
+    endMs: null,
+    confidence: null,
+  }
 }
 
 export function redact(turn, start, end) {
   if (start == null || end <= start) return false
   turn.redactedText = turn.redactedText.slice(0, start) + '[가림]' + turn.redactedText.slice(end)
   turn.maskMode = 'MANUAL'
-  turn.origin = 'CORRECTED'
+  if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
   return true
 }
 
@@ -18,7 +38,8 @@ export function splitAt(turns, index, position) {
   const right = line.redactedText.slice(position).trim()
   if (!left || !right) return false
   // 분할 지점의 발화 시각을 추정하지 않는다.
-  Object.assign(line, { redactedText: left, origin: 'CORRECTED', startMs: null, endMs: null, confidence: null })
+  const nextOrigin = line.origin === 'MANUAL' ? 'MANUAL' : 'CORRECTED'
+  Object.assign(line, { redactedText: left, origin: nextOrigin, startMs: null, endMs: null, confidence: null })
   turns.splice(index + 1, 0, { ...line, id: crypto.randomUUID(), redactedText: right })
   return true
 }
@@ -28,9 +49,11 @@ export function mergeNext(turns, index) {
   if (!next || line.speaker !== next.speaker || !line.speaker) return false
   const text = (line.redactedText + ' ' + next.redactedText).trim()
   if (text.length > 2000) return false
-  const timed = line.startMs != null && next.endMs != null && next.endMs >= line.startMs
+  const manual = line.origin === 'MANUAL' && next.origin === 'MANUAL'
+  const timed = !manual && line.startMs != null && next.endMs != null && next.endMs >= line.startMs
   Object.assign(line, { redactedText: text, startMs: timed ? line.startMs : null, endMs: timed ? next.endMs : null,
-    origin: 'CORRECTED', confidence: null, maskMode: [line, next].some(t => t.maskMode === 'MANUAL') ? 'MANUAL' : 'NONE' })
+    origin: manual ? 'MANUAL' : 'CORRECTED', confidence: null,
+    maskMode: [line, next].some(t => t.maskMode === 'MANUAL') ? 'MANUAL' : 'NONE' })
   turns.splice(index + 1, 1)
   return true
 }

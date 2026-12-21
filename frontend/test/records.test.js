@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recordApi, uploadRecording } from '../src/records/api.js'
-import { captureFrom, clock, limit, makeRecorder, acceptCaptureStream, watchCaptureVisibility } from '../src/records/capture.js'
-import { draftTurns, redact, splitAt, mergeNext, reviewBody } from '../src/records/review.js'
+import { message, recordApi, uploadRecording } from '../src/records/api.js'
+import {
+  acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
+} from '../src/records/capture.js'
+import { createManualTurn, draftTurns, mergeNext, redact, reviewBody, splitAt } from '../src/records/review.js'
 
 test('동의가 없으면 요청하지 않고 재시도는 같은 키와 원본만 보낸다', async () => {
   const calls = []
@@ -75,4 +77,30 @@ test('두 화자와 본인 확인, 수동 가림, 분할 및 병합 후 검토�
   assert.equal(body.contextRedacted, '상황')
   assert.ok(!JSON.stringify(body).includes('예시'))
   assert.ok(!('id' in body.turns[0]))
+})
+
+test('파일 크기 표시와 보완 발언(MANUAL) 및 상세 turnId 매핑을 검증한다', () => {
+  assert.equal(maxUploadBytes, 25 * 1024 * 1024)
+  assert.equal(formatBytes(512), '512 B')
+  assert.equal(formatBytes(1536), '1.5 KB')
+  assert.equal(formatBytes(2.5 * 1024 * 1024), '2.5 MB')
+
+  const turns = draftTurns([
+    { turnId: 10, speaker: 'A', redactedText: '먼저 규정을 안내했어요.', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 800 },
+    { turnId: 11, speaker: 'B', redactedText: '알겠습니다.', origin: 'STT', maskMode: 'NONE', startMs: 900, endMs: 1400 },
+  ])
+  assert.equal(turns[0].id, 10)
+  const manual = createManualTurn('A')
+  manual.redactedText = '이름은 홍길동으로 안내했습니다.'
+  assert.equal(redact(manual, 4, 7), true)
+  assert.equal(manual.origin, 'MANUAL')
+  assert.equal(manual.startMs, null)
+  assert.equal(manual.endMs, null)
+  turns.push(manual)
+  const body = reviewBody('A', 'A', '관찰한 사실만 기록', turns)
+  assert.equal(body.turns[2].redactedText, '이름은 [가림]으로 안내했습니다.')
+  assert.equal(body.turns[2].origin, 'MANUAL')
+  assert.equal(body.turns[2].maskMode, 'MANUAL')
+  assert.equal(message({ code: 'SUPPLEMENT_LIMIT_REACHED' }), '보완 재분석 가능 횟수(2회)를 모두 사용했어요.')
+  assert.equal(message({ code: 'INVALID_RECORD_ID' }), '올바른 기록 번호가 아니에요.')
 })

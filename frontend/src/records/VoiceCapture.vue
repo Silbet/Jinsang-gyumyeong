@@ -1,6 +1,9 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { acceptCaptureStream, captureFrom, clock, limit, makeRecorder, releaseAudio, watchCaptureVisibility } from './capture.js'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import {
+  acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
+  watchCaptureVisibility,
+} from './capture.js'
 import { message, uploadRecording } from './api.js'
 
 const props = defineProps({ api: { type: Function, required: true } })
@@ -8,11 +11,13 @@ const emit = defineEmits(['stored', 'expired', 'active'])
 const phase = ref('idle')
 const error = ref('')
 const elapsed = ref(0)
+const timedOut = ref(false)
 const discard = ref(false)
 const consent = ref(false)
 const sent = ref(false)
 const draft = shallowRef(null)
 const playback = ref('')
+const tooLarge = computed(() => (draft.value?.audio?.size ?? 0) > maxUploadBytes)
 let revision = 0
 let recorder, stream, timer, unsubscribe
 
@@ -31,12 +36,13 @@ function reset(reason = '') {
   phase.value = 'idle'
   error.value = reason
   elapsed.value = 0
-  discard.value = consent.value = sent.value = false
+  timedOut.value = discard.value = consent.value = sent.value = false
   emit('active', false)
 }
 
-function finish() {
+function finish(expired = false) {
   if (phase.value !== 'recording') return
+  timedOut.value = expired === true
   discard.value = false
   phase.value = 'finishing'
   clearInterval(timer)
@@ -90,7 +96,7 @@ async function start() {
     phase.value = 'recording'
     timer = setInterval(() => {
       elapsed.value = performance.now() - started
-      if (elapsed.value >= limit) finish()
+      if (elapsed.value >= limit) finish(true)
     }, 200)
   } catch (err) {
     if (revision === current) reset(err.name === 'NotAllowedError'
@@ -99,7 +105,7 @@ async function start() {
 }
 
 async function send() {
-  if (phase.value !== 'consent' || !consent.value || !draft.value || discard.value) return
+  if (phase.value !== 'consent' || !consent.value || !draft.value || discard.value || tooLarge.value) return
   const current = revision
   phase.value = 'uploading'
   sent.value = true
@@ -153,14 +159,15 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
       <progress :value="elapsed" :max="limit" aria-label="녹음 경과 시간" />
       <div v-if="!discard && phase === 'recording'" class="actions">
         <button class="secondary" @click="discard = true">녹음 취소</button>
-        <button @click="finish">녹음 완료</button>
+        <button @click="finish(false)">녹음 완료</button>
       </div>
     </div>
     <div v-else>
       <span class="marker">01 &nbsp; 전송 확인</span>
       <h1 v-if="phase === 'expired'">로그인 상태가 바뀌었어요</h1>
       <h1 v-else>{{ phase === 'uploading' ? '녹음을 전송하고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}</h1>
-      <p>{{ clock(elapsed) }} · 이 기기에서 녹음한 원본</p>
+      <p>{{ clock(elapsed) }}<template v-if="draft"> · {{ formatBytes(draft.audio.size) }}</template> · 이 기기에서 녹음한 원본</p>
+      <p v-if="timedOut && phase === 'consent'" role="status">최대 10분에 도달해 녹음을 마쳤어요. 전송 여부를 직접 선택해 주세요.</p>
       <audio controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
       <div v-if="phase === 'expired'">
         <p role="alert">전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.</p>
@@ -170,10 +177,11 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
         </div>
       </div>
       <div v-else-if="phase === 'consent' && !discard">
+        <p v-if="tooLarge" class="rec-alert" role="alert">25MB를 넘어 서버로 전송할 수 없어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.</p>
         <p>전송하면 진상규명에 원본을 비공개로 보관하고 AssemblyAI에서 대본을 만들어요. 변환 후 외부 자료 삭제를 요청해요.</p>
         <p>원본 음성은 가려지지 않아요. 대본을 검토하기 전에는 기록 전체를, 검토한 뒤에는 녹음만 따로 삭제할 수 있어요.</p>
-        <label class="check"><input type="checkbox" v-model="consent"> 원본 보관과 AssemblyAI 음성 전송에 동의해요.</label>
-        <button class="wide" :disabled="!consent" @click="send">{{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}</button>
+        <label class="check"><input type="checkbox" v-model="consent" :disabled="tooLarge"> 원본 보관과 AssemblyAI 음성 전송에 동의해요.</label>
+        <button class="wide" :disabled="!consent || tooLarge" @click="send">{{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}</button>
         <div class="actions">
           <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
           <button class="text-action" @click="discard = true">{{ sent ? '기기 임시본 닫기' : '녹음 폐기' }}</button>

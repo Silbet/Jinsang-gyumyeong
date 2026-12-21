@@ -18,6 +18,7 @@ const entries = ref([])
 const before = ref(null)
 const detail = ref(null)
 const draft = ref(null)
+const supplementing = ref(false)
 const id = ref(null)
 const removal = ref('')
 const title = ref(null)
@@ -25,6 +26,17 @@ const path = computed(() => '/' + id.value)
 const working = computed(() => ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
 const confirmed = computed(() => !!detail.value?.transcript)
 const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
+const supplementDraft = computed(() => {
+  if (!supplementing.value || !detail.value?.transcript) return null
+  const t = detail.value.transcript
+  return {
+    revisionId: 'supplement-' + t.version,
+    employeeSpeaker: t.employeeSpeaker,
+    userSpeaker: t.userSpeaker,
+    contextRedacted: t.contextRedacted,
+    utterances: t.turns,
+  }
+})
 const tabs = { record: '녹음', history: '내 기록', account: '계정' }
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0
@@ -37,6 +49,7 @@ function clear() {
   clearTimeout(poll)
   attempts = 0
   error.value = removal.value = ''
+  supplementing.value = false
   detail.value = draft.value = id.value = before.value = null
   entries.value = []
 }
@@ -72,7 +85,8 @@ async function list() {
 
 function navigate(tab) {
   if (waiting.value || active.value) return
-  if (draft.value && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
+  if ((draft.value || supplementing.value)
+    && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
   clear()
   screen.value = tab
   if (tab === 'history') perform('기록을 불러오고 있어요', list)
@@ -128,6 +142,15 @@ function confirmReview(body) {
   })
 }
 
+function submitSupplement(body) {
+  perform('보완한 대본을 저장하고 있어요', async () => {
+    const response = await api(path.value + '/supplements', { method: 'POST', body })
+    if (response.recordId !== id.value || response.maskState !== 'REVIEWED') throw new Error('Not reviewed')
+    supplementing.value = false
+    await analyse()
+  })
+}
+
 function remove() {
   const audioOnly = removal.value === 'audio'
   removal.value = ''
@@ -144,7 +167,8 @@ function remove() {
 }
 
 function leave() {
-  return !(active.value || draft.value) || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
+  return !(active.value || draft.value || supplementing.value)
+    || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
 defineExpose({ leave })
 onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
@@ -175,7 +199,12 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
       </template>
       <template v-else-if="screen === 'detail' && detail">
         <template v-if="!waiting">
-          <AnalysisResult v-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail" />
+          <template v-if="supplementDraft">
+            <span class="marker">02 &nbsp; 대본·상황 보완</span>
+            <h1>빠진 맥락을 보완해 주세요</h1>
+          </template>
+          <AnalysisResult v-else-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail"
+            :busy="!!waiting" @supplement="supplementing = true; focusPanel()" />
           <template v-else-if="draft">
             <span class="marker">02 &nbsp; 대본 검토</span>
             <h1>대화 내용을 확인해 주세요</h1>
@@ -191,15 +220,17 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
           <audio :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
           <a class="download" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
         </template>
-        <details v-if="confirmed" class="reviewed">
-          <summary>검토한 대본 보기</summary>
+        <details v-if="confirmed && !supplementDraft" class="reviewed">
+          <summary>검토한 대본 보기 (v{{ detail.transcript.version }})</summary>
           <p v-for="turn in detail.transcript.turns" :key="turn.turnId">
             <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
             {{ turn.redactedText }}
+            <small v-if="turn.origin === 'MANUAL'"> (직접 추가)</small>
+            <small v-else-if="turn.origin === 'CORRECTED'"> (수정됨)</small>
           </p>
-          <p v-if="detail.transcript.contextRedacted">상황 설명 · {{ detail.transcript.contextRedacted }}</p>
+          <p v-if="detail.transcript.contextRedacted">사용자 추가 상황 설명 (녹취 원문 아님) · {{ detail.transcript.contextRedacted }}</p>
         </details>
-        <template v-if="!waiting && !removal">
+        <template v-if="!waiting && !removal && !supplementDraft">
           <button v-if="working" class="secondary wide" @click="perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
           <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', analyse)">검토한 대본으로 분석하기</button>
           <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
@@ -211,6 +242,8 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
         </template>
         <TranscriptReview v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
           :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
+        <TranscriptReview v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
+          mode="supplement" :busy="!!waiting" @confirm="submitSupplement" @cancel="supplementing = false; focusPanel()" />
         <div v-if="removal" class="prompt">
           <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
           <p>삭제하면 되돌릴 수 없어요.</p>

@@ -30,7 +30,15 @@ export function watchCaptureVisibility(doc, page, cancel) {
 }
 
 export const limit = 600000
+export const maxUploadBytes = 25 * 1024 * 1024
 const formats = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus']
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 export function makeRecorder(stream, Recorder = MediaRecorder) {
   const mimeType = formats.find(type => Recorder.isTypeSupported?.(type))
