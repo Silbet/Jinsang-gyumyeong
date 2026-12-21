@@ -119,15 +119,21 @@ async function main() {
       await button('로그인').click()
       await button('녹음 시작').waitFor()
     }
-    // 서버에 원본이 저장된 직후 최초 201 응답만 잃는 상황을 재현한다.
+    // recordApi가 fetch를 보관하기 전에 등록한다. 서버가 저장한 뒤 접수·분석 응답을 각각 한 번씩 잃는다.
     await p.addInitScript(() => {
       const send = window.fetch.bind(window)
+      let lostReceipt = false
       window.fetch = async (path, options) => {
         const response = await send(path, options)
-        if (path === '/api/v1/records' && options.method === 'POST' && response.status === 201) {
-          window.fetch = send
+        if (!lostReceipt && path === '/api/v1/records' && options.method === 'POST' && response.status === 201) {
+          lostReceipt = true
           await response.arrayBuffer()
           throw new TypeError('synthetic lost response')
+        }
+        if (!window.lostAnalysis && String(path).endsWith('/analyses') && response.status === 200) {
+          await response.arrayBuffer()
+          window.lostAnalysis = true
+          throw new TypeError('synthetic lost analysis response')
         }
         return response
       }
@@ -239,19 +245,6 @@ async function main() {
     await p.locator('a.brand').click()
     assert.equal(await p.getByLabel('1번 발언').inputValue(), '[가림] 안내입니다.')
     await shot('05-review')
-    await p.evaluate(() => {
-      const send = window.fetch.bind(window)
-      window.fetch = async (path, options) => {
-        const response = await send(path, options)
-        if (String(path).endsWith('/analyses') && response.status === 200) {
-          window.fetch = send
-          await response.arrayBuffer()
-          window.lostAnalysis = true
-          throw new TypeError('synthetic lost analysis response')
-        }
-        return response
-      }
-    })
     await button('검토 완료하고 분석하기').click()
     await p.getByRole('heading', { name: '진상 없음' }).waitFor()
     await fits()
