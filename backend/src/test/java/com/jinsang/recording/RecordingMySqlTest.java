@@ -41,7 +41,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("mysql-it")
+@ActiveProfiles({"mysql-it", "worker-it"})
 @EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "(?s).*")
 class RecordingMySqlTest {
     private static final String BASE = "/api/v1/records";

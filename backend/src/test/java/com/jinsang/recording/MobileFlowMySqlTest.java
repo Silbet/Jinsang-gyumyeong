@@ -15,7 +15,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /** 실서비스 자격 증명 없이 별도 JVM, 임시 TLS 인증서와 테스트 전용 DB로만 구동한다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("mysql-it")
+@ActiveProfiles({"mysql-it", "worker-it"})
 @EnabledIfEnvironmentVariable(named = "JG_BROWSER_IT", matches = "true")
 class MobileFlowMySqlTest {
     @LocalServerPort int port;
