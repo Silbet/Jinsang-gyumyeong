@@ -9,7 +9,12 @@ import org.springframework.stereotype.Component;
 public class OriginalAudioStorage {
     private final JdbcTemplate jdbc;
 
-    public OriginalAudioStorage(JdbcTemplate jdbc) {
+    private final PrivateAudioObjects objects;
+
+    PrivateAudioObjects.Staged stage(byte[] data) { return objects.stage(data); }
+
+    public OriginalAudioStorage(JdbcTemplate jdbc, PrivateAudioObjects objects) {
+        this.objects = objects;
         this.jdbc = audioQueries(jdbc);
     }
 
@@ -30,20 +35,35 @@ public class OriginalAudioStorage {
 
     public Optional<StoredAudio> loadOriginalAudio(long recordId) {
         // 전사 서비스가 소유권을 검사하고 TRANSCRIBING을 선점한 뒤에만 읽는다.
-        return jdbc.query("SELECT b.source_bytes, a.mime_type " + AVAILABLE + " AND s.status = 'TRANSCRIBING'",
-                (row, n) -> new StoredAudio(row.getBytes(1), row.getString(2)), recordId).stream().findFirst();
+        record Source(byte[] bytes, String mime, String key, String digest, long length) {}
+        return jdbc.query("SELECT b.source_bytes,a.mime_type,a.storage_key,b.object_sha256,a.size_bytes "
+                + AVAILABLE + " AND s.status='TRANSCRIBING'", (r, n) -> new Source(r.getBytes(1),
+                        r.getString(2), r.getString(3), r.getString(4), r.getLong(5)), recordId)
+                .stream().findFirst().map(source -> {
+                    if (source.bytes != null) return new StoredAudio(source.bytes, source.mime);
+                    byte[] data = objects.read(source.key, 0, source.length);
+                    if (!PrivateAudioObjects.hash(data).equals(source.digest))
+                        throw new RecordFailure(503, "AUDIO_STORAGE_ERROR");
+                    return new StoredAudio(data, source.mime);
+                });
     }
 
-    record AudioInfo(long assetId, String contentType, long length) {}
+    record AudioInfo(long assetId, String contentType, long length, String key) {}
 
     AudioInfo forMember(long ownerId, long recordId) {
-        return jdbc.query("SELECT a.id, a.mime_type, OCTET_LENGTH(b.source_bytes) " + AVAILABLE + " AND s.owner_id = ?",
-                (row, n) -> new AudioInfo(row.getLong(1), row.getString(2), row.getLong(3)), recordId, ownerId)
+        return jdbc.query("SELECT a.id,a.mime_type,COALESCE(OCTET_LENGTH(b.source_bytes),a.size_bytes),"
+                + "CASE WHEN b.source_bytes IS NULL THEN a.storage_key END " + AVAILABLE + " AND s.owner_id=?",
+                (r, n) -> new AudioInfo(r.getLong(1), r.getString(2), r.getLong(3), r.getString(4)), recordId, ownerId)
                 .stream().findFirst().orElseThrow(() -> new RecordFailure(404, "AUDIO_NOT_FOUND"));
     }
 
     byte[] read(long ownerId, long recordId, AudioInfo file, long start, long length) {
-        // 메타데이터 조회 후 삭제되거나 소유권이 바뀌면 원본을 돌려주지 않는다. MySQL 위치는 1부터다.
+        if (file.key != null) {
+            if (jdbc.queryForList("SELECT 1 " + AVAILABLE + " AND s.owner_id=? AND a.id=? AND a.storage_key=?",
+                    Integer.class, recordId, ownerId, file.assetId, file.key).isEmpty())
+                throw new RecordFailure(404, "AUDIO_NOT_FOUND");
+            return objects.read(file.key, start, length);
+        }
         return jdbc.query("SELECT SUBSTRING(b.source_bytes, ?, ?) " + AVAILABLE + " AND s.owner_id = ? AND a.id = ?",
                 (row, n) -> row.getBytes(1), start + 1, length, recordId, ownerId, file.assetId())
                 .stream().findFirst().orElseThrow(() -> new RecordFailure(404, "AUDIO_NOT_FOUND"));

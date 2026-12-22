@@ -25,7 +25,7 @@ class RecordingService {
     }
 
     @Transactional
-    public Receipt store(long owner, RecordingUpload upload) {
+    public Receipt store(long owner, RecordingUpload upload, PrivateAudioObjects.Staged staged) {
         lockOwner(owner);
         if (!jdbc.queryForList("""
                 SELECT 1 FROM retired_upload_key
@@ -57,8 +57,15 @@ class RecordingService {
         long asset = insert("""
                 INSERT INTO audio_asset (session_id, storage_key, mime_type, size_bytes, status)
                 VALUES (?, ?, ?, ?, 'ACTIVE')
-                """, record, "database/audio/" + record, upload.mime(), upload.bytes().length);
-        audio.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
+                """, record, staged == null ? "database/audio/" + record : staged.key(), upload.mime(), upload.bytes().length);
+        if (staged != null) {
+            if (audio.update("""
+                    UPDATE private_audio_object SET asset_id=?, retry_at=UTC_TIMESTAMP(3)
+                    WHERE object_key=? AND asset_id IS NULL AND attempts=0 AND retry_at>UTC_TIMESTAMP(3)
+                    """, asset, staged.key()) != 1) throw new RecordFailure(503, "AUDIO_STORAGE_ERROR");
+            audio.update("INSERT INTO recorded_audio_blob(audio_asset_id,object_sha256,stt_consent_at) VALUES (?,?,?)",
+                    asset, staged.digest(), now);
+        } else audio.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
                 asset, upload.bytes(), now);
         return new Receipt(record, "STORED", true);
     }
