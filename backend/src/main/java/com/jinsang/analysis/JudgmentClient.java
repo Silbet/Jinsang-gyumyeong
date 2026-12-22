@@ -9,7 +9,11 @@ public interface JudgmentClient {
             this(id, role, text, origin, false);
         }
     }
-    record Conversation(int version, String userRole, String context, List<Line> turns) {}
+    record Conversation(int version, String userRole, String context, List<Line> turns, String ruleVersion) {
+        public Conversation(int version, String userRole, String context, List<Line> turns) {
+            this(version, userRole, context, turns, null);
+        }
+    }
 
     Judgment evaluate(Conversation conversation);
 }

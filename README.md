@@ -71,9 +71,9 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 | 구간 | 기준 |
 | --- | --- |
 | Vue 3.5.47 · Vite 8.4.4 | `frontend/`에서 상대 경로 `/api` 사용. 개발 5173, 빌드 미리보기 4173 모두 8080으로 프록시합니다. 브라우저에 DB 비밀번호를 전달하지 않습니다. |
-| Spring Boot 3.5.16 | `backend/`에서 Java 17 대상으로 컴파일합니다. 로컬 서버는 127.0.0.1:8080에만 연결합니다. Maven Wrapper 3.3.4가 Maven 3.9.16의 SHA-256을 확인합니다. |
+| Spring Boot 3.5.16 · Spring AI 1.0.3 | `backend/`에서 Java 17 대상으로 컴파일합니다. 로컬 서버는 127.0.0.1:8080에만 연결합니다. AI 판정은 Spring AI Tool Calling(`spring-ai-starter-model-openai`, 기본 자동 설정 비활성)으로 `rules-v1.json` 기준을 조회합니다. Maven Wrapper 3.3.4가 Maven 3.9.16의 SHA-256을 확인합니다. |
 | MySQL 8.4 | 127.0.0.1:3307 → 컨테이너 3306, DB `jinsang_dev`, 앱 계정 `jinsang_app`, UTF-8 4바이트(`utf8mb4`), 연결 시간대 UTC입니다. 관리자 비밀번호는 앱 로그인에 쓰지 않습니다. |
-| DB 변경 | 공용 V1과 MySQL용 V2~V10을 순서대로 적용합니다. 기존 버전은 그대로 두고 후속 변경을 V11 이상으로 추가하세요. |
+| DB 변경 | 공용 V1과 MySQL용 V2~V12를 순서대로 적용합니다. 기존 버전은 그대로 두고 후속 변경을 V13 이상으로 추가하세요. |
 
 - `GET /api/v1/health`는 단순 접속이 아니라 V1이 만든 `app_health_probe`의 한글·4바이트 문자를 직접 읽습니다. 정상은 HTTP 200 `{"status":"UP","database":"UP"}`입니다. 실행 중 DB가 끊기거나 값이 손상되면 HTTP 503 `{"status":"DOWN","database":"DOWN"}`입니다. 시작할 때 DB가 없으면 서버 자체가 시작되지 않을 수 있습니다.
 - 과제 필수는 Spring Boot REST와 Vue입니다. 이 프로젝트는 쓰기·엔티티에 Spring Data JPA를, 내부 「내 분석 기록 검색」 한 건에 MyBatis 3.0.5를 사용합니다. 연결 점검은 기존 Spring JDBC를 유지합니다. MySQL 운영 선정·인증·배포를 확정한 것은 아닙니다.

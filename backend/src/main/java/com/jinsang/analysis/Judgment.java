@@ -13,16 +13,33 @@ import java.util.List;
 import java.util.Set;
 
 public record Judgment(String status, List<Finding> findings, String summary, String empathy,
-                       String advice, String example, String reason, List<String> questions) {
-    static final List<String> TYPES = List.of("보상·특혜 압박", "폭언·모욕", "성희롱·성적 접촉",
-            "반복 요구·운영 방해", "수칙 위반·타인 방해", "신체 위협·폭력");
+                       String advice, String example, String reason, List<String> questions,
+                       String ruleVersion) {
+    static final List<String> TYPES = List.of(
+            "보상·특혜 압박",
+            "폭언·모욕",
+            "성희롱·성적 접촉",
+            "반복 요구·운영 방해",
+            "수칙 위반·타인 방해",
+            "신체 위협·폭력·기물 파손",
+            "비신체적 강요·보복 압박",
+            "사생활 침해",
+            // 과거 review-v1/v2 호환 명칭
+            "신체 위협·폭력");
+
+    public Judgment(String status, List<Finding> findings, String summary, String empathy,
+                    String advice, String example, String reason, List<String> questions) {
+        this(status, findings, summary, empathy, advice, example, reason, questions, null);
+    }
+
     public enum Level { NONE, MILD, CAUTION, SEVERE }
+
     public record Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
-                          String impact, String alternative,
+                          String impact, String alternative, String ruleId,
                           @JsonDeserialize(using = OptionalCode.class) String nicknameCode) {
         public Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
                        String impact, String alternative) {
-            this(role, level, type, evidenceIds, reason, impact, alternative, null);
+            this(role, level, type, evidenceIds, reason, impact, alternative, null, null);
         }
 
         public Finding {
@@ -47,12 +64,15 @@ public record Judgment(String status, List<Finding> findings, String summary, St
     // validate()로 양쪽 근거를 확인한 뒤 저장할 표시용 코드만 선별한다.
     List<Finding> displayFindings() {
         boolean safety = findings.stream().anyMatch(f -> f.level == Level.SEVERE
-                || "성희롱·성적 접촉".equals(f.type) || "신체 위협·폭력".equals(f.type));
+                || "성희롱·성적 접촉".equals(f.type)
+                || "신체 위협·폭력".equals(f.type)
+                || "신체 위협·폭력·기물 파손".equals(f.type));
         var seen = new HashSet<String>();
         var result = new ArrayList<Finding>();
         for (var f : findings) {
             if (f.nicknameCode != null && (safety || !seen.add(f.role))) {
-                result.add(new Finding(f.role, f.level, f.type, f.evidenceIds, f.reason, f.impact, f.alternative));
+                result.add(new Finding(f.role, f.level, f.type, f.evidenceIds, f.reason,
+                        f.impact, f.alternative, f.ruleId, null));
             } else {
                 result.add(f);
             }
@@ -82,28 +102,74 @@ public record Judgment(String status, List<Finding> findings, String summary, St
         }
         if (!"READY".equals(status) || !text(summary, 500) || !text(empathy, 1000) || !text(advice, 2000)
                 || !text(example, 1000) || reason != null || questions != null && !questions.isEmpty()
-                || findings == null || findings.size() < 2 || findings.size() > 16) throw invalid();
+                || findings == null || findings.size() < 2 || findings.size() > 16) {
+            throw invalid();
+        }
+        boolean toolMode = ruleVersion != null;
         var roles = new HashSet<String>();
         for (Finding finding : findings) {
             if (finding == null || finding.level == null || !text(finding.reason, 1000)
                     || !("EMPLOYEE".equals(finding.role) || "CUSTOMER".equals(finding.role))
                     || finding.evidenceIds == null || finding.evidenceIds.isEmpty() || finding.evidenceIds.size() > 12
-                    || new HashSet<>(finding.evidenceIds).size() != finding.evidenceIds.size()) throw invalid();
+                    || new HashSet<>(finding.evidenceIds).size() != finding.evidenceIds.size()) {
+                throw invalid();
+            }
             roles.add(finding.role);
-            if (finding.level == Level.NONE) {
-                if (finding.type != null || finding.impact != null || finding.alternative != null) throw invalid();
-            } else if (finding.type == null || !TYPES.contains(finding.type) || !text(finding.impact, 1000)
-                    || !text(finding.alternative, 1000)) throw invalid();
+            validateFindingDetails(finding, toolMode);
             for (Long id : finding.evidenceIds) {
                 if (id == null || input.turns().stream().noneMatch(line -> line.id() == id
-                        && line.role().equals(finding.role))) throw invalid();
+                        && line.role().equals(finding.role)
+                        && (!toolMode || "STT".equals(line.origin()) || "CORRECTED".equals(line.origin())))) {
+                    throw invalid();
+                }
             }
         }
-        if (!roles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) throw invalid();
-        for (String role : roles) {
-            var side = findings.stream().filter(f -> role.equals(f.role)).toList();
-            if (side.stream().anyMatch(f -> f.level == Level.NONE)
-                    && side.stream().anyMatch(f -> f.level != Level.NONE)) throw invalid();
+        if (!roles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) {
+            throw invalid();
+        }
+        if (!toolMode) {
+            for (String role : roles) {
+                var side = findings.stream().filter(f -> role.equals(f.role)).toList();
+                if (side.stream().anyMatch(f -> f.level == Level.NONE)
+                        && side.stream().anyMatch(f -> f.level != Level.NONE)) {
+                    throw invalid();
+                }
+            }
+        }
+    }
+
+    private static void validateFindingDetails(Finding finding, boolean toolMode) {
+        if (toolMode && !text(finding.ruleId, 32)) {
+            throw invalid();
+        }
+        if (finding.level == Level.NONE) {
+            if (finding.type != null || finding.impact != null || finding.alternative != null) {
+                throw invalid();
+            }
+            return;
+        }
+        if (finding.level == Level.MILD) {
+            if (toolMode) {
+                if (finding.type != null || !text(finding.impact, 1000) || !text(finding.alternative, 1000)) {
+                    throw invalid();
+                }
+            } else if (finding.type == null || !TYPES.contains(finding.type)
+                    || !text(finding.impact, 1000) || !text(finding.alternative, 1000)) {
+                throw invalid();
+            }
+            return;
+        }
+        // CAUTION / SEVERE
+        if (finding.type == null || !TYPES.contains(finding.type)) {
+            throw invalid();
+        }
+        if (toolMode) {
+            if ((finding.impact != null && !text(finding.impact, 1000))
+                    || (finding.alternative != null && !text(finding.alternative, 1000))) {
+                throw invalid();
+            }
+        } else if (!text(finding.impact, 1000) || !text(finding.alternative, 1000)) {
+            throw invalid();
         }
     }
 

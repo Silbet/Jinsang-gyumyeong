@@ -19,14 +19,14 @@ import org.junit.jupiter.api.Test;
 class ChatJudgmentClientTest {
     @Test
     void acceptsTheExactLimit() throws Exception {
-        assertEquals(ChatJudgmentClient.MAX_RESPONSE_BYTES,
-                receive(ChatJudgmentClient.MAX_RESPONSE_BYTES, false, 5).length);
+        assertEquals(BoundedHttpRequestFactory.MAX_RESPONSE_BYTES,
+                receive(BoundedHttpRequestFactory.MAX_RESPONSE_BYTES, false, 5).length);
     }
 
     @Test
     void rejectsOversizedChunksBeforeTheProviderClosesTheStream() {
         var failure = assertThrows(IOException.class,
-                () -> receive(ChatJudgmentClient.MAX_RESPONSE_BYTES + 1, true, 5));
+                () -> receive(BoundedHttpRequestFactory.MAX_RESPONSE_BYTES + 1, true, 5));
         assertFalse(failure instanceof HttpTimeoutException);
     }
 
@@ -55,7 +55,8 @@ class ChatJudgmentClientTest {
         try {
             var uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
             var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(seconds)).build();
-            return ChatJudgmentClient.receive(HttpClient.newHttpClient(), request);
+            return BoundedHttpRequestFactory.receive(
+                    HttpClient.newHttpClient(), request, BoundedHttpRequestFactory.MAX_RESPONSE_BYTES).body();
         } finally {
             release.countDown();
             server.stop(0);

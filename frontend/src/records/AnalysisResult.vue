@@ -32,7 +32,7 @@ function originLabel(origin) {
     <p class="comfort">{{ detail.result.empathy }}</p>
     <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
     <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
-      <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || '일반적인 대화' }}</strong>
+      <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</strong>
       <div v-if="badges.has(i)" class="behavior">
         <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="none" overflow="hidden">
           <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />

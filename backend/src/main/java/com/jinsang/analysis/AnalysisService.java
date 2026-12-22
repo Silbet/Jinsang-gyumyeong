@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jinsang.analysis.JudgmentClient.Conversation;
 import com.jinsang.analysis.JudgmentClient.Line;
+import com.jinsang.analysis.rule.JudgmentRuleRepository;
 import com.jinsang.history.AnalysisSession;
 import com.jinsang.history.AnalysisSessionRepository;
 import com.jinsang.recording.RecordFailure;
@@ -32,18 +33,20 @@ class AnalysisService {
     private final TranscriptRevisionRepository revisions;
     private final UtteranceRepository utterances;
     private final JudgmentClient client;
+    private final JudgmentRuleRepository rules;
     private final TransactionTemplate tx;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final RecordJobLease leases;
 
     AnalysisService(AnalysisSessionRepository sessions, TranscriptRevisionRepository revisions,
-                    UtteranceRepository utterances, JudgmentClient client, PlatformTransactionManager manager,
-                    JdbcTemplate jdbc, ObjectMapper json, RecordJobLease leases) {
+                    UtteranceRepository utterances, JudgmentClient client, JudgmentRuleRepository rules,
+                    PlatformTransactionManager manager, JdbcTemplate jdbc, ObjectMapper json, RecordJobLease leases) {
         this.sessions = sessions;
         this.revisions = revisions;
         this.utterances = utterances;
         this.client = client;
+        this.rules = rules;
         this.tx = new TransactionTemplate(manager);
         this.jdbc = jdbc;
         this.json = json;
@@ -110,10 +113,13 @@ class AnalysisService {
                     i > 0 && overlaps(turns.get(i - 1), u));
         }).toList();
         if (lines.stream().map(Line::role).distinct().count() != 2) throw reviewRequired();
-        var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
-                revision.getContextRedacted(), lines);
         var lease = leases.start(owner, id, Phase.ANALYSIS, version);
         if (lease == null) throw reviewRequired();
+        // D-004: 최초 분석 선점 시 기준 버전을 대본 리비전에 고정해 기술 재시도에도 동일 버전을 유지한다.
+        String pinnedRuleVersion = revision.pinRuleVersionIfAbsent(rules.currentVersion());
+        revisions.save(revision);
+        var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
+                revision.getContextRedacted(), lines, pinnedRuleVersion);
         return new Claim("PROCESSING", revision.getId(), input, lease);
     }
 
@@ -125,16 +131,21 @@ class AnalysisService {
 
     private String save(long id, Claim job, Judgment result) {
         if (!leases.lockCurrent(job.lease())) throw expired();
+        if (result.ruleVersion() != null && job.input().ruleVersion() != null
+                && !job.input().ruleVersion().equals(result.ruleVersion())) {
+            throw Judgment.invalid();
+        }
         int attemptNo = job.input().version();
         String key = (attemptNo == 1 ? "initial-" : "supplement-" + (attemptNo - 1) + "-") + job.revision;
         String fingerprint = fingerprint(write(job.input));
+        String promptVersion = result.ruleVersion() != null ? "tool-" + result.ruleVersion() : "review-v3";
         if (result.deferred()) {
             jdbc.update("""
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, missing_context_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v3')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,?)
                     """, id, job.revision, attemptNo, key, fingerprint,
-                    write(new Judgment.Missing(result.reason(), result.questions())));
+                    write(new Judgment.Missing(result.reason(), result.questions())), promptVersion);
         } else {
             var employee = result.level("EMPLOYEE");
             var customer = result.level("CUSTOMER");
@@ -142,10 +153,10 @@ class AnalysisService {
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, employee_level, customer_level, verdict, summary, empathy_text,
                         assessments_json, response_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v3')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,?)
                     """, id, job.revision, attemptNo, key, fingerprint, employee.name(), customer.name(),
                     Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.displayFindings()),
-                    write(new Judgment.Response(result.advice(), result.example())));
+                    write(new Judgment.Response(result.advice(), result.example())), promptVersion);
             long resultId = jdbc.queryForObject("SELECT id FROM analysis_result WHERE final_session_id=?", Long.class, id);
             int index = 0;
             for (var finding : result.findings()) {
