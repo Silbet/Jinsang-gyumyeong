@@ -238,6 +238,41 @@ class RecordDetailH2Test {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.supplementRemaining").value(0));
     }
+
+    @Test
+    void readsLegacyReviewVersionsAndNewToolVersionResultsCompatibly() throws Exception {
+        String legacyFindings = """
+                [{"role":"EMPLOYEE","level":"NONE","type":null,"evidenceIds":[81],"reason":"절차 안내","impact":null,"alternative":null},
+                 {"role":"CUSTOMER","level":"MILD","type":"폭언·모욕","evidenceIds":[80],"reason":"퉁명스러운 표현","impact":"불편 가능","alternative":"천천히 확인해 주세요."}]
+                """;
+        String responseJson = "{\"advice\":\"차분히 안내하세요.\",\"example\":\"확인 후 안내드릴게요.\"}";
+        for (String legacyVersion : new String[] {"review-v1", "review-v2"}) {
+            jdbc.update("""
+                    UPDATE analysis_result SET prompt_version = ?, assessments_json = ?, response_json = ? WHERE id = 120
+                    """, legacyVersion, legacyFindings, responseJson);
+            mvc.perform(get(BASE + 100).session(owner))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.findings.length()").value(2))
+                    .andExpect(jsonPath("$.result.findings[1].type").value("폭언·모욕"))
+                    .andExpect(jsonPath("$.result.findings[1].ruleId").value(nullValue()))
+                    .andExpect(jsonPath("$.result.response.advice").value("차분히 안내하세요."));
+        }
+
+        String toolFindings = """
+                [{"role":"EMPLOYEE","level":"NONE","type":null,"evidenceIds":[81],"reason":"절차 안내","impact":null,"alternative":null,"ruleId":"G1"},
+                 {"role":"CUSTOMER","level":"MILD","type":null,"evidenceIds":[80],"reason":"퉁명스러운 재촉","impact":"불편 가능","alternative":"천천히 확인해 주세요.","ruleId":"G2"}]
+                """;
+        jdbc.update("""
+                UPDATE analysis_result SET prompt_version = 'tool-v1', assessments_json = ?, response_json = ? WHERE id = 120
+                """, toolFindings, responseJson);
+        mvc.perform(get(BASE + 100).session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.findings.length()").value(2))
+                .andExpect(jsonPath("$.result.findings[0].ruleId").value("G1"))
+                .andExpect(jsonPath("$.result.findings[1].ruleId").value("G2"))
+                .andExpect(jsonPath("$.result.findings[1].type").value(nullValue()))
+                .andExpect(jsonPath("$.result.response.example").value("확인 후 안내드릴게요."));
+    }
     private MockHttpSession login(String email) throws Exception {
         String credentials = "{\"email\":\"" + email + "\",\"password\":\"" + FIXTURE_SECRET + "\"}";
         mvc.perform(post("/api/v1/members").header("X-Jinsang-Request", "1")

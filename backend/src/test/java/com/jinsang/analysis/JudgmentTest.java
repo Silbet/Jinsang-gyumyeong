@@ -70,21 +70,43 @@ class JudgmentTest {
 
     @Test
     void missingConfigurationDoesNotInventResults() {
-        assertThatThrownBy(() -> new ChatJudgmentClient("", "", "").evaluate(input))
+        var rules = new com.jinsang.analysis.rule.JsonJudgmentRuleRepository("v1");
+        assertThatThrownBy(() -> new SpringAiJudgmentClient("", "", "", rules).evaluate(input))
                 .isInstanceOf(RecordFailure.class).hasMessage("ANALYSIS_NOT_CONFIGURED");
     }
 
     @Test
+    void acceptsToolModeFindingsWithRuleIdsAndMildWithoutType() {
+        var employeeNormal = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "절차 안내", null, null, "G1", null);
+        var customerMild = new Finding("CUSTOMER", Level.MILD, null, List.of(12L), "퉁명스러운 재촉", "불편 가능", "대체 표현", "G2", null);
+        var result = new Judgment("READY", List.of(employeeNormal, customerMild),
+                "요약", "공감", "조언", "예시", null, null, "v1");
+        result.validate(input);
+        assertThat(Judgment.verdict(result.level("EMPLOYEE"), result.level("CUSTOMER"))).isEqualTo("NEITHER");
+
+        var missingRuleId = new Finding("CUSTOMER", Level.MILD, null, List.of(12L), "재촉", "불편", "대체", null, null);
+        assertThatThrownBy(() -> new Judgment("READY", List.of(employeeNormal, missingRuleId),
+                "요약", "공감", "조언", "예시", null, null, "v1").validate(input))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+
+        var withManual = new Conversation(2, "EMPLOYEE", null, List.of(
+                new Line(11, "EMPLOYEE", "안내", "STT"),
+                new Line(12, "CUSTOMER", "보완 설명", "MANUAL")));
+        assertThatThrownBy(() -> result.validate(withManual))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+    }
+
+    @Test
     void keepsOneMatchingNicknamePerRoleAndDropsBothForSafety() {
-        var a = new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안", "v2:B05");
-        var b = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L), "근거", "영향", "대안", "v2:C03");
+        var a = new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안", "V1", "v2:B05");
+        var b = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L), "근거", "영향", "대안", "D1", "v2:C03");
         var result = ready(a, a, b);
         result.validate(input);
         assertThat(result.displayFindings()).extracting(Finding::nicknameCode)
                 .containsExactly("v2:B05", null, "v2:C03");
         for (String code : List.of("v2:B09", "v2:A03", "v3:B05", "N01")) {
             assertThat(new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안",
-                    code).nicknameCode()).isNull();
+                    "V1", code).nicknameCode()).isNull();
         }
         var danger = new Finding("CUSTOMER", Level.SEVERE, "신체 위협·폭력", List.of(12L), "근거", "영향", "대안");
         assertThat(ready(a, danger).displayFindings()).allMatch(f -> f.nicknameCode() == null);

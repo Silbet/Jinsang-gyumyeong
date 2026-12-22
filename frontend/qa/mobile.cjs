@@ -52,14 +52,36 @@ const server = createServer({ cert, key }, async (req, res) => {
     assert.equal(input.turns[1].role, 'CUSTOMER')
     assert.deepEqual(input.turns.map(t => t.origin), ['CORRECTED', 'STT', 'STT'])
     assert.equal(input.userRole, 'EMPLOYEE')
-    assert.deepEqual(Object.keys(input).sort(), ['context', 'turns', 'userRole', 'version'])
+    assert.equal(input.ruleVersion, 'v1')
+    assert.deepEqual(Object.keys(input).sort(), ['contextRedacted', 'ruleVersion', 'transcriptVersion', 'turns', 'userRole'])
+    const toolReply = payload.messages.find(m => m.role === 'tool')
+    if (!toolReply) {
+      assert.equal(payload.tools[0].function.name, 'getJudgmentRules')
+      return respond({
+        choices: [{
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{
+              id: 'call-mobile-1',
+              type: 'function',
+              function: { name: 'getJudgmentRules', arguments: JSON.stringify({ typeIds: [] }) },
+            }],
+          },
+        }],
+      })
+    }
+    assert.ok(toolReply.content.includes('"G1"'))
+    assert.ok(!toolReply.content.includes('evidenceRefs'))
     const result = {
-      status: 'READY', summary: '절차 확인을 주고받았어요.', empathy: '차분히 응대하셨어요.',
+      status: 'READY', transcriptVersion: input.transcriptVersion, ruleVersion: input.ruleVersion,
+      summary: '절차 확인을 주고받았어요.', empathy: '차분히 응대하셨어요.',
       advice: '안내를 이어가세요.', example: '확인하고 안내드릴게요.',
-      findings: input.turns.map(t => ({ role: t.role, level: 'NONE', type: null, evidenceIds: [t.id],
+      findings: input.turns.map(t => ({ role: t.role, ruleId: 'G1', level: 'NONE', evidenceIds: [t.id],
         reason: '통상적인 문의와 안내', impact: null, alternative: null })),
     }
-    respond({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }] })
+    respond({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(result) } }] })
   } catch (error) {
     providerError = error
     res.writeHead(500)
@@ -284,7 +306,7 @@ async function main() {
     console.log('PASS three normal findings and recovered analysis response')
     await shot('06-result')
     assert.equal(calls.at(-1), 'POST /v1/chat/completions')
-    assert.equal(calls.length, 5)
+    assert.equal(calls.length, 6)
     console.log('PASS stored original, STT and DELETE, resume, masking and verified result')
     await plays('녹음 원본')
     console.log('PASS browser playback before consent and from stored original')
@@ -316,7 +338,7 @@ async function main() {
     await p.getByRole('heading', { name: '로그인 상태가 바뀌었어요' }).waitFor()
     assert.equal(await button('같은 녹음 다시 전송').count(), 0)
     assert.ok((await downloadBytes('기기에 저장')).length > 100)
-    assert.equal(calls.length, 5)
+    assert.equal(calls.length, 6)
     await button('임시본 닫고 로그인').click()
     await button('로그인').waitFor()
     console.log('PASS session expiry stops upload and permits local recovery')

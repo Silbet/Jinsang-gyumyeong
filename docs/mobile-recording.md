@@ -17,8 +17,8 @@ node scripts/init.mjs
 | `DB_NAME=jinsang_dev`, `DB_USERNAME=jinsang_app`, `DB_PORT=3307` | 로컬 전용 MySQL. PC의 3306과 분리한다. |
 | `DB_PASSWORD`, `DB_ROOT_PASSWORD` | 초기화 시 따로 생성한다. Spring은 앱 계정으로 접속한다. |
 | `JG_STT_ASSEMBLYAI_API_KEY` | AssemblyAI 변환과 외부 삭제 요청 |
-| `JG_ANALYSIS_ENDPOINT` | 팀이 승인한 HTTPS Chat Completions 호환 전체 주소. 경로까지 포함하며 쿼리 매개변수를 사용하지 않는다. |
-| `JG_ANALYSIS_MODEL`, `JG_ANALYSIS_API_KEY` | JSON 객체 응답과 Bearer 인증을 지원하는 모델의 이름과 서버 전용 키 |
+| `JG_ANALYSIS_ENDPOINT` | 팀이 승인한 HTTPS Chat Completions(`/v1/chat/completions`) 또는 Responses API(`/v1/responses`) 호환 전체 주소. 경로까지 포함하며 쿼리 매개변수를 사용하지 않는다. |
+| `JG_ANALYSIS_MODEL`, `JG_ANALYSIS_API_KEY` | JSON 객체 응답·Tool Calling과 Bearer 인증을 지원하는 모델의 이름과 서버 전용 키 |
 
 실제 서비스 설정은 서버에서만 읽는다. 키를 브라우저, `VITE_*`, 스크린샷이나 이슈에 넣지 않는다. 키가 없어도 가입과 녹음, 동의한 원본 보관은 가능하다. 전사나 판단 설정이 빠지면 해당 단계에서 503을 반환한다. 서버에 설정을 추가해 재시작한 뒤 **내 기록**에서 같은 건으로 재시도한다.
 
@@ -81,16 +81,17 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 - 검토·보완 요청의 각 발언에 기준 대본의 `id` 또는 상세 조회의 `turnId`를 `sourceTurnId`로 보낸다. 새 발언에는 null을 보낸다. 분할한 두 발언은 같은 기준 ID를 유지한다. 서버는 해당 기록과 버전에 없는 ID를 `INVALID_SOURCE_TURN`으로 거절한다. ID를 전혀 보내지 않은 이전 화면에서는 같은 순번의 발언과 대조한다.
 - 변경 없는 녹취만 `STT`로 유지한다. 문구나 화자를 바꾸거나 발언을 나누거나 합치면 `CORRECTED`, 직접 추가한 발언은 `MANUAL`로 구분한다. 원문을 복제하지 않고 검토 확정 트랜잭션에서 대조한다.
 - 전사와 검토는 최대 1,200개 발언, 각 발언과 상황 설명은 각각 2,000자, 전체는 30,000자까지 지원한다. 전사 결과가 한도를 초과하면 대본을 자르지 않고 `REVIEW_TOO_LONG`을 반환한다. 원본은 보존하며 대본 검토 단계로 넘기지 않는다.
-- `review-v2`는 각 역할을 포함한 평가 2~16개와 평가당 같은 역할의 서로 다른 발언 ID 1~12개를 받는다. 한쪽의 정상 발언이 여러 개여도 허용하며 같은 역할에 정상과 문제 행동이 섞인 평가를 거절한다. 판단을 유보하면 질문을 1~4개 반환한다. 기존 `review-v1` 결과도 계속 읽는다.
+- `tool-v1`(Spring AI 1.0.3 Tool Calling)은 모델이 `getJudgmentRules(typeIds)`를 한 번 호출해 `rules-v1.json`(8개 행동 유형·19개 규칙)을 조회한 뒤 각 역할을 포함한 평가 2~16개와 평가당 같은 역할의 `STT`/`CORRECTED` 발언 ID 1~12개를 받는다. 엔드포인트 경로가 `/responses`로 끝나면 무상태(`store=false`) Spring AI `ChatModel` 어댑터(`OpenAiResponsesChatModel`)로, 그 외에는 기존 `OpenAiChatModel`로 동일한 `ChatClient`·`@Tool` 검증 경로를 실행한다. 도구 호출 누락 시 1회만 자동 재요청하며, 2회 누락·중복 호출·미조회 규칙·등급 불일치는 `502 INVALID_ANALYSIS`로 차단한다. 판단을 유보하면 질문을 1~4개 반환한다. 기존 `review-v1`·`review-v2`·`review-v3` 결과도 계속 읽는다.
 - 모델 호출은 본문 수신까지 60초, 전체 응답은 512KiB로 제한한다. 시간을 넘기거나 크기를 초과하면 수신을 취소한다. 응답이 유실되면 최신 상태를 조회하고, 확인한 버전의 분석이 완료된 경우 결과를 표시한다.
 
 ### 구현 경계
 
 - 개발 환경은 Flyway V7의 InnoDB 비공개 BLOB에 원본과 서버 동의 시각을 보관하고, V8의 작업 리스(`job_token`/`job_deadline`)와 V9의 보완 요청 멱등성(`base_version`/`request_key`/`request_fingerprint`)으로 중복·지연 요청을 차단한다. V6는 전사 상태 변경 전용이다. 예전 기기 내 전사 시안의 별도 V6 스크립트를 함께 사용하지 않는다. 운영 객체 저장소는 별도 결정이다.
 - Flyway V10은 전체 삭제 트랜잭션에서 회원 번호와 회원별 요청 키의 SHA-256 해시만 `retired_upload_key`에 보존한다. 원본·대본·기록 번호·본문 지문은 이 테이블에 남기지 않는다. 요청에 별도 만료일이 없어 회원 행이 삭제될 때까지 키 재사용을 막고, 회원 행 삭제 시 함께 제거한다. V10 적용 전 이미 삭제한 키는 복원하지 않는다.
+- Flyway V12는 최초 분석 선점 시 선택한 판단 기준 버전(`rule_version`)을 `transcript_revision`에 보존해, 기술 실패 후 같은 대본을 재시도할 때도 동일한 규칙 버전을 유지한다.
 - 녹음 상한은 브라우저에서 10분, 서버 수신은 25MiB다. WebM, MP4/M4A, Ogg, MP3, WAV의 MIME과 기본 컨테이너 서명을 검사하며 실제 재생과 음성 인식은 별도로 검증한다.
 - 판단 입력은 가림 검토된 양측 발언, 발언 ID, 역할, 수정 출처, 대본 버전, 선택 상황 설명뿐이다. 가림은 수동이다. 사용자가 남긴 개인정보는 그대로 전송될 수 있다.
-- 현행 기획의 6개 행동 유형을 적용한다. 모델은 발언별 근거와 등급을 제안하고 서버가 역할과 발언 ID를 대조한 뒤 화자별 최고 등급으로 판정한다. 기술 실패는 `FAILED`, 맥락 부족은 `NEEDS_INFO`이며 둘 다 최종 판정을 만들지 않는다. 유보 건은 최대 2회 보완(`POST /records/{id}/supplements`) 후 재분석할 수 있고, 기술 실패 재시도는 보완 횟수를 소모하지 않는다. 운영 모델 선정, 별도 규칙 조회 도구와 후속 채팅은 이 경로에 포함하지 않았다.
+- 확정 결정 [D-004](planning/decisions.md#d-004)에 따라 Spring AI Tool Calling과 `backend/src/main/resources/judgment/rules-v1.json`(8개 행동 유형·19개 규칙)을 적용한다. 모델은 `getJudgmentRules`로 후보 기준을 조회해 발언별 근거·`ruleId`·등급을 제안하고, 서버가 실제 호출 기록·규칙·역할·발언 ID를 검증한 뒤 화자별 최고 등급으로 판정한다. 기술 실패는 `FAILED`, 맥락 부족은 `NEEDS_INFO`이며 둘 다 최종 판정을 만들지 않는다. 유보 건은 최대 2회 보완(`POST /records/{id}/supplements`) 후 재분석할 수 있고, 기술 실패 재시도와 도구 누락 1회 재요청은 보완 횟수를 소모하지 않는다. 운영 모델 선정과 후속 채팅은 이 경로에 포함하지 않았다.
 - GitHub의 `Development checks`는 합성 음성과 임시 HTTPS 인증서, 두 외부 API를 대신하는 로컬 서버로 검증한다. 휴대폰 기종별 호환성, 실제 외부 서비스의 인식·판정 품질, 장시간 녹음은 실기기에서 추가 확인해야 한다.
 
 ### 대본 편집과 행동 별명
