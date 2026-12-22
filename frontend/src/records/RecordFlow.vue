@@ -498,6 +498,7 @@ async function downloadAudio() {
         <div v-if="removal" class="prompt" role="group" aria-label="삭제 확인">
           <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
           <p>삭제하면 되돌릴 수 없어요.</p>
+          <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
           <div class="actions">
             <button class="secondary" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
             <button class="danger" @click="remove">삭제하기</button>
