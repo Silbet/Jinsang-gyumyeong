@@ -1,0 +1,49 @@
+spring:
+  config:
+    import: "configtree:/run/secrets/"
+  datasource:
+    url: "jdbc:mysql://${JG_DB_HOST}:3306/jinsang_prod?sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&socketTimeout=45000&rewriteBatchedStatements=true"
+    username: jinsang_service
+    password: "${db-password}"
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 4000
+  flyway:
+    locations: classpath:db/migration,classpath:db/mysql
+    clean-disabled: true
+    create-schemas: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.type.java_time_use_direct_jdbc: true
+  sql:
+    init:
+      mode: never
+
+server:
+  address: 0.0.0.0
+  port: 8443
+  forward-headers-strategy: none
+  ssl:
+    enabled: true
+    certificate: file:/run/tls/fullchain.pem
+    certificate-private-key: file:/run/tls/privkey.pem
+    enabled-protocols: TLSv1.3,TLSv1.2
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+jg:
+  limits:
+    enabled: true
+  audio:
+    verify: true
+    bucket: "${JG_AUDIO_BUCKET}"
+    region: "${JG_AUDIO_REGION}"
+  stt:
+    assemblyai:
+      api-key: "${stt-key}"
+JG_ANALYSIS_API_KEY: "${analysis-key}"
