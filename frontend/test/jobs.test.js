@@ -17,3 +17,17 @@ test('polls only its job and never resends a failed job', async () => {
     assert.equal(calls, 2)
   }
 })
+
+test('expired receipt triggers detail recovery without resubmitting, authentication errors propagate', async () => {
+  for (const status of [404, 401]) {
+    let posts = 0
+    const api = async (_path, options) => {
+      if (!options) throw Object.assign(Error(), { status })
+      posts++
+      return { recordId: 1, jobId: crypto.randomUUID(), status: 'PENDING' }
+    }
+    await assert.rejects(recordJob(api, '/1', { phase: 'STT' }, new AbortController().signal, async () => {}),
+      err => status === 404 ? !err.status && err.cause.status === 404 : err.status === 401)
+    assert.equal(posts, 1)
+  }
+})

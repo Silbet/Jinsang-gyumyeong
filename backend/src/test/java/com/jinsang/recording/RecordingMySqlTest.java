@@ -678,4 +678,34 @@ class RecordingMySqlTest {
                 AND table_name='external_cleanup' AND collation_name='ascii_bin'
                 """, Integer.class)).isEqualTo(5);
     }
+
+    @Test
+    void durableReceiptIsOwnedDeduplicatedAndReconciledWithoutResending() throws Exception {
+        var owner = login();
+        var other = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id + "/jobs";
+        String key = UUID.randomUUID().toString();
+        jdbc.update("""
+                UPDATE analysis_session SET status='TRANSCRIBING',job_token=UUID(),
+                  job_deadline=TIMESTAMPADD(MINUTE,2,CURRENT_TIMESTAMP(3)) WHERE id=?
+                """, id);
+        // Simulate a previous JVM leaving a running receipt.
+        jdbc.update("""
+                INSERT INTO record_job(job_id,session_id,requested_version,state,changed_at)
+                VALUES (?,?,0,'RUNNING',CURRENT_TIMESTAMP(3)-INTERVAL 1 MINUTE)
+                """, key, id);
+        mvc.perform(post(path).session(owner).header(HEADER,"1").contentType("application/json")
+                .content("{\"phase\":\"STT\"}")).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(key)).andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get(path + "/" + key).session(other)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE analysis_session SET job_deadline=CURRENT_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", id);
+        org.awaitility.Awaitility.await().atMost(15, TimeUnit.SECONDS).untilAsserted(() ->
+                mvc.perform(get(path + "/" + key).session(owner)).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.status").value("FAILED"))
+                        .andExpect(jsonPath("$.code").value("STT_JOB_EXPIRED")));
+        org.mockito.Mockito.verifyNoInteractions(stt);
+        mvc.perform(delete(BASE + "/" + id).session(owner).header(HEADER,"1")).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForList("SELECT 1 FROM record_job WHERE job_id=?", key)).isEmpty();
+    }
 }

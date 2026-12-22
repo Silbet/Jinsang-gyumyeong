@@ -8,7 +8,13 @@ export async function recordJob(api, path, body, signal, wait = ms => new Promis
     if (receipt.status !== 'PENDING') throw Object.assign(Error('Job failed'), { code: receipt.code })
     await wait(n < 4 ? 500 : 2000)
     signal.throwIfAborted()
-    receipt = await api(path + '/jobs/' + jobId)
+    try {
+      receipt = await api(path + '/jobs/' + jobId)
+    } catch (error) {
+      // A missing receipt still permits recovery through the record detail endpoint.
+      if (error.status === 404) throw new Error('Job receipt expired', { cause: error })
+      throw error
+    }
   }
   throw Error('Job timeout')
 }
