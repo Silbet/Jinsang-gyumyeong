@@ -7,6 +7,7 @@
 
 - Git 상태와 관련 이슈·PR을 확인한다. 다른 작업자의 변경을 보존하고 담당 파일만 스테이징한다.
 - 문서 경로와 항목을 알면 바로 연다. FR 번호만 알면 [기획 목차](docs/planning/README.md)에서 해당 ID를 찾고, 작업명만 알면 [작업별 문서 인덱스](docs/README.md)에서 해당 행을 선택한다.
+- 프론트엔드 UI·문구·검수 작업 시 [디자인 시스템](docs/design/DESIGN.md), [UX Writing](docs/design/UX-WRITING.md), [화면별 시각·상태 명세](docs/design/SCREEN-SPEC.md), [검수 체크리스트](docs/design/REVIEW-CHECKLIST.md)를 기준으로 따른다.
 - 기능 작업은 관련 확정 명세와 적용되는 결정만 읽는다. 회의록과 초안은 참고용이다. 목차에 경로가 없거나 링크가 깨졌을 때는 관련 폴더부터 검색한다.
 - 문서를 추가·이동·삭제하면 [목차 관리 기준](docs/README.md#index-maintenance)에 따라 링크를 함께 갱신한다.
 - 요구사항 ID가 있으면 이슈·PR에 연결한다. 명세가 없거나 이슈·코드와 충돌해 동작이 달라질 때는 결정이 필요한 부분만 질문한다.
