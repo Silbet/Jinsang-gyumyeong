@@ -168,3 +168,14 @@
   .records .actions button { padding: 10px; font-size: 14px; }
   .records .edit-tools { gap: 0 6px; }
 }
+
+.records .input-options { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.records .file-choice {
+  position: relative; overflow: hidden; padding: 13px 20px; border-radius: 14px;
+  background: #edf3eb; color: var(--ink); font-weight: 700; cursor: pointer;
+}
+.records .file-choice:focus-within { outline: 3px solid #26835c; outline-offset: 2px; }
+.records .file-choice input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+.records .input-options small { line-height: 1.55; }

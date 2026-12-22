@@ -19,3 +19,13 @@ Set JG_AUTH_RESET_MAIL_ENABLED=true plus JG_AUTH_RESET_BASE_URL and JG_AUTH_RESE
 Flyway V3 adds social identities, V4 adds password reset state, and V5 allows an absent email for social-only members while keeping unique registered email addresses. Use a dedicated development database; do not point this branch at an operational database or share one with an older branch.
 
 The latest team plans govern the release scope. External deployment requires its own HTTPS origin, cookie and provider policy review. Recording, cloud STT, audio uploads and analysis are not part of this change.
+
+## 회원 탈퇴 (AUTH-04)
+
+계정 → 회원 탈퇴에서 삭제 대상을 읽고 ‘회원 탈퇴’를 입력한다. 이메일 계정은 현재 비밀번호를 확인하며 소셜 전용 계정은 로그인 후 5분 이내에 진행한다. 취소하면 서버 요청을 보내지 않는다.
+
+동일 출처에서 세션과 `X-Jinsang-Request: 1`을 포함해 `DELETE /api/v1/members/me`로 JSON을 보낸다. 요청 필드는 화면에 표시한 계정의 `memberId`, 확인 문구 `confirmation`, 이메일 회원의 `currentPassword`다. 서버는 세션의 회원을 기준으로 잠그고 화면의 회원 번호와 현재 인증 버전을 재확인한다.
+
+- 204이면 계정과 소셜 연결, 비밀번호 재설정 정보, 원본, 대본, 판정, 근거, 채팅과 업로드 키가 한 트랜잭션에서 삭제됐다. 현재 세션은 종료되고 이전 세션도 다음 인증에서 거부된다.
+- 400은 확인 문구 또는 비밀번호 불일치, 401은 세션 불일치, 403은 출처 불일치 또는 소셜 재로그인 필요, 409는 전사·분석 중이다. 처리 중인 작업이 끝난 뒤 다시 시도한다.
+- 삭제 중 예외가 발생하면 전체 트랜잭션을 되돌린다. 네트워크 오류만으로 성공을 표시하지 않는다. 외부 소셜 서비스의 회원 계정은 유지된다.

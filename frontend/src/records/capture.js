@@ -58,3 +58,24 @@ export function clock(ms) {
   const seconds = Math.floor(Math.min(ms, limit) / 1000)
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
 }
+
+const fileTypes = new Map([
+  ['m4a', 'audio/mp4'], ['mp4', 'audio/mp4'], ['webm', 'audio/webm'],
+  ['ogg', 'audio/ogg'], ['oga', 'audio/ogg'], ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'],
+])
+
+export function importAudio(file, now = Date.now()) {
+  if (!file?.size) throw new Error('빈 파일은 올릴 수 없어요.')
+  if (file.size > maxUploadBytes) throw new Error('25MB 이하의 녹음 파일을 선택해 주세요.')
+  const ext = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]
+  const type = fileTypes.get(ext)
+  if (!type || file.type.startsWith('video/') && !['m4a', 'webm'].includes(ext)) {
+    throw new Error('M4A, MP3, WAV, WebM, OGG 형식의 음성 파일을 선택해 주세요.')
+  }
+  // 이름을 전송하지 않고, 컨테이너와 원본 바이트를 그대로 유지한다.
+  const audio = file.slice(0, file.size, type)
+  const modified = file.lastModified
+  const useModified = Number.isFinite(modified) && modified >= Date.UTC(2020, 0) && modified <= now
+  return { audio, extension: ext, key: crypto.randomUUID(), imported: true, useModified,
+    recordedAt: new Date(useModified ? modified : now).toISOString() }
+}
