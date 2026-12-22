@@ -7,6 +7,7 @@ ALTER TABLE recorded_audio_blob
 -- Detached rows are staged uploads or pending deletions, including account withdrawal.
 CREATE TABLE private_audio_object (
   object_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  bucket VARCHAR(63) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   asset_id BIGINT NULL UNIQUE,
   retry_at DATETIME(3) NOT NULL,
   attempts INT NOT NULL DEFAULT 0,
