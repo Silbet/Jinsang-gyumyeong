@@ -21,7 +21,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
-@Profile("!test")
+// Cached MySQL test contexts share one schema. Only the job fixture should consume its queue.
+@Profile("!test & (!mysql-it | worker-it)")
 @RestController
 @RequestMapping("/api/v1/records/{recordId}/jobs")
 class RecordJobs {
