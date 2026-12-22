@@ -31,6 +31,7 @@ const errors = {
   SUPPLEMENT_CONFLICT: '같은 보완 요청으로 다른 내용이 전송됐어요. 최신 기록을 다시 열어 확인해 주세요.',
   INVALID_RECORD_ID: '올바른 기록 번호가 아니에요.',
   INVALID_CURSOR: '목록 위치가 올바르지 않아요. 다시 불러와 주세요.',
+  INVALID_FILTER: '조회 조건을 확인해 주세요. 시작일은 종료일과 같거나 이전이어야 해요.',
   REVIEW_TOO_LONG: '발언 1,200개, 한 발언 2,000자, 전체 3만 자까지 가능해요. 원본은 내 기록에서 저장하고 짧게 나눠 녹음해 주세요.',
   REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
 }
@@ -44,6 +45,49 @@ export const verdicts = { NEITHER: '진상 없음', BOTH: '막상막하', EMPLOY
 export const levels = { NONE: '없음', MILD: '경미', CAUTION: '주의', SEVERE: '심각' }
 export function validId(id) {
   return Number.isSafeInteger(id) && id > 0
+}
+
+function localDayStartIso(dateStr, addDays = 0) {
+  if (!dateStr) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)
+  if (!match) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const check = new Date(year, month - 1, day, 0, 0, 0, 0)
+  if (Number.isNaN(check.getTime()) || check.getFullYear() !== year
+      || check.getMonth() !== month - 1 || check.getDate() !== day) {
+    return undefined
+  }
+  const target = addDays ? new Date(year, month - 1, day + addDays, 0, 0, 0, 0) : check
+  const iso = target.toISOString()
+  if (!/^[1-9]\d{3}-/.test(iso)) return undefined
+  return iso
+}
+
+export function historyQuery({ before = null, fromDate = '', untilDate = '', status = '', verdict = '' } = {}) {
+  const params = new URLSearchParams()
+  if (before !== null && before !== undefined) {
+    if (!validId(before)) return null
+    params.set('before', String(before))
+  }
+  if (fromDate && untilDate && fromDate > untilDate) return null
+  const fromIso = localDayStartIso(fromDate, 0)
+  const untilIso = localDayStartIso(untilDate, 1)
+  if (fromIso === undefined || untilIso === undefined) return null
+  if (fromIso) params.set('from', fromIso)
+  if (untilIso) params.set('until', untilIso)
+  if (status) {
+    if (!Object.hasOwn(states, status)) return null
+    params.set('status', status)
+  }
+  if (verdict) {
+    if (!Object.hasOwn(verdicts, verdict)) return null
+    if (status && status !== 'COMPLETED') return null
+    params.set('verdict', verdict)
+  }
+  const query = params.toString()
+  return query ? '?' + query : ''
 }
 
 export function recordApi(memberId, signal, fetcher = fetch) {

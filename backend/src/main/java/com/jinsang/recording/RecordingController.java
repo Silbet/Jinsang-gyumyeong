@@ -3,8 +3,13 @@ package com.jinsang.recording;
 import com.jinsang.auth.SessionAuth;
 import com.jinsang.history.HistorySearchService;
 import com.jinsang.history.HistorySearchService.AuthenticatedOwner;
+import com.jinsang.history.HistorySearchService.Filters;
+import com.jinsang.history.HistorySearchService.Status;
+import com.jinsang.history.HistorySearchService.Verdict;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -60,11 +65,50 @@ class RecordingController {
     }
 
     @GetMapping
-    ResponseEntity<?> list(@RequestParam(required = false) String before, HttpServletRequest request) {
+    ResponseEntity<?> list(HttpServletRequest request) {
         long memberId = owner(request);
+        String before = singleParam(request, "before", "INVALID_CURSOR");
         Long cursor = before == null ? null : RecordFailure.parsePositiveId(before, "INVALID_CURSOR");
-        var page = history.recent(new AuthenticatedOwner(memberId), cursor);
+        Filters filters = parseFilters(request);
+        var page = history.recent(new AuthenticatedOwner(memberId), filters, cursor);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
+    }
+
+    private static Filters parseFilters(HttpServletRequest request) {
+        String rawFrom = singleParam(request, "from", "INVALID_FILTER");
+        String rawUntil = singleParam(request, "until", "INVALID_FILTER");
+        String rawStatus = singleParam(request, "status", "INVALID_FILTER");
+        String rawVerdict = singleParam(request, "verdict", "INVALID_FILTER");
+        try {
+            Instant from = parseUtcInstant(rawFrom);
+            Instant until = parseUtcInstant(rawUntil);
+            Status status = rawStatus == null ? null : Status.valueOf(rawStatus);
+            Verdict verdict = rawVerdict == null ? null : Verdict.valueOf(rawVerdict);
+            return new Filters(from, until, status, verdict);
+        } catch (IllegalArgumentException | DateTimeParseException ex) {
+            throw new RecordFailure(400, "INVALID_FILTER");
+        }
+    }
+
+    private static String singleParam(HttpServletRequest request, String name, String errorCode) {
+        String[] values = request.getParameterValues(name);
+        if (values == null) {
+            return null;
+        }
+        if (values.length != 1 || values[0] == null || values[0].isBlank()) {
+            throw new RecordFailure(400, errorCode);
+        }
+        return values[0];
+    }
+
+    private static Instant parseUtcInstant(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (!raw.endsWith("Z")) {
+            throw new RecordFailure(400, "INVALID_FILTER");
+        }
+        return Instant.parse(raw);
     }
 
     @GetMapping("/{recordId}/audio")

@@ -2,8 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
-  maskSelection, undoMask, separateSpeech, overlapsPrevious,
-  reviewBody, splitAt, supplementBody, unchanged,
+  maskAllOccurrences, maskSelection, overlapsMaskToken, undoBatchMask, undoMask, separateSpeech, overlapsPrevious,
+  removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
 } from './review.js'
 import { clock } from './capture.js'
 
@@ -22,6 +22,7 @@ const context = ref(props.transcript.contextRedacted ?? '')
 const checked = ref(false)
 const tip = ref('')
 const requestKey = ref(crypto.randomUUID())
+const metrics = computed(() => reviewMetrics(context.value, turns.value))
 const warning = computed(() => lengthWarning(context.value, turns.value))
 const noChange = computed(() => isSupplement.value &&
   unchanged(props.transcript, employee.value, self.value, context.value, turns.value))
@@ -33,8 +34,16 @@ watch(body, () => {
   requestKey.value = crypto.randomUUID()
 })
 const history = ref(new Map())
+const lastBatch = ref(null)
+const batchNotice = ref('')
+const deletedTurns = ref([])
 const active = ref(null)
 const fields = new Map()
+
+function clearBatchNotice() {
+  lastBatch.value = null
+  batchNotice.value = ''
+}
 
 function submitForm() {
   if (!body.value || !checked.value || props.busy) return
@@ -42,22 +51,51 @@ function submitForm() {
 }
 
 function markEdited(turn) {
+  clearBatchNotice()
   history.value.delete(turn.id)
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
 }
 
 function addTurn(index) {
-  if (insertManualTurn(turns.value, index, (turns.value[index - 1]?.speaker === 'A' ? 'B' : 'A'))) {
+  clearBatchNotice()
+  const neighbor = index === 0 ? turns.value[0]?.speaker : turns.value[index - 1]?.speaker
+  if (insertManualTurn(turns.value, index, neighbor === 'A' ? 'B' : 'A')) {
     const id = turns.value[index].id
     nextTick(() => fields.get(id)?.focus())
   }
 }
 
-function removeManualTurn(index) {
-  if (turns.value[index]?.origin === 'MANUAL' && turns.value.length > 1) {
-    history.value.delete(turns.value[index].id)
-    turns.value.splice(index, 1)
+function deleteTurn(index) {
+  clearBatchNotice()
+  const target = turns.value[index]
+  if (!target || turns.value.length <= 1) return
+  history.value.delete(target.id)
+  const removed = removeTurn(turns.value, index)
+  if (removed) {
+    deletedTurns.value = [...deletedTurns.value.slice(-9), removed]
   }
+}
+
+function undoDeleteTurn() {
+  clearBatchNotice()
+  const stack = deletedTurns.value
+  if (!stack.length) return
+  const last = stack[stack.length - 1]
+  if (restoreTurn(turns.value, last)) {
+    deletedTurns.value = stack.slice(0, -1)
+    checked.value = false
+    nextTick(() => fields.get(last.turn.id)?.focus())
+  }
+}
+
+function undoLastBatch() {
+  if (!lastBatch.value) return
+  const { restoredTurns, restoredContext, nextContext } = undoBatchMask(
+    history.value, turns.value, lastBatch.value, context.value,
+  )
+  if (restoredContext) context.value = nextContext
+  if (restoredTurns || restoredContext) checked.value = false
+  clearBatchNotice()
 }
 
 function undoShortcut(event, turn, index) {
@@ -77,15 +115,47 @@ function edit(action, index) {
   const end = field?.selectionEnd
   const next = turns.value[index + 1]
   if (action === 'mask') {
+    clearBatchNotice()
     if (!maskSelection(history.value, turn, start, end)) tip.value = '가릴 글자를 먼저 선택해 주세요.'
     else nextTick(() => {
       field.focus()
       field.setSelectionRange(start + 4, start + 4)
     })
+  } else if (action === 'maskAll') {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start >= end) {
+      tip.value = '가릴 글자를 먼저 선택해 주세요.'
+      return
+    }
+    if (overlapsMaskToken(turn.redactedText, start, end)) {
+      tip.value = '이미 가린 표시는 일괄 가리기할 수 없어요.'
+      return
+    }
+    const selected = turn.redactedText.slice(start, end)
+    const outcome = maskAllOccurrences(history.value, turns.value, selected, context.value)
+    if (!outcome.ok) {
+      tip.value = outcome.reason === 'SHORT'
+        ? '같은 문구 모두 가리기는 2글자 이상 선택해 주세요.'
+        : outcome.reason === 'ALREADY_MASKED'
+          ? '이미 가린 표시는 일괄 가리기할 수 없어요.'
+          : outcome.reason === 'TOO_LONG'
+            ? '일괄 가리기 후 글자 수 한도를 넘어 적용하지 않았어요.'
+            : '가릴 문구를 찾지 못했어요.'
+      return
+    }
+    context.value = outcome.nextContext
+    lastBatch.value = outcome.batch
+    batchNotice.value = outcome.affectedTurns === 0 && outcome.contextHits > 0
+      ? `상황 설명 ${outcome.contextHits}곳을 가렸어요.`
+      : outcome.contextHits > 0
+        ? `발언 ${outcome.affectedTurns}곳(${outcome.turnHits}회)과 상황 설명 ${outcome.contextHits}곳을 한꺼번에 가렸어요.`
+        : `발언 ${outcome.affectedTurns}곳(총 ${outcome.turnHits}회)을 한꺼번에 가렸어요.`
+    checked.value = false
   } else if (action === 'undo') {
+    clearBatchNotice()
     undoMask(history.value, turn)
     checked.value = false
   } else if (action === 'merge') {
+    clearBatchNotice()
     if (!canMergeNext(turns.value, index)) {
       tip.value = turn.speaker !== next?.speaker || !turn.speaker
         ? '같은 사람이 말한 내용이면 두 발언의 화자를 같게 바꾼 뒤 합쳐 주세요.'
@@ -97,6 +167,7 @@ function edit(action, index) {
       history.value.delete(next.id)
     }
   } else {
+    clearBatchNotice()
     const overlap = action === 'overlap'
     const ok = overlap ? separateSpeech(turns.value, index, start, end) : splitAt(turns.value, index, start)
     if (ok) {
@@ -129,6 +200,21 @@ function edit(action, index) {
           </select>
         </label>
       </div>
+      <div class="review-toolbar">
+        <span class="review-counter" :class="{ near: metrics.nearLimit, over: metrics.overLimit }" role="status">
+          발언 {{ metrics.turnCount.toLocaleString('ko-KR') }} / {{ metrics.maxTurns.toLocaleString('ko-KR') }}개
+          · 전체 {{ metrics.totalChars.toLocaleString('ko-KR') }} / {{ metrics.maxTotal.toLocaleString('ko-KR') }}자
+        </span>
+        <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="addTurn(0)">맨 앞에 발언 추가</button>
+      </div>
+      <div v-if="batchNotice" class="undo-banner" role="status">
+        <span>{{ batchNotice }}</span>
+        <button type="button" class="text-action" @click="undoLastBatch">일괄 가리기 되돌리기</button>
+      </div>
+      <div v-if="deletedTurns.length" class="undo-banner" role="status">
+        <span>삭제한 발언 {{ deletedTurns.length }}개를 되돌릴 수 있어요.</span>
+        <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="undoDeleteTurn">삭제 되돌리기</button>
+      </div>
       <div v-for="(turn, i) in turns" :key="turn.id" class="turn">
         <div class="speaker-row">
           <select v-model="turn.speaker" :aria-label="(i + 1) + '번 화자'" @change="markEdited(turn)">
@@ -138,13 +224,16 @@ function edit(action, index) {
             {{ self && turn.speaker === self ? ' · 나' : '' }}
             {{ turn.origin === 'MANUAL' ? ' · 직접 추가' : '' }}</small>
           <small v-if="overlapsPrevious(turns, i)">앞 발언과 시간이 겹쳐요 · 원음 확인</small>
-          <small v-if="turn.startMs != null" class="stamp">{{ clock(turn.startMs) }}</small>
+          <small class="stamp">
+            <template v-if="turn.startMs != null">{{ clock(turn.startMs) }} · </template>{{ turn.redactedText.length.toLocaleString('ko-KR') }} / 2,000자
+          </small>
         </div>
         <textarea v-model="turn.redactedText" :aria-label="(i + 1) + '번 발언'" maxlength="2000" required
           :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
           rows="2" @keydown="undoShortcut($event, turn, i)" @input="markEdited(turn); tip = ''" />
         <div class="edit-tools">
           <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
+          <button type="button" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
           <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
           <button v-if="history.has(turn.id)" type="button" @click="edit('undo', i)">가리기 되돌리기</button>
           <button v-if="hasAudio && turn.startMs != null" type="button" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
@@ -152,16 +241,21 @@ function edit(action, index) {
           <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
           <button type="button" :disabled="turns.length >= maxTurns"
             :aria-label="(i + 1) + '번 뒤에 발언 추가'" @click="addTurn(i + 1)">뒤에 발언 추가</button>
-          <button v-if="turn.origin === 'MANUAL' && turns.length > 1" type="button" @click="removeManualTurn(i)">추가 발언 지우기</button>
+          <button v-if="turns.length > 1" type="button"
+            :aria-label="(turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제') + ' (' + (i + 1) + '번)'"
+            @click="deleteTurn(i)">
+            {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제' }}
+          </button>
         </div>
         <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
       </div>
-      <div v-if="isSupplement" class="edit-tools">
-        <button type="button" :disabled="turns.length >= maxTurns" @click="addTurn(0)">맨 앞에 발언 추가</button>
-      </div>
 
-      <label>상황 설명 <span class="optional">선택</span>
-        <textarea v-model="context" rows="2" maxlength="2000"
+      <label class="context-field">
+        <span class="context-label-row">
+          <span>상황 설명 <span class="optional">선택</span></span>
+          <small class="metadata">{{ metrics.contextChars.toLocaleString('ko-KR') }} / 2,000자</small>
+        </span>
+        <textarea v-model="context" rows="2" maxlength="2000" @input="clearBatchNotice()"
           :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'" />
       </label>
       <p v-if="warning" role="alert">{{ warning }}</p>
