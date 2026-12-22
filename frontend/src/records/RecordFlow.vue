@@ -502,6 +502,6 @@ async function downloadAudio() {
         <button v-if="screen === 'history'" class="text-action" @click="reloadHistory">다시 확인</button>
       </div>
     </div>
-    <MeasurementPanel v-if="qa" :runs="runs" :current="measured" @compare="qa.compare" />
+    <MeasurementPanel v-if="qa" :runs="runs" :current="measured" :draft="draft" @compare="qa.compare" />
   </div>
 </template>
