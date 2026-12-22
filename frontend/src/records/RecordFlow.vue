@@ -9,7 +9,7 @@ import AnalysisResult from './AnalysisResult.vue'
 import './records.css'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
-const emit = defineEmits(['expired'])
+const emit = defineEmits(['expired', 'navigate'])
 const abort = new AbortController()
 const api = recordApi(props.memberId, abort.signal)
 const runs = ref([])
@@ -57,7 +57,23 @@ const supplementDraft = computed(() => {
 })
 const tabs = { record: '녹음', history: '내 기록', account: '계정' }
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
-let poll, attempts = 0
+let poll, attempts = 0, generation = 0
+const playbackError = ref('')
+const downloadError = ref('')
+const downloading = ref(false)
+let seek
+function dateLabel(value, utc = false) {
+  if (typeof value !== 'string' || !value) return '시각 정보 없음'
+  const hasZone = /(?:Z|[+-]\d\d:\d\d)$/.test(value)
+  const date = new Date(utc && !hasZone ? value + 'Z' : value)
+  return Number.isFinite(date.getTime()) ? dates.format(date) : '시각 정보 없음'
+}
+function cancelPending() {
+  generation++
+  clearTimeout(poll)
+  seek?.abort()
+  playbackError.value = downloadError.value = ''
+}
 let completedAfterRetry = null
 
 function focusPanel() {
@@ -65,7 +81,7 @@ function focusPanel() {
 }
 
 function clear() {
-  clearTimeout(poll)
+  cancelPending()
   attempts = 0
   error.value = removal.value = ''
   reloadSuggested.value = false
@@ -76,7 +92,7 @@ function clear() {
 
 async function perform(label, work) {
   if (waiting.value) return
-  clearTimeout(poll)
+  cancelPending()
   error.value = ''
   reloadSuggested.value = false
   waiting.value = label
@@ -88,6 +104,21 @@ async function perform(label, work) {
     error.value = message(err)
     reloadSuggested.value = ['SUPPLEMENT_VERSION_MISMATCH', 'SUPPLEMENT_CONFLICT',
       'SUPPLEMENT_LIMIT_REACHED', 'SUPPLEMENT_NOT_ALLOWED', 'ANALYSIS_VERSION_MISMATCH'].includes(err.code)
+    if (id.value && draft.value && (err.code === 'TRANSCRIPT_LOCKED' || !err.status || err.status >= 500 || err.status === 200)) {
+      reloadSuggested.value = true
+      try {
+        const latest = await api(path.value)
+        if (latest.recordId === id.value && latest.transcript && Object.hasOwn(states, latest.status)) {
+          draft.value = null
+          await refresh(latest)
+          error.value = ''
+          focusPanel()
+        }
+      } catch (again) {
+        if (again.status === 401) emit('expired')
+      }
+      return
+    }
     if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
       // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
       try {
@@ -168,6 +199,7 @@ function navigate(tab) {
   if (waiting.value || active.value) return
   if ((draft.value || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
+  emit('navigate')
   qa?.reset()
   const fromDetail = screen.value === 'detail'
   clear()
@@ -178,20 +210,32 @@ function navigate(tab) {
   focusPanel()
 }
 
-async function refresh() {
-  const data = await api(path.value)
+async function refresh(snapshot = null) {
+  const token = generation
+  const data = snapshot ?? await api(path.value)
+  if (token !== generation) return
   if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
   detail.value = data
   qa?.result(data)
   if (!data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
     const text = await api(path.value + '/transcript')
+    if (token !== generation) return
     if (text.recordId !== id.value || !text.utterances?.length || text.maskState === 'REVIEWED') {
       throw new Error('Review changed')
     }
     draft.value = text
   }
   if (working.value && attempts++ < 40 && !abort.signal.aborted) {
-    poll = setTimeout(() => perform('진행 상태를 확인하고 있어요', refresh), 3000)
+    poll = setTimeout(async () => {
+      if (token !== generation) return
+      try {
+        await refresh()
+      } catch (err) {
+        if (token !== generation) return
+        if (err.status === 401) emit('expired')
+        else error.value = message(err)
+      }
+    }, 3000)
   }
 }
 
@@ -251,6 +295,9 @@ function submitSupplement({ body, key }) {
   })
 }
 
+function confirmReload() {
+  return window.confirm('저장되지 않은 편집 내용이 사라질 수 있어요. 최신 기록을 열까요?')
+}
 function remove() {
   const audioOnly = removal.value === 'audio'
   removal.value = ''
@@ -271,17 +318,59 @@ function leave() {
   return !(active.value || draft.value || supplementing.value)
     || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
-defineExpose({ leave, goHome: () => navigate('record') })
-onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
+defineExpose({ focusPanel, leave, goHome: () => navigate('record') })
+onBeforeUnmount(() => { cancelPending(); abort.abort() })
 const player = ref(null)
 async function listen(startMs) {
   const audio = player.value
   if (!audio) return
+  seek?.abort()
+  const controller = seek = new AbortController()
+  const { signal } = controller
+  playbackError.value = ''
   try {
+    if (audio.readyState < 1) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Metadata timeout')), 15000)
+        const done = callback => () => { clearTimeout(timer); callback() }
+        audio.addEventListener('loadedmetadata', done(resolve), { once: true, signal })
+        audio.addEventListener('error', done(reject), { once: true, signal })
+        signal.addEventListener('abort', done(reject), { once: true })
+        audio.load()
+      })
+    }
+    if (signal.aborted || audio !== player.value) return
     audio.currentTime = Math.max(0, startMs / 1000 - 0.5)
     await audio.play()
   } catch {
-    error.value = '원본 재생 버튼으로 다시 들어 주세요.'
+    if (!signal.aborted) playbackError.value = '원본 재생 버튼으로 다시 들어 주세요.'
+  } finally {
+    controller.abort()
+  }
+}
+
+async function downloadAudio() {
+  if (downloading.value) return
+  const record = id.value
+  downloading.value = true
+  downloadError.value = ''
+  try {
+    const { blob, name } = await api(path.value + '/audio?download=true', { download: true, timeout: 90000 })
+    if (record !== id.value || abort.signal.aborted) return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = name
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+    if (measured.value) measured.value.downloadClicked = true
+  } catch (err) {
+    if (record !== id.value || abort.signal.aborted) return
+    if (err.status === 401) emit('expired')
+    else downloadError.value = message(err)
+  } finally {
+    downloading.value = false
   }
 }
 </script>
@@ -333,7 +422,7 @@ async function listen(startMs) {
           {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 기간이나 상태 필터를 바꿔 보세요.' : '저장한 대화가 없어요. 전송에 동의한 녹음만 이곳에 남아요.' }}
         </p>
         <button class="entry" v-for="item in entries" :key="item.id" :disabled="!!waiting" @click="open(item.id)">
-          <span>{{ dates.format(new Date(item.savedAtUtc + 'Z')) }}
+          <span>{{ dateLabel(item.savedAtUtc, true) }}
             <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
           </span>
           <span>{{ verdicts[item.finalVerdict] || states[item.status] }}　›</span>
@@ -345,6 +434,11 @@ async function listen(startMs) {
           <template v-if="supplementDraft">
             <span class="marker">02 &nbsp; 대본·상황 보완</span>
             <h1>빠진 맥락을 보완해 주세요</h1>
+            <div v-if="detail.missing" class="comfort">
+              <strong>AI가 추가로 확인하고 싶은 내용</strong>
+              <p>{{ detail.missing.reason }}</p>
+              <p v-for="(q, index) in detail.missing.questions" :key="index">{{ q }}</p>
+            </div>
           </template>
           <AnalysisResult v-else-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail"
             :busy="!!waiting || !!removal" @supplement="removal = ''; supplementing = true; focusPanel()" />
@@ -354,14 +448,17 @@ async function listen(startMs) {
           </template>
           <template v-else>
             <span class="marker">{{ states[detail.status] }}</span>
-            <h1>{{ working ? '대화를 정리하고 있어요' : confirmed ? '검토한 대본이 있어요' : '원본을 저장했어요' }}</h1>
+            <h1>{{ detail.status === 'FAILED' ? (confirmed ? '대본 분석에 실패했어요' : '음성 변환에 실패했어요') : working ? '대화를 정리하고 있어요' : confirmed ? '검토한 대본이 있어요' : '원본을 저장했어요' }}</h1>
             <p v-if="working">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
           </template>
         </template>
-        <p class="metadata">{{ dates.format(new Date(detail.recordedAt)) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
+        <p class="metadata">{{ dateLabel(detail.recordedAt) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
           <audio ref="player" @playing="measured && (measured.played = true)" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
-          <a class="download" @click="measured && (measured.downloadClicked = true)" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
+          <button type="button" class="text-action" :disabled="downloading" @click="downloadAudio">
+            {{ downloading ? '다운로드 준비 중…' : '원본 다운로드' }}
+          </button>
+          <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
         </template>
         <details v-if="confirmed && !supplementDraft" class="reviewed">
           <summary>검토한 대본 보기 (v{{ detail.transcript.version }})</summary>
@@ -374,7 +471,7 @@ async function listen(startMs) {
           <p v-if="detail.transcript.contextRedacted">사용자 추가 상황 설명 (녹취 원문 아님) · {{ detail.transcript.contextRedacted }}</p>
         </details>
         <template v-if="!waiting && !removal && !supplementDraft">
-          <button v-if="working" class="secondary wide" @click="perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
+          <button v-if="working" class="secondary wide" @click="attempts = 0; perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
           <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', () => analyse(detail.transcript.version))">검토한 대본으로 분석하기</button>
           <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
             @click="perform('녹음을 대본으로 바꾸고 있어요', transcribe)">대본 변환 재시도</button>
@@ -383,15 +480,15 @@ async function listen(startMs) {
             <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
           </div>
         </template>
-        <TranscriptReview :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
+        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
           :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
-        <TranscriptReview :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
+        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
           mode="supplement" :busy="!!waiting" @confirm="submitSupplement" @cancel="supplementing = false; focusPanel()" />
-        <div v-if="removal" class="prompt">
+        <div v-if="removal" class="prompt" role="group" aria-label="삭제 확인">
           <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
           <p>삭제하면 되돌릴 수 없어요.</p>
           <div class="actions">
-            <button class="secondary" @click="removal = ''">취소</button>
+            <button class="secondary" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
             <button class="danger" @click="remove">삭제하기</button>
           </div>
         </div>
@@ -399,7 +496,7 @@ async function listen(startMs) {
       <div v-if="waiting" class="progress-note" role="status">{{ waiting }}</div>
       <div v-if="error" class="rec-alert" role="alert">
         {{ error }}
-        <button v-if="id && !draft && (!supplementing || reloadSuggested)" class="text-action" @click="open(id)">
+        <button v-if="id && ((!draft && !supplementing) || reloadSuggested)" class="text-action" @click="(!draft || confirmReload()) && open(id)">
           {{ reloadSuggested ? '최신 기록 다시 열기' : '기록 다시 열기' }}
         </button>
         <button v-if="screen === 'history'" class="text-action" @click="reloadHistory">다시 확인</button>

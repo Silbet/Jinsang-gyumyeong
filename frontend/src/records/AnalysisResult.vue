@@ -1,11 +1,12 @@
 <script setup>
 import { computed } from 'vue'
-import { nicknames } from './nicknames.js'
+import { nicknames, safetyFirst } from './nicknames.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { levels, verdicts } from './api.js'
 const props = defineProps({ detail: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['supplement'])
+const safety = computed(() => safetyFirst(props.detail.result))
 const badges = computed(() => nicknames(props.detail))
 function quote(id) {
   return props.detail.transcript.turns.find(t => t.turnId === id)
@@ -21,6 +22,7 @@ function originLabel(origin) {
   <div v-if="detail.result" class="outcome">
     <span class="marker">03 &nbsp; 분석 결과</span>
     <h1>{{ verdicts[detail.result.verdict] }}</h1>
+    <p v-if="safety" class="safety" role="alert">안전이 먼저예요. 위험하다면 대화를 멈추고 주변에 도움을 요청하세요.</p>
     <p>{{ detail.result.summary }}</p>
     <div class="ratings">
       <div v-for="side in ['employee', 'customer']" :key="side" :class="detail.result[side + 'Level']">
@@ -33,8 +35,9 @@ function originLabel(origin) {
     <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
     <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
       <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</strong>
+      <span v-if="levels[finding.level]" class="grade">{{ levels[finding.level] }}</span>
       <div v-if="badges.has(i)" class="behavior" :data-group="badges.get(i).code[0]">
-        <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="none" overflow="hidden">
+        <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="xMidYMid meet" overflow="hidden">
           <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
           <image v-else :href="secondSheet" width="1402" height="1122" />
         </svg>
@@ -54,7 +57,7 @@ function originLabel(origin) {
       <p v-if="finding.alternative">다르게 표현하면 “{{ finding.alternative }}”</p>
     </div>
     <template v-if="detail.result.response">
-      <h2>다음에는 이렇게 말해 보세요</h2>
+      <h2>{{ safety ? '안전을 위한 대응 안내' : '다음에는 이렇게 말해 보세요' }}</h2>
       <p>{{ detail.result.response.advice }}</p>
       <blockquote>{{ detail.result.response.example }}</blockquote>
     </template>
@@ -75,6 +78,8 @@ function originLabel(origin) {
 </template>
 
 <style scoped>
+.grade { display: inline-block; margin-inline-start: 6px; padding: 2px 8px; background: #edf2f7; border-radius: 10px; }
+.records .safety { color: #b91c1c; font-weight: 700; }
 .behavior {
   display: flex;
   align-items: center;

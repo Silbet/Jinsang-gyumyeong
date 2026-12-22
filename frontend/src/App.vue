@@ -53,7 +53,6 @@ const busy = ref(false)
 const emailField = ref(null)
 const passwordField = ref(null)
 const confirmationField = ref(null)
-const title = ref(null)
 const heading = computed(() => mode.value === 'signup' ? '계정을 만들어 볼까요?' : '다시 만나 반가워요')
 
 function clearError() {
@@ -91,6 +90,7 @@ async function restore() {
 }
 
 async function switchMode(value, message = '') {
+  resetSocialLink()
   mode.value = value
   hideRevision.value++
   password.value = ''
@@ -102,6 +102,7 @@ async function switchMode(value, message = '') {
 }
 
 async function openReset() {
+  resetSocialLink()
   hideRevision.value++
   password.value = ''
   confirmation.value = ''
@@ -122,7 +123,7 @@ async function closeReset(completed = false) {
   } else {
     if (state.value === 'loading') await restore()
     await nextTick()
-    if (member.value) title.value?.focus()
+    if (member.value) flow.value?.focusPanel()
     else emailField.value?.focus()
   }
 }
@@ -149,12 +150,13 @@ async function submit() {
       busy.value = false
       await switchMode('login', '가입했어요. 이메일과 비밀번호로 로그인해 주세요.')
     } else {
+      resetSocialLink()
       member.value = await authRequest('/sessions', { method: 'POST', body: credentials })
       storeRememberedEmail(remember.value, member.value.email)
       password.value = ''
       confirmation.value = ''
       await nextTick()
-      title.value?.focus()
+      flow.value?.focusPanel()
     }
   } catch (e) {
     busy.value = false
@@ -222,7 +224,7 @@ async function changeView(open) {
   clearError()
   await nextTick()
   if (open) currentField.value?.focus()
-  else title.value?.focus()
+  else flow.value?.focusPanel()
 }
 
 async function changePassword() {
@@ -306,7 +308,8 @@ async function socialStart(provider, mode) {
       await returnToLogin('로그인 시간이 만료됐어요. 다시 로그인해 주세요.')
     } else {
       socialMessage.value = e?.code === 'WRONG_CURRENT_PASSWORD' ? '현재 비밀번호를 확인해 주세요.'
-        : '소셜 연결을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+        : mode === 'login' ? '소셜 로그인을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+          : '소셜 연결을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.'
     }
   } finally {
     busy.value = false
@@ -346,7 +349,9 @@ onMounted(() => {
 
     <main id="main-content" class="shell-main" tabindex="-1">
       <p v-if="member && error && !changeOpen" role="alert" class="alert">{{ error }}</p>
-      <p v-if="socialMessage" role="status" class="notice">{{ socialMessage }}</p>
+      <p v-if="socialMessage" role="status" class="notice">{{ socialMessage }}
+        <button class="inline-link" type="button" @click="socialMessage = ''">안내 닫기</button>
+      </p>
       <PasswordReset v-if="resetOpen" ref="resetForm" :token="resetToken"
         @cancel="closeReset()" @completed="closeReset(true)" />
       <section v-else-if="state === 'loading'" class="shell-card" aria-busy="true">
@@ -378,10 +383,10 @@ onMounted(() => {
         </form>
         <button class="inline-link" type="button" :disabled="busy" @click="changeView(false)">홈으로 돌아가기</button>
       </section>
-      <RecordFlow v-else-if="member" ref="flow" :member-id="member.memberId" :key="member.memberId"
+      <RecordFlow @navigate="resetSocialLink" v-else-if="member" ref="flow" :member-id="member.memberId" :key="member.memberId"
         @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')">
         <span class="eyebrow">내 계정</span>
-        <h1 ref="title" tabindex="-1">계정 관리</h1>
+        <h1 tabindex="-1">계정 관리</h1>
         <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
         <div v-if="member.email" class="social-note">
           <strong>소셜 계정 연결</strong>
@@ -450,11 +455,11 @@ onMounted(() => {
               {{ busy ? '확인 중…' : mode === 'signup' ? '가입하기' : '로그인' }}
             </button>
           </form>
-          <div v-if="socialConfigured || socialStatus === 'error'" class="social-note">
+          <div class="social-note">
             <strong>소셜 계정으로 시작하기</strong>
             <small>처음이면 가입하고, 이미 사용한 계정이면 바로 로그인해요.</small>
             <small>기존 이메일 계정과 연결하려면 먼저 이메일로 로그인해 주세요.</small>
-            <div class="account-links">
+            <div v-if="socialConfigured" class="account-links">
               <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
                 :disabled="busy || !socialAvailability[provider]" @click="socialStart(provider, 'login')">
                 {{ label }}로 계속하기

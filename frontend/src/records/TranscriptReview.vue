@@ -11,6 +11,7 @@ const props = defineProps({
   transcript: { type: Object, required: true },
   busy: Boolean,
   hasAudio: Boolean,
+  playbackError: String,
   mode: { type: String, default: 'initial' },
 })
 const emit = defineEmits(['confirm', 'discard', 'cancel', 'listen'])
@@ -39,8 +40,28 @@ const batchNotice = ref('')
 const deletedTurns = ref([])
 const active = ref(null)
 const fields = new Map()
+let selection = null
+let pendingSelection = null
+const listening = ref(null)
+
+function remember(event, turn) {
+  const el = event.target
+  if (document.activeElement !== el || el.value !== turn.redactedText) return
+  const start = el.selectionStart, end = el.selectionEnd
+  if (event.type === 'touchend' && start === end && selection?.id === turn.id && selection.start !== selection.end) return
+  selection = { id: turn.id, start, end }
+}
+
+function prepare(turn) {
+  const field = fields.get(turn.id)
+  if (document.activeElement === field && field.selectionStart !== field.selectionEnd) {
+    selection = { id: turn.id, start: field.selectionStart, end: field.selectionEnd }
+  }
+  pendingSelection = selection?.id === turn.id ? selection : null
+}
 
 function clearBatchNotice() {
+  pendingSelection = selection = null
   lastBatch.value = null
   batchNotice.value = ''
 }
@@ -111,12 +132,18 @@ function edit(action, index) {
   const field = fields.get(turn.id)
   active.value = turn.id
   tip.value = ''
-  const start = field?.selectionStart
-  const end = field?.selectionEnd
+  const saved = pendingSelection ?? selection
+  const useSaved = saved?.id === turn.id
+  const start = useSaved ? saved.start : field?.selectionStart
+  const end = useSaved ? saved.end : field?.selectionEnd
+  selection = pendingSelection = null
   const next = turns.value[index + 1]
   if (action === 'mask') {
     clearBatchNotice()
-    if (!maskSelection(history.value, turn, start, end)) tip.value = '가릴 글자를 먼저 선택해 주세요.'
+    if (overlapsMaskToken(turn.redactedText, start, end)) tip.value = '이미 가린 부분은 다시 가릴 수 없어요.'
+    else if (start < end && (turn.redactedText.length + 4 - (end - start) > metrics.value.maxText ||
+      metrics.value.totalChars + 4 - (end - start) > metrics.value.maxTotal)) tip.value = '가리기 후 글자 수 한도를 넘어요.'
+    else if (!maskSelection(history.value, turn, start, end)) tip.value = '가릴 글자를 먼저 선택해 주세요.'
     else nextTick(() => {
       field.focus()
       field.setSelectionRange(start + 4, start + 4)
@@ -172,7 +199,8 @@ function edit(action, index) {
     const ok = overlap ? separateSpeech(turns.value, index, start, end) : splitAt(turns.value, index, start)
     if (ok) {
       history.value.delete(turn.id)
-      nextTick(() => fields.get(turns.value[index + 1].id)?.focus())
+      const added = turns.value[index] === turn ? turns.value[index + 1] : turns.value[index]
+      nextTick(() => fields.get(added.id)?.focus())
     } else {
       tip.value = overlap ? '화자를 정하고 상대방이 말한 부분만 선택해 주세요.' : '문장 중간에 커서를 놓아 주세요.'
     }
@@ -207,6 +235,7 @@ function edit(action, index) {
         </span>
         <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="addTurn(0)">맨 앞에 발언 추가</button>
       </div>
+      <div v-if="batchNotice || deletedTurns.length" class="undo-stack">
       <div v-if="batchNotice" class="undo-banner" role="status">
         <span>{{ batchNotice }}</span>
         <button type="button" class="text-action" @click="undoLastBatch">일괄 가리기 되돌리기</button>
@@ -214,6 +243,7 @@ function edit(action, index) {
       <div v-if="deletedTurns.length" class="undo-banner" role="status">
         <span>삭제한 발언 {{ deletedTurns.length }}개를 되돌릴 수 있어요.</span>
         <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="undoDeleteTurn">삭제 되돌리기</button>
+      </div>
       </div>
       <div v-for="(turn, i) in turns" :key="turn.id" class="turn">
         <div class="speaker-row">
@@ -230,14 +260,16 @@ function edit(action, index) {
         </div>
         <textarea v-model="turn.redactedText" :aria-label="(i + 1) + '번 발언'" maxlength="2000" required
           :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
+          @focus="remember($event, turn)" @select="remember($event, turn)" @selectionchange="remember($event, turn)"
+          @touchend="remember($event, turn)" @keyup="remember($event, turn)" @pointerdown="selection = pendingSelection = null"
           rows="2" @keydown="undoShortcut($event, turn, i)" @input="markEdited(turn); tip = ''" />
         <div class="edit-tools">
-          <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
-          <button type="button" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
-          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
+          <button type="button" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
+          <button type="button" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
+          <button type="button" :disabled="turns.length >= maxTurns" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('split', i)">나누기</button>
           <button v-if="history.has(turn.id)" type="button" @click="edit('undo', i)">가리기 되돌리기</button>
-          <button v-if="hasAudio && turn.startMs != null" type="button" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
-          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
+          <button v-if="hasAudio && turn.startMs != null" type="button" @click="listening = turn.id; emit('listen', turn.startMs)">여기부터 듣기</button>
+          <button type="button" :disabled="turns.length >= maxTurns" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
           <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
           <button type="button" :disabled="turns.length >= maxTurns"
             :aria-label="(i + 1) + '번 뒤에 발언 추가'" @click="addTurn(i + 1)">뒤에 발언 추가</button>
@@ -247,6 +279,7 @@ function edit(action, index) {
             {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제' }}
           </button>
         </div>
+        <p v-if="listening === turn.id && playbackError" role="alert" class="rec-alert">{{ playbackError }}</p>
         <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
       </div>
 

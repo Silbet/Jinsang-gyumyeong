@@ -86,7 +86,8 @@ export function measurement(runs) {
     if (!current || detail.recordId !== record || !['COMPLETED', 'NEEDS_INFO'].includes(detail.status)) return
     current.evidence = evidenceCheck(detail)
     current.verdict = detail.status === 'NEEDS_INFO' ? 'NEEDS_INFO' : detail.result?.verdict
-    current.listeningReview = ''
+    if (current.version !== detail.transcript?.version) current.listeningReview = ''
+    current.version = detail.transcript?.version
   }
   return { reset, begin, measure, compare, result, forRecord: id => record && record === id ? current : null }
 }

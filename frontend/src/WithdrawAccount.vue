@@ -28,7 +28,7 @@ async function withdraw() {
     dialog.value.close()
     emit('removed')
   } catch (err) {
-    if (err.status === 401) {
+    if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
       dialog.value.close()
       emit('expired')
     } else {
@@ -65,7 +65,14 @@ async function withdraw() {
   </dialog>
 </template>
 
+<style scoped src="./shell.css"></style>
 <style scoped>
+.inline-link { border: 0; cursor: pointer; }
+.auth-form { grid-template-columns: minmax(0, 1fr); }
+.auth-form input { font-size: 16px; }
+dialog { box-sizing: border-box; }
+dialog .danger { background: #a43729; color: white; }
+dialog .secondary { background: #edf3eb; color: #163d34; }
 dialog { width: min(92vw, 420px); max-height: 90dvh; border: 0; border-radius: 18px; padding: 22px; color: #163d34; }
 dialog::backdrop { background: #112f2ab3; }
 dialog p { line-height: 1.6; }

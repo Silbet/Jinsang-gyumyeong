@@ -33,13 +33,23 @@ const catalog = {
   'v2:D08': { example: '쓰레기만 두고 쏙', type: '수칙 위반·타인 방해', name: '뒤처리 탈주컵', sheet: 'n', box: '1095 886 305 229' },
 }
 
+const additionalTypes = {
+  'v2:A06': '비신체적 강요·보복 압박',
+  'v2:A07': '비신체적 강요·보복 압박',
+  'v2:D05': '사생활 침해',
+}
+
+export function safetyFirst(result) {
+  return [result?.employeeLevel, result?.customerLevel].includes('SEVERE') ||
+    !!result?.findings?.some(f => f.level === 'SEVERE' ||
+      ['성희롱·성적 접촉', '신체 위협·폭력', '신체 위협·폭력·기물 파손'].includes(f.type))
+}
+
 export function nicknames({ status, result, transcript }) {
   const badges = new Map()
   if (status !== 'COMPLETED' || !result?.findings || !transcript?.turns ||
       !['A', 'B'].includes(transcript.employeeSpeaker) ||
-      [result.employeeLevel, result.customerLevel].includes('SEVERE') ||
-      result.findings.some(f => f.level === 'SEVERE' ||
-        ['성희롱·성적 접촉', '신체 위협·폭력'].includes(f.type))) return badges
+      safetyFirst(result)) return badges
   const used = new Set()
   const turns = new Map(transcript.turns.map(t => [t.turnId, t]))
   result.findings.forEach((f, i) => {
@@ -48,7 +58,8 @@ export function nicknames({ status, result, transcript }) {
         !['EMPLOYEE', 'CUSTOMER'].includes(f.role)) return
     const card = catalog[f.nicknameCode]
     const staff = f.role === 'EMPLOYEE'
-    if (card.type !== f.type || f.level !== 'CAUTION' ||
+    const matches = card.type === f.type || (!!f.type && additionalTypes[f.nicknameCode] === f.type)
+    if (!matches || f.level !== 'CAUTION' ||
         (staff ? result.employeeLevel : result.customerLevel) !== 'CAUTION') return
     if (!f.evidenceIds?.length || !f.evidenceIds.every(id => {
       const t = turns.get(id)

@@ -37,7 +37,8 @@ export function insertManualTurn(turns, index, speaker) {
 }
 
 export function redact(turn, start, end) {
-  if (!validRange(turn.redactedText, start, end)) return false
+  if (!validRange(turn.redactedText, start, end) || overlapsMaskToken(turn.redactedText, start, end)
+      || turn.redactedText.length - (end - start) + 4 > maxText) return false
   turn.redactedText = turn.redactedText.slice(0, start) + '[가림]' + turn.redactedText.slice(end)
   turn.maskMode = 'MANUAL'
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
@@ -47,6 +48,9 @@ export function redact(turn, start, end) {
 export function splitAt(turns, index, position) {
   if (turns.length >= maxTurns) return false
   const line = turns[index]
+  if (!Number.isInteger(position) || position <= 0 || position >= line.redactedText.length) return false
+  const token = line.redactedText.lastIndexOf('[가림]', position - 1)
+  if (token >= 0 && position < token + 4) return false
   const left = line.redactedText.slice(0, position).trim()
   const right = line.redactedText.slice(position).trim()
   if (!left || !right) return false
@@ -261,11 +265,14 @@ export function separateSpeech(turns, index, start, end) {
   const turn = turns[index]
   if (!turn?.speaker || turns.length >= maxTurns || !validRange(turn.redactedText, start, end)) return false
   const selected = turn.redactedText.slice(start, end).trim()
-  const rest = (turn.redactedText.slice(0, start) + turn.redactedText.slice(end)).trim()
+  if (overlapsMaskToken(turn.redactedText, start, end)) return false
+  const left = turn.redactedText.slice(0, start)
+  const right = turn.redactedText.slice(end)
+  const rest = (left.trimEnd() + (/\s$/.test(left) || /^\s/.test(right) ? ' ' : '') + right.trimStart()).trim()
   if (!selected || !rest) return false
   const origin = turn.origin === 'MANUAL' ? 'MANUAL' : 'CORRECTED'
   Object.assign(turn, { redactedText: rest, origin, confidence: null })
-  turns.splice(index + 1, 0, { ...turn, id: crypto.randomUUID(), redactedText: selected,
+  turns.splice(left.trim() ? index + 1 : index, 0, { ...turn, id: crypto.randomUUID(), redactedText: selected,
     speaker: turn.speaker === 'A' ? 'B' : 'A' })
   return true
 }
