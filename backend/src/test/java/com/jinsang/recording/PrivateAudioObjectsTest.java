@@ -34,4 +34,30 @@ class PrivateAudioObjectsTest {
         assertThatThrownBy(() -> new PrivateAudioObjects(mock(JdbcTemplate.class), "test-private", s3)
                 .stage(java.util.UUID.randomUUID().toString(), new byte[]{1})).hasMessage("AUDIO_STORAGE_ERROR");
     }
+
+    @Test
+    void onlyExplicitMissingObjectOrSuccessfulDeleteCompletesCleanup() {
+        for (String reason : new String[]{"NoSuchKey", "NoSuchBucket", "Unknown", "AccessDenied", "Network"}) {
+            var db = mock(JdbcTemplate.class);
+            var s3 = mock(S3Client.class);
+            var objects = new PrivateAudioObjects(db, "test-private", s3);
+            String key = java.util.UUID.randomUUID().toString();
+            when(db.queryForList(contains("SELECT object_key"), eq(String.class), eq("test-private")))
+                    .thenReturn(java.util.List.of(key));
+            when(db.update(contains("UPDATE private_audio_object"), eq(key))).thenReturn(1);
+            RuntimeException failure = "Network".equals(reason)
+                    ? software.amazon.awssdk.core.exception.SdkClientException.create("synthetic")
+                    : S3Exception.builder().statusCode("AccessDenied".equals(reason) ? 403 : 404)
+                            .awsErrorDetails(software.amazon.awssdk.awscore.exception.AwsErrorDetails.builder()
+                                    .errorCode(reason).build()).build();
+            when(s3.deleteObject(any(DeleteObjectRequest.class))).thenThrow(failure)
+                    .thenReturn(DeleteObjectResponse.builder().build());
+            objects.clean();
+            if (!"NoSuchKey".equals(reason)) {
+                verify(db, never()).update(startsWith("DELETE FROM"), eq(key));
+                objects.clean(); // The database has returned the row as due again.
+            }
+            verify(db).update(startsWith("DELETE FROM"), eq(key));
+        }
+    }
 }

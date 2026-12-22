@@ -132,12 +132,32 @@ class PrivateAudioObjects {
                     WHERE object_key=? AND asset_id IS NULL AND retry_at<=UTC_TIMESTAMP(3)
                     """, key) != 1) continue;
             try {
-                client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(objectKey(key)).build());
-                db.update("DELETE FROM private_audio_object WHERE object_key=? AND asset_id IS NULL", key);
+                String outcome = deleteDetached(key);
+                if (db.update("DELETE FROM private_audio_object WHERE object_key=? AND asset_id IS NULL", key) == 1)
+                    log.info("Private audio removal acknowledged outcome={}", outcome);
             } catch (RuntimeException ex) {
-                log.warn("Private audio removal deferred");
+                log.warn("Private audio removal deferred reason={}", failureReason(ex));
             }
         }
+    }
+
+    private String deleteDetached(String key) {
+        try {
+            client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(objectKey(key)).build());
+            return "DELETE_ACCEPTED";
+        } catch (S3Exception failure) {
+            // A missing bucket, wrong endpoint or generic 404 cannot establish object absence.
+            if (failure.statusCode() == 404 && failure.awsErrorDetails() != null
+                    && "NoSuchKey".equals(failure.awsErrorDetails().errorCode())) return "KEY_ABSENT";
+            throw failure;
+        }
+    }
+
+    static String failureReason(RuntimeException failure) {
+        if (failure instanceof S3Exception service) return "S3_HTTP_" + service.statusCode();
+        if (failure instanceof software.amazon.awssdk.core.exception.SdkClientException) return "S3_CLIENT";
+        if (failure instanceof org.springframework.dao.DataAccessException) return "DATABASE";
+        return "OTHER";
     }
 
     private static RecordFailure unavailable() { return new RecordFailure(503, "AUDIO_STORAGE_ERROR"); }
