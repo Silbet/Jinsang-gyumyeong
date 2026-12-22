@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
-  acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
+  acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, exceedsDuration, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
   watchCaptureVisibility,
 } from './capture.js'
 import { message, uploadRecording } from './api.js'
@@ -122,7 +122,7 @@ function pickFile(event) {
       }
       const ready = () => {
         if (phase.value !== 'checking' || draft.value !== chosen) return
-        if (Number.isFinite(probe.duration) && probe.duration * 1000 > limit) return reset('10분 이내의 녹음 파일을 선택해 주세요.')
+        if (exceedsDuration(probe.duration, chosen.extension)) return reset('10분 이내의 녹음 파일을 선택해 주세요.')
         props.qa?.begin(chosen, probe.duration * 1000)
         stopProbe()
         phase.value = 'consent'

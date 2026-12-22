@@ -11,6 +11,11 @@ import java.util.concurrent.TimeUnit;
 final class AudioCheck {
     private static final Semaphore DECODERS = new Semaphore(2);
 
+    // 8 kHz mono PCM16. Allow two recorder ticks and codec padding only for compressed formats.
+    static int byteLimit(String mime) {
+        return 600 * 16000 + ("audio/wav".equals(mime) ? 0 : 8000);
+    }
+
     static void verify(byte[] bytes, String mime) {
         if (!DECODERS.tryAcquire()) throw new RecordFailure(503, "AUDIO_CHECK_UNAVAILABLE");
         Path file = null;
@@ -43,7 +48,7 @@ final class AudioCheck {
                 boolean signal = false;
                 for (int n; (n = in.read(chunk)) != -1;) {
                     total += n;
-                    if (total > 600 * 16000) throw new RecordFailure(415, "AUDIO_TOO_LONG");
+                    if (total > byteLimit(mime)) throw new RecordFailure(415, "AUDIO_TOO_LONG");
                     for (int i = 0; !signal && i < n; i++) signal = chunk[i] != 0;
                 }
                 if (decode.waitFor() != 0 || !signal) throw invalid();
