@@ -7,6 +7,8 @@ COPY frontend/src ./src
 RUN npm run build
 
 FROM eclipse-temurin:21-jdk-jammy AS build
+# The wrapper pins the ZIP checksum and falls back to tar.gz without unzip.
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY backend/.mvn ./.mvn
 COPY backend/mvnw backend/pom.xml ./
