@@ -145,7 +145,7 @@ jobs:
         run: |
           if ! fc-list :lang=ko | grep -q .; then
             mkdir -p "$HOME/.local/share/fonts"
-            (cd "$RUNNER_TEMP" && apt-get download fonts-noto-cjk && dpkg-deb -x fonts-noto-cjk*.deb fonts \
+            (cd "$RUNNER_TEMP" && timeout --kill-after=5s 45s apt-get download fonts-noto-cjk && dpkg-deb -x fonts-noto-cjk*.deb fonts \
               && cp fonts/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc "$HOME/.local/share/fonts/") || echo "Use runner fonts"
           fi
           export JG_QA_SCREENS="$RUNNER_TEMP/screens"
