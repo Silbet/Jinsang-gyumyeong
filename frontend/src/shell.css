@@ -38,3 +38,9 @@
 .auth-form .remember-row input { width: 18px; min-height: auto; height: 18px; accent-color: #1d4a39; }
 .auth-form .remember-row label { margin: 0; padding: 7px 0; font-weight: 500; }
 .social-note { border-top: 1px solid #d7e4d8; padding: 11px 0; color: #344f45; }
+
+:deep(small) { display: block; margin-top: 4px; font-size: 13px; color: #5a6d6b; }
+:deep(:where(button)) { padding: 12px 20px; cursor: pointer; border: none; border-radius: 12px; background: #192e30; font: inherit; font-size: 14px; font-weight: 700; color: white; }
+:deep(button:focus-visible) { outline: 3px solid #008d70; outline-offset: 4px; }
+:deep(button:disabled) { cursor: not-allowed; opacity: .55; }
+:deep(input:not([type=checkbox])), :deep(select) { font-size: 16px; }

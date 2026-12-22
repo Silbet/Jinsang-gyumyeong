@@ -121,6 +121,7 @@ class RecordingController {
             case "audio/mpeg" -> "mp3";
             case "audio/wav" -> "wav";
             case "audio/mp4" -> "m4a";
+            case "audio/aac" -> "aac";
             case "audio/ogg" -> "ogg";
             case "audio/webm" -> "webm";
             default -> throw new RecordFailure(415, "UNSUPPORTED_AUDIO");

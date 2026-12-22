@@ -15,6 +15,20 @@ class ImportedAudioTest {
     }
 
     @Test
+    void preservesAdtsAndRejectsTruncatedFrames() throws Exception {
+        byte[] aac = new byte[32];
+        for (int i : new int[] {0, 16}) {
+            aac[i] = (byte) 0xff;
+            aac[i + 1] = (byte) 0xf1;
+            aac[i + 2] = 0x50;
+            aac[i + 4] = 2;
+        }
+        assertThat(read("audio/aac", aac).bytes()).isEqualTo(aac);
+        aac[20] = 3;
+        assertThatThrownBy(() -> read("audio/aac", aac)).hasMessage("UNSUPPORTED_AUDIO");
+    }
+
+    @Test
     void checksContainerAndPreservesBytes() throws Exception {
         byte[] wav = "RIFF0000WAVEfmt synthetic".getBytes(StandardCharsets.US_ASCII);
         byte[] mp3 = new byte[32];

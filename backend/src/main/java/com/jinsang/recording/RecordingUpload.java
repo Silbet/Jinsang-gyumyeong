@@ -50,12 +50,28 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
             case "audio/wav" -> head.startsWith("RIFF") && head.startsWith("WAVE", 8)
                     && head.contains("fmt ");
             case "audio/mpeg" -> mp3Frame(bytes);
+            case "audio/aac" -> adtsFrames(bytes);
             case "audio/mp4" -> head.startsWith("ftyp", 4) && first >= 16 && first <= bytes.length;
             case "audio/webm" -> first == 0x1a45dfa3 && head.contains("webm");
             case "audio/ogg" -> head.startsWith("OggS") && bytes[4] == 0
                     && (head.contains("OpusHead") || head.contains("vorbis"));
             default -> false;
         };
+    }
+
+    // WebView가 MP4 컨테이너 없이 반환한 AAC는 ADTS 프레임 경계를 검사한다.
+    private static boolean adtsFrames(byte[] data) {
+        int pos = 0;
+        while (pos < data.length) {
+            if (data.length - pos < 7 || (data[pos] & 0xff) != 0xff || (data[pos + 1] & 0xf6) != 0xf0
+                    || ((data[pos + 2] >> 2) & 15) > 12) return false;
+            int header = (data[pos + 1] & 1) == 1 ? 7 : 9;
+            int length = ((data[pos + 3] & 3) << 11) | ((data[pos + 4] & 255) << 3)
+                    | ((data[pos + 5] & 255) >> 5);
+            if (length <= header || length > data.length - pos) return false;
+            pos += length;
+        }
+        return true;
     }
 
     // ID3v2 메타데이터가 있으면 건너뛰고 MPEG Layer III 프레임 헤더를 확인한다.

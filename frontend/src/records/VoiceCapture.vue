@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
-  acceptCaptureStream, captureFrom, importAudio, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
+  acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
   watchCaptureVisibility,
 } from './capture.js'
 import { message, uploadRecording } from './api.js'
@@ -19,10 +19,23 @@ const draft = shallowRef(null)
 const playback = ref('')
 const tooLarge = computed(() => (draft.value?.audio?.size ?? 0) > maxUploadBytes)
 let revision = 0
+let lock, stopFallback
+const interrupted = ref(false)
+const previewUnavailable = ref(false)
+async function keepAwake(current) {
+  try {
+    const handle = await navigator.wakeLock?.request('screen')
+    if (current !== revision || phase.value !== 'recording') await handle?.release()
+    else lock = handle
+  } catch { /* 절전 모드 등에서 거절돼도 녹음은 가능하다. */ }
+}
 let stopProbe
 let recorder, stream, timer, unsubscribe
 
 function release() {
+  clearTimeout(stopFallback)
+  lock?.release().catch(() => {})
+  lock = null
   clearInterval(timer)
   releaseAudio(recorder, stream)
   recorder = stream = null
@@ -30,6 +43,7 @@ function release() {
 
 function reset(reason = '') {
   revision++
+  interrupted.value = previewUnavailable.value = false
   stopProbe?.()
   release()
   if (playback.value) URL.revokeObjectURL(playback.value)
@@ -48,7 +62,14 @@ function finish(expired = false) {
   discard.value = false
   phase.value = 'finishing'
   clearInterval(timer)
-  try { recorder.stop() } catch { reset('마이크가 중단되어 녹음을 마치지 못했어요.') }
+  const ending = recorder
+  stopFallback = setTimeout(() => ending.onstop?.(), 2500)
+  try {
+    if (ending.state !== 'inactive') ending.stop()
+  } catch {
+    interrupted.value = true
+    ending.onstop?.()
+  }
 }
 
 function pickFile(event) {
@@ -63,11 +84,29 @@ function pickFile(event) {
     emit('active', true)
     // 같은 확장자에도 영상이 들어갈 수 있다. 로컬 URL에서만 트랙을 확인한다.
     const probe = document.createElement('video')
-    const invalid = () => reset('음성을 확인할 수 없어요. 이 브라우저에서 재생 가능한 녹음 파일을 선택해 주세요.')
-    const timeout = setTimeout(invalid, 15000)
+    const chosen = draft.value
+    let checkingOgg = false
+    const invalid = async () => {
+      if (checkingOgg || draft.value !== chosen || phase.value !== 'checking') return
+      if (chosen.audio.type === 'audio/ogg') {
+        checkingOgg = true
+        stopProbe()
+        const ok = await singleOggAudio(chosen.audio).catch(() => false)
+        if (draft.value !== chosen) return
+        if (ok) {
+          props.qa?.begin(chosen, null)
+          previewUnavailable.value = true
+          phase.value = 'consent'
+          return
+        }
+      }
+      reset('음성을 확인할 수 없어요. 이 브라우저에서 재생 가능한 녹음 파일을 선택해 주세요.')
+    }
+    let timeout = setTimeout(invalid, 15000)
     stopProbe = () => {
       clearTimeout(timeout)
-      probe.onerror = probe.onloadedmetadata = null
+      probe.onerror = probe.onloadedmetadata = probe.ondurationchange = probe.onseeked = null
+      probe.remove()
       probe.removeAttribute('src')
       probe.load()
       stopProbe = null
@@ -81,11 +120,24 @@ function pickFile(event) {
         reset('영상이 포함된 파일이에요. 음성만 있는 녹음 파일을 선택해 주세요.')
         return
       }
-      props.qa?.begin(draft.value, probe.duration * 1000)
-      stopProbe()
-      phase.value = 'consent'
+      const ready = () => {
+        if (phase.value !== 'checking' || draft.value !== chosen) return
+        props.qa?.begin(chosen, probe.duration * 1000)
+        stopProbe()
+        phase.value = 'consent'
+      }
+      if (props.qa && !Number.isFinite(probe.duration) && chosen.extension === 'webm') {
+        clearTimeout(timeout)
+        timeout = setTimeout(ready, 3000)
+        probe.ondurationchange = () => { if (Number.isFinite(probe.duration)) ready() }
+        probe.onseeked = probe.ondurationchange
+        try { probe.currentTime = 1e9 } catch { ready() }
+      } else ready()
     }
+    probe.hidden = true
+    document.body.append(probe)
     probe.src = playback.value
+    probe.load()
   } catch (err) {
     reset(err.message)
   }
@@ -112,31 +164,40 @@ async function start() {
     const parts = []
     const recordedAt = new Date().toISOString()
     const started = performance.now()
-    const interrupted = () => {
-      if (current === revision) reset('녹음이 중단됐어요. 전송된 내용은 없어요.')
+    const interrupt = () => {
+      if (current !== revision || phase.value !== 'recording') return
+      interrupted.value = true
+      finish()
     }
-    stream.getAudioTracks().forEach(track => track.addEventListener('ended', interrupted, { once: true }))
+    stream.getAudioTracks().forEach(track => track.addEventListener('ended', interrupt, { once: true }))
     recorder.ondataavailable = event => {
       if (current === revision && event.data.size) parts.push(event.data)
     }
-    recorder.onerror = interrupted
-    recorder.onstop = () => {
-      if (current !== revision) return
-      if (phase.value !== 'finishing') return interrupted()
+    recorder.onerror = interrupt
+    recorder.onstop = async () => {
+      if (current !== revision || !recorder) return
+      if (phase.value === 'recording') interrupted.value = true
+      phase.value = 'finishing'
+      discard.value = false
+      const mime = recorder.mimeType
+      release()
       try {
         elapsed.value = Math.min(limit, performance.now() - started)
-        draft.value = captureFrom(parts, recorder.mimeType, recordedAt)
+        const captured = await finalizeCapture(parts, mime, recordedAt)
+        if (current !== revision) return
+        draft.value = captured
         props.qa?.begin(draft.value, elapsed.value)
         playback.value = URL.createObjectURL(draft.value.audio)
         phase.value = 'consent'
         revision++
-        release()
       } catch {
+        if (current !== revision) return
         reset('녹음된 소리를 읽을 수 없어요. 다른 브라우저에서 다시 시도해 주세요.')
       }
     }
     recorder.start(1000)
     phase.value = 'recording'
+    keepAwake(current)
     timer = setInterval(() => {
       elapsed.value = performance.now() - started
       if (elapsed.value >= limit) finish(true)
@@ -171,7 +232,10 @@ async function send() {
 
 onMounted(() => {
   unsubscribe = watchCaptureVisibility(document, window, () => {
-    if (['recording', 'requesting'].includes(phase.value)) reset('화면을 벗어나 녹음을 중단했어요. 전송된 내용은 없어요.')
+    if (phase.value === 'recording') {
+      interrupted.value = true
+      finish()
+    } else if (phase.value === 'requesting') reset('화면을 벗어나 녹음을 중단했어요. 전송된 내용은 없어요.')
   })
 })
 onBeforeUnmount(() => { unsubscribe?.(); reset() })
@@ -228,7 +292,9 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
         {{ new Date(draft.recordedAt).toLocaleString('ko-KR') }}</p>
       <p v-else>{{ clock(elapsed) }}<template v-if="draft"> · {{ formatBytes(draft.audio.size) }}</template> · 이 기기에서 녹음한 원본</p>
       <p v-if="timedOut && phase === 'consent'" role="status">최대 10분에 도달해 녹음을 마쳤어요. 전송 여부를 직접 선택해 주세요.</p>
-      <audio controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
+      <p v-if="interrupted" role="status">녹음이 중단되어 지금까지 받은 음성만 남겼어요. 먼저 들어 보고 기기에 저장해 주세요.</p>
+      <p v-if="previewUnavailable" role="status">이 기기에서는 Ogg 미리 듣기를 지원하지 않아요. 원본 파일을 확인한 뒤 전송해 주세요.</p>
+      <audio v-else controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
       <div v-if="phase === 'expired'">
         <p role="alert">전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.</p>
         <div class="actions">
@@ -256,7 +322,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
       <strong>{{ draft?.imported ? '파일 선택을 취소할까요? 기기의 원본은 그대로 남아요.' : '녹음을 폐기할까요?' }}</strong>
       <p v-if="sent">기기에 남은 임시본만 지워요. 서버 접수 여부는 내 기록에서 확인해 주세요.</p>
       <div class="actions">
-        <button class="secondary" @click="discard = false">{{ phase === 'recording' ? '계속 녹음' : '돌아가기' }}</button>
+        <button class="secondary" @vue:mounted="event => event.el.focus()" @click="discard = false">{{ phase === 'recording' ? '계속 녹음' : '돌아가기' }}</button>
         <button class="danger" @click="reset()">{{ draft?.imported ? '선택 취소하기' : '폐기하기' }}</button>
       </div>
     </div>

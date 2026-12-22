@@ -204,7 +204,7 @@
   border-radius: 10px;
   background: white;
   font: inherit;
-  font-size: 14px;
+  font-size: 16px;
   color: #193930;
 }
 .records .filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
@@ -223,6 +223,14 @@
 .records .review-counter { font-size: 13px; font-weight: 650; color: #385848; font-variant-numeric: tabular-nums; }
 .records .review-counter.near { color: #874508; }
 .records .review-counter.over { color: #92291b; }
+.records .undo-stack {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+  max-height: 32dvh;
+  overflow-y: auto;
+  background: white;
+}
 .records .undo-banner {
   display: flex;
   flex-wrap: wrap;

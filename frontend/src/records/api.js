@@ -1,4 +1,16 @@
 const errors = {
+  RECORD_RESULT_UNAVAILABLE: '분석 결과를 아직 볼 수 없어요. 기록 상태를 다시 확인해 주세요.',
+  AUDIO_NOT_FOUND: '보관 중인 원본 녹음이 없어요.',
+  TRANSCRIPT_NOT_FOUND: '대본을 찾을 수 없어요. 기록을 다시 열어 주세요.',
+  INVALID_RECORD_STATE: '기록 상태가 바뀌었어요. 기록을 다시 열어 주세요.',
+  INVALID_UTTERANCE: '발언 내용과 길이를 확인해 주세요.',
+  INVALID_SPEAKER: '각 발언의 화자를 확인해 주세요.',
+  INVALID_ROLE_MAPPING: '직원과 본인 화자를 다시 지정해 주세요.',
+  EMPTY_TRANSCRIPT: '대본에 발언을 입력해 주세요.',
+  INVALID_MASK_MODE: '가림 상태를 확인한 뒤 다시 저장해 주세요.',
+  INVALID_UPLOAD: '녹음 파일과 녹음 시각을 확인해 주세요.',
+  INVALID_REQUEST: '입력한 내용을 확인한 뒤 다시 시도해 주세요.',
+  AUTH_REQUIRED: '로그인 상태가 바뀌었어요. 다시 로그인해 주세요.',
   INVALID_RECORDED_AT: '휴대폰의 날짜와 시간을 확인해 주세요.',
   UNSUPPORTED_AUDIO: '지원하지 않는 녹음 형식이에요. 다른 브라우저에서 시도해 주세요.',
   AUDIO_TOO_LARGE: '25MB를 넘었어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.',
@@ -92,8 +104,9 @@ export function historyQuery({ before = null, fromDate = '', untilDate = '', sta
 
 export function recordApi(memberId, signal, fetcher = fetch) {
   if (!validId(memberId)) throw new Error('Invalid member')
-  return async (path, { method = 'GET', body, key, timeout = 20000 } = {}) => {
+  return async (path, { method = 'GET', body, key, download = false, timeout = 20000 } = {}) => {
     const headers = { 'X-Jinsang-Member': String(memberId), Accept: 'application/json' }
+    if (download) headers.Accept = 'audio/*, application/json'
     if (method !== 'GET') headers['X-Jinsang-Request'] = '1'
     if (key) headers['Idempotency-Key'] = key
     if (body && !(body instanceof FormData)) {
@@ -110,6 +123,12 @@ export function recordApi(memberId, signal, fetcher = fetch) {
         method, body, headers, signal: controller.signal, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
       })
       if (method === 'DELETE' && response.status === 204) return
+      if (download && response.ok) {
+        const blob = await response.blob()
+        if (!blob.size || !blob.type.startsWith('audio/')) throw new Error('Invalid audio')
+        const name = response.headers.get('Content-Disposition')?.match(/recording-\d+\.(?:webm|m4a|ogg|mp3|wav|aac)\b/i)?.[0]
+        return { blob, name: name ?? 'recording' }
+      }
       const data = await response.json().catch(() => null)
       if (!response.ok || !data || method === 'DELETE') {
         throw Object.assign(new Error('Record request failed'), { status: response.status, code: data?.code })
