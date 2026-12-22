@@ -47,11 +47,31 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
         String head = new String(bytes, 0, Math.min(256, bytes.length), StandardCharsets.ISO_8859_1);
         int first = ByteBuffer.wrap(bytes).getInt();
         return switch (mime) {
+            case "audio/wav" -> head.startsWith("RIFF") && head.startsWith("WAVE", 8)
+                    && head.contains("fmt ");
+            case "audio/mpeg" -> mp3Frame(bytes);
             case "audio/mp4" -> head.startsWith("ftyp", 4) && first >= 16 && first <= bytes.length;
             case "audio/webm" -> first == 0x1a45dfa3 && head.contains("webm");
             case "audio/ogg" -> head.startsWith("OggS") && bytes[4] == 0
                     && (head.contains("OpusHead") || head.contains("vorbis"));
             default -> false;
         };
+    }
+
+    // ID3v2 메타데이터가 있으면 건너뛰고 MPEG Layer III 프레임 헤더를 확인한다.
+    private static boolean mp3Frame(byte[] data) {
+        int offset = 0;
+        if (data[0] == 'I' && data[1] == 'D' && data[2] == '3') {
+            for (int i = 6; i < 10; i++) {
+                if (data[i] < 0) return false;
+                offset = (offset << 7) | data[i];
+            }
+            offset += 10;
+            if (data[3] == 4 && (data[5] & 0x10) != 0) offset += 10;
+        }
+        if (offset > data.length - 4) return false;
+        int header = ByteBuffer.wrap(data, offset, 4).getInt();
+        return (header & 0xffe60000) == 0xffe20000 && (header & 0x180000) != 0x080000
+                && (header & 0xf000) != 0xf000 && (header & 0x0c00) != 0x0c00;
     }
 }

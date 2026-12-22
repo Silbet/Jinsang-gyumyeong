@@ -76,7 +76,7 @@ class RecordDetailService {
             String context = rows.getString("context_redacted");
             Instant confirmedAt = instant(rows, "confirmed_at");
             String prompt = rows.getString("prompt_version");
-            boolean current = "review-v1".equals(prompt) || "review-v2".equals(prompt)
+            boolean current = "review-v1".equals(prompt) || "review-v2".equals(prompt) || "review-v3".equals(prompt)
                     || (prompt != null && prompt.startsWith("tool-"));
             var missing = read(rows.getString("missing_context_json"), Judgment.Missing.class);
             Result result = rows.getObject("result_id") == null ? null : new Result(

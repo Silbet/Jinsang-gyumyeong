@@ -2,6 +2,7 @@ package com.jinsang.transcript.stt;
 
 import com.jinsang.recording.OriginalAudioStorage;
 import com.jinsang.transcript.audio.AudioStorage;
+import java.net.URI;
 import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -19,6 +20,11 @@ public class SttConfiguration {
 
     @Bean
     SttClient sttClient(AssemblyAiProperties properties) {
+        URI endpoint = URI.create(properties.getBaseUrl());
+        if (!"https".equalsIgnoreCase(endpoint.getScheme()) || endpoint.getHost() == null
+                || endpoint.getUserInfo() != null || endpoint.getRawQuery() != null || endpoint.getFragment() != null) {
+            throw new IllegalArgumentException("AssemblyAI requires an HTTPS base URL");
+        }
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()));
         factory.setReadTimeout(Duration.ofMillis(properties.getReadTimeoutMs()));

@@ -498,6 +498,95 @@ class RecordingMySqlTest {
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
     }
 
+    @Test
+    void withdrawsOnlyTheConfirmedOwnerIncludingAnalysisChatAndOriginal() throws Exception {
+        String password = "test-1-" + UUID.randomUUID();
+        String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
+                "password", password));
+        mvc.perform(post("/api/v1/members").header(HEADER, "1").contentType("application/json")
+                .content(credentials)).andExpect(status().isCreated());
+        var signIn = mvc.perform(post("/api/v1/sessions").header(HEADER, "1").contentType("application/json")
+                .content(credentials)).andExpect(status().isOk()).andReturn();
+        long member = json.readTree(signIn.getResponse().getContentAsByteArray()).get("memberId").asLong();
+        var owner = (MockHttpSession) signIn.getRequest().getSession(false);
+        var old = (MockHttpSession) mvc.perform(post("/api/v1/sessions").header(HEADER, "1")
+                .contentType("application/json").content(credentials)).andReturn().getRequest().getSession(false);
+        var other = login();
+        long id = storeForTest(owner);
+        long otherId = storeForTest(other);
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(byte[].class), eq("audio/ogg"))).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "예시 안내", 0, 100, null),
+                new SttUtterance(Speaker.B, "예시 질문", 100, 200, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW)).andExpect(status().isOk());
+        when(judgments.evaluate(any())).thenAnswer(call -> {
+            JudgmentClient.Conversation input = call.getArgument(0);
+            var findings = input.turns().stream().map(line -> new Judgment.Finding(line.role(), Judgment.Level.NONE,
+                    null, List.of(line.id()), "예시 근거", null, null)).toList();
+            return new Judgment("READY", findings, "예시", "예시", "예시", "예시", null, null);
+        });
+        mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(analysisBody(1))).andExpect(status().isOk());
+        long result = jdbc.queryForObject("SELECT id FROM analysis_result WHERE session_id=?", Long.class, id);
+        long asset = jdbc.queryForObject("SELECT id FROM audio_asset WHERE session_id=?", Long.class, id);
+        jdbc.update("""
+                INSERT INTO chat_message(result_id,seq_no,turn_key,role,content,status)
+                VALUES (?,1,'sample','USER','예시','SUCCEEDED')
+                """, result);
+        jdbc.update("INSERT INTO social_identity(member_id,provider,subject) VALUES (?,'google',?)",
+                member, UUID.randomUUID().toString());
+        jdbc.update("""
+                INSERT INTO password_reset_token(user_id,token_hash,expires_at)
+                VALUES (?,SHA2(UUID(),256),CURRENT_TIMESTAMP + INTERVAL 1 HOUR)
+                """, member);
+        mvc.perform(withdraw(other, member, password, "회원 탈퇴")).andExpect(status().isUnauthorized());
+        mvc.perform(withdraw(owner, member, password, "")).andExpect(status().isBadRequest());
+        mvc.perform(withdraw(owner, member, "wrong", "회원 탈퇴")).andExpect(status().isBadRequest());
+        mvc.perform(withdraw(owner, member, password, "회원 탈퇴").header("Origin", "https://other.invalid"))
+                .andExpect(status().isForbidden());
+        long busy = storeForTest(owner);
+        jdbc.update("UPDATE analysis_session SET status='TRANSCRIBING' WHERE id=?", busy);
+        mvc.perform(withdraw(owner, member, password, "회원 탈퇴")).andExpect(status().isConflict());
+        jdbc.update("UPDATE analysis_session SET status='STORED' WHERE id=?", busy);
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(content().bytes(AUDIO));
+        mvc.perform(withdraw(owner, member, password, "회원 탈퇴")).andExpect(status().isNoContent());
+        mvc.perform(get(path + "/audio").session(old)).andExpect(status().isUnauthorized());
+        mvc.perform(get(BASE + "/" + otherId + "/audio").session(other)).andExpect(content().bytes(AUDIO));
+        for (String target : List.of("app_user WHERE id", "social_identity WHERE member_id",
+                "analysis_session WHERE owner_id", "password_reset_token WHERE user_id")) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + target + "=?", Integer.class, member)).isZero();
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE result_id=?",
+                Integer.class, result)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recorded_audio_blob WHERE audio_asset_id=?",
+                Integer.class, asset)).isZero();
+    }
+
+    private long storeForTest(MockHttpSession owner) throws Exception {
+        var response = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).get("recordId").asLong();
+    }
+
+    private MockHttpServletRequestBuilder withdraw(MockHttpSession session, long member, String password,
+                                                    String confirmation) throws Exception {
+        return delete("/api/v1/members/me").session(session).header(HEADER, "1").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("memberId", member, "currentPassword", password,
+                        "confirmation", confirmation)));
+    }
+
+    @Test
+    void rejectsRemotePlaintextEvenWithForwardedScheme() throws Exception {
+        for (String path : List.of(BASE, BASE + "/1/audio", "/api/v1/sessions/current")) {
+            mvc.perform(get(path).header("X-Forwarded-Proto", "https").with(req -> {
+                req.setRemoteAddr("192.0.2.1");
+                return req;
+            })).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("HTTPS_REQUIRED"));
+        }
+    }
+
     private static String analysisBody(int versionNo) {
         return "{\"versionNo\":" + versionNo + "}";
     }

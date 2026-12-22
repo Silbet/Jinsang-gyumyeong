@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.jinsang.analysis.Judgment.Finding;
 import com.jinsang.analysis.Judgment.Level;
@@ -312,7 +313,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
                     item.reason(),
                     item.impact(),
                     item.alternative(),
-                    rule.id()));
+                    rule.id(),
+                    item.nicknameCode()));
         }
         if (!seenRoles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) {
             throw Judgment.invalid();
@@ -387,6 +389,13 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
                 7. findings는 EMPLOYEE와 CUSTOMER를 모두 포함해 전체 2~16개 이내로 작성한다. 각 항목의 evidenceIds는 해당 화자의 STT/CORRECTED 발언 id만 중복 없이 1~12개 넣으며, 반복되거나 같은 성격의 발언은 대표 근거로 묶어 한 평가에 담는다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 한다.
                 8. NONE은 impact·alternative를 null로 두고 정상 이유만 적는다. MILD는 impact와 alternative를 반드시 적는다. CAUTION·SEVERE는 문제가 된 선이나 안전 안내를 적는다. 최종 판정·점수·추가 필드·마크다운은 반환하지 않는다.
+                9. overlapsPrevious=true는 직전 화자와 녹취 구간이 겹친다는 뜻이며 수정된 구간은 근사치다. 말이 겹치거나 대본이 분리된 사실만으로 방해를 추정하지 않고 발언 귀속이 불확실하면 유보한다.
+                10. 판정 후 CAUTION 근거가 아래 세부 행동을 명확히 뒷받침할 때만 역할별 대표 finding 하나에 선택 필드 nicknameCode를 "v2:A01" 형식으로 추가한다. 단어만 일치하면 생략하고 그 외에는 null이다. 어느 쪽이든 SEVERE, 성적 침해, 신체 위협 또는 폭력이 있으면 모든 코드를 생략한다.
+                보상·특혜 압박: A01 나한테만 규정 빼 줘, A02 없는 사은품도 내놔, A03 쓴 기록도 지워 줘, A04 확인 절차는 건너뛰어, A05 보상은 열 배로 불려 줘, A06 공짜로 주면 별 다섯, A07 사장님이랑 아는 사이야, A08 받은 보상을 한 장 더
+                폭언·모욕: B01 칭찬에 모욕을 꼬아 넣어, B02 한마디로 콕 찔러, B03 다들 이 사람 좀 보세요, B04 네가 뭔데 감히, B05 욕설을 줄줄 쏟아 내, B06 남의 말을 흉내 내며 놀려, B07 너희는 다 똑같아, B08 열 번씩 다시 사과해
+                반복 요구·운영 방해: C01 같은 요구만 또 또 또, C02 합의한 얘기도 처음부터, C03 대답할 때마다 싹둑, C04 이쪽 갔다 저쪽 갔다, C05 대답해도 딩동딩동, C06 끝날 때마다 조건 하나 더, C07 마감 시간에 착 붙어, C08 접수해요 취소해요 다시요
+                수칙 위반·타인 방해: D01 대기 줄을 폴짝, D02 빈자리도 전부 내 거, D03 여긴 아무도 못 지나가, D04 공용 공간이 내 공연장, D05 중단 요청에도 찰칵, D06 출입 제한선도 성큼, D07 금지 구역에도 한 상, D08 쓰레기만 두고 쏙
+                C03은 반복적으로 답변을 막아 실제 업무가 지연된 근거가 있어야 한다.
                 """.formatted(ruleSet.ruleVersion(), typeList, ruleSet.ruleVersion());
     }
 
@@ -489,6 +498,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
             Level level,
             String reason,
             String impact,
-            String alternative
+            String alternative,
+            @JsonDeserialize(using = Judgment.OptionalCode.class) String nicknameCode
     ) {}
 }
