@@ -13,6 +13,9 @@ import java.util.Set;
  * 시작 시 검증을 마친 단일 버전의 판단 기준 묶음.
  */
 public final class JudgmentRuleSet {
+    // analysis_result.prompt_version VARCHAR(32)에서 "tool-"(5자) 접두사를 제외한 최대 길이
+    public static final int MAX_RULE_VERSION_LENGTH = 27;
+
     private final String ruleVersion;
     private final Map<String, String> types;
     private final List<JudgmentRule> rules;
@@ -20,6 +23,10 @@ public final class JudgmentRuleSet {
 
     public JudgmentRuleSet(String ruleVersion, Map<String, String> types, List<JudgmentRule> rules) {
         this.ruleVersion = requireText(ruleVersion, "ruleVersion");
+        if (this.ruleVersion.length() > MAX_RULE_VERSION_LENGTH) {
+            throw new IllegalArgumentException(
+                    "ruleVersion must be at most " + MAX_RULE_VERSION_LENGTH + " characters: " + this.ruleVersion.length());
+        }
         if (types == null || types.isEmpty()) {
             throw new IllegalArgumentException("Judgment rule types must not be empty");
         }

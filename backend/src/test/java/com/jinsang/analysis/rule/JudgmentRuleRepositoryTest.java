@@ -8,8 +8,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jinsang.transcript.TranscriptRevision;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -164,6 +166,49 @@ class JudgmentRuleRepositoryTest {
         Resource mutatedLevel = jsonResource(mapper.writeValueAsString(wrongLevel));
         assertThatIllegalStateException()
                 .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {mutatedLevel}));
+    }
+
+    @Test
+    void enforcesRuleVersionMaxLengthForPromptVersionStorageBoundary() {
+        String maxAllowed = "v" + "2".repeat(JudgmentRuleSet.MAX_RULE_VERSION_LENGTH - 1);
+        String tooLong = "v" + "2".repeat(JudgmentRuleSet.MAX_RULE_VERSION_LENGTH);
+        assertThat(maxAllowed).hasSize(27);
+        assertThat(tooLong).hasSize(28);
+
+        Resource valid27 = jsonResource("""
+                {
+                  "ruleVersion": "%s",
+                  "types": {"PHYSICAL": "신체 위협"},
+                  "rules": [
+                    {"id":"G1","typeId":null,"level":"NONE","when":"정상","except":"없음","example":"예","evidenceRefs":["B01"]},
+                    {"id":"G2","typeId":null,"level":"MILD","when":"재촉","except":"없음","example":"예","evidenceRefs":["B03"]},
+                    {"id":"T1","typeId":"PHYSICAL","level":"SEVERE","when":"위협","except":"인용","example":"예","evidenceRefs":["B11"]}
+                  ]
+                }
+                """.formatted(maxAllowed));
+        JsonJudgmentRuleRepository repo = new JsonJudgmentRuleRepository(maxAllowed, new Resource[] {valid27});
+        assertThat(repo.getRequiredVersion(maxAllowed).ruleVersion()).isEqualTo(maxAllowed);
+
+        TranscriptRevision okRevision = TranscriptRevision.initialPending(1L, 1, LocalDateTime.now());
+        assertThat(okRevision.pinRuleVersionIfAbsent(maxAllowed)).isEqualTo(maxAllowed);
+
+        Resource invalid28 = jsonResource("""
+                {
+                  "ruleVersion": "%s",
+                  "types": {"PHYSICAL": "신체 위협"},
+                  "rules": [
+                    {"id":"G1","typeId":null,"level":"NONE","when":"정상","except":"없음","example":"예","evidenceRefs":["B01"]},
+                    {"id":"G2","typeId":null,"level":"MILD","when":"재촉","except":"없음","example":"예","evidenceRefs":["B03"]},
+                    {"id":"T1","typeId":"PHYSICAL","level":"SEVERE","when":"위협","except":"인용","example":"예","evidenceRefs":["B11"]}
+                  ]
+                }
+                """.formatted(tooLong));
+        assertThatIllegalStateException()
+                .isThrownBy(() -> new JsonJudgmentRuleRepository(tooLong, new Resource[] {invalid28}));
+
+        TranscriptRevision rejectedRevision = TranscriptRevision.initialPending(1L, 1, LocalDateTime.now());
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> rejectedRevision.pinRuleVersionIfAbsent(tooLong));
     }
 
     private static Resource jsonResource(String json) {

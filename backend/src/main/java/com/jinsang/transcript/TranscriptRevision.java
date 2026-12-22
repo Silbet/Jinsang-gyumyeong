@@ -173,11 +173,14 @@ public class TranscriptRevision {
         return ruleVersion;
     }
 
+    // analysis_result.prompt_version VARCHAR(32)에서 "tool-"(5자) 접두사를 제외한 최대 길이
+    public static final int MAX_RULE_VERSION_LENGTH = 27;
+
     public String pinRuleVersionIfAbsent(String version) {
         if (this.ruleVersion != null && !this.ruleVersion.isBlank()) {
             return this.ruleVersion;
         }
-        if (version == null || version.isBlank() || version.trim().length() > 32) {
+        if (version == null || version.isBlank() || version.trim().length() > MAX_RULE_VERSION_LENGTH) {
             throw new IllegalArgumentException("Invalid ruleVersion");
         }
         this.ruleVersion = version.trim();
