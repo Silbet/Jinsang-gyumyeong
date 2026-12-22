@@ -17,7 +17,7 @@ node scripts/init.mjs
 | `DB_NAME=jinsang_dev`, `DB_USERNAME=jinsang_app`, `DB_PORT=3307` | 로컬 전용 MySQL. PC의 3306과 분리한다. |
 | `DB_PASSWORD`, `DB_ROOT_PASSWORD` | 초기화 시 따로 생성한다. Spring은 앱 계정으로 접속한다. |
 | `JG_STT_ASSEMBLYAI_API_KEY` | AssemblyAI 변환과 외부 삭제 요청 |
-| `JG_ANALYSIS_ENDPOINT` | 팀이 승인한 HTTPS Chat Completions 호환 전체 주소. 경로까지 포함하며 쿼리 매개변수를 사용하지 않는다. |
+| `JG_ANALYSIS_ENDPOINT` | 팀이 승인한 HTTPS Chat Completions(`/v1/chat/completions`) 또는 Responses API(`/v1/responses`) 호환 전체 주소. 경로까지 포함하며 쿼리 매개변수를 사용하지 않는다. |
 | `JG_ANALYSIS_MODEL`, `JG_ANALYSIS_API_KEY` | JSON 객체 응답·Tool Calling과 Bearer 인증을 지원하는 모델의 이름과 서버 전용 키 |
 
 실제 서비스 설정은 서버에서만 읽는다. 키를 브라우저, `VITE_*`, 스크린샷이나 이슈에 넣지 않는다. 키가 없어도 가입과 녹음, 동의한 원본 보관은 가능하다. 전사나 판단 설정이 빠지면 해당 단계에서 503을 반환한다. 서버에 설정을 추가해 재시작한 뒤 **내 기록**에서 같은 건으로 재시도한다.
@@ -81,7 +81,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 - 검토·보완 요청의 각 발언에 기준 대본의 `id` 또는 상세 조회의 `turnId`를 `sourceTurnId`로 보낸다. 새 발언에는 null을 보낸다. 분할한 두 발언은 같은 기준 ID를 유지한다. 서버는 해당 기록과 버전에 없는 ID를 `INVALID_SOURCE_TURN`으로 거절한다. ID를 전혀 보내지 않은 이전 화면에서는 같은 순번의 발언과 대조한다.
 - 변경 없는 녹취만 `STT`로 유지한다. 문구나 화자를 바꾸거나 발언을 나누거나 합치면 `CORRECTED`, 직접 추가한 발언은 `MANUAL`로 구분한다. 원문을 복제하지 않고 검토 확정 트랜잭션에서 대조한다.
 - 전사와 검토는 최대 1,200개 발언, 각 발언과 상황 설명은 각각 2,000자, 전체는 30,000자까지 지원한다. 전사 결과가 한도를 초과하면 대본을 자르지 않고 `REVIEW_TOO_LONG`을 반환한다. 원본은 보존하며 대본 검토 단계로 넘기지 않는다.
-- `tool-v1`(Spring AI 1.0.3 Tool Calling)은 모델이 `getJudgmentRules(typeIds)`를 한 번 호출해 `rules-v1.json`(8개 행동 유형·19개 규칙)을 조회한 뒤 각 역할을 포함한 평가 2~16개와 평가당 같은 역할의 `STT`/`CORRECTED` 발언 ID 1~12개를 받는다. 도구 호출 누락 시 1회만 자동 재요청하며, 2회 누락·중복 호출·미조회 규칙·등급 불일치는 `502 INVALID_ANALYSIS`로 차단한다. 판단을 유보하면 질문을 1~4개 반환한다. 기존 `review-v1`·`review-v2`·`review-v3` 결과도 계속 읽는다.
+- `tool-v1`(Spring AI 1.0.3 Tool Calling)은 모델이 `getJudgmentRules(typeIds)`를 한 번 호출해 `rules-v1.json`(8개 행동 유형·19개 규칙)을 조회한 뒤 각 역할을 포함한 평가 2~16개와 평가당 같은 역할의 `STT`/`CORRECTED` 발언 ID 1~12개를 받는다. 엔드포인트 경로가 `/responses`로 끝나면 무상태(`store=false`) Spring AI `ChatModel` 어댑터(`OpenAiResponsesChatModel`)로, 그 외에는 기존 `OpenAiChatModel`로 동일한 `ChatClient`·`@Tool` 검증 경로를 실행한다. 도구 호출 누락 시 1회만 자동 재요청하며, 2회 누락·중복 호출·미조회 규칙·등급 불일치는 `502 INVALID_ANALYSIS`로 차단한다. 판단을 유보하면 질문을 1~4개 반환한다. 기존 `review-v1`·`review-v2`·`review-v3` 결과도 계속 읽는다.
 - 모델 호출은 본문 수신까지 60초, 전체 응답은 512KiB로 제한한다. 시간을 넘기거나 크기를 초과하면 수신을 취소한다. 응답이 유실되면 최신 상태를 조회하고, 확인한 버전의 분석이 완료된 경우 결과를 표시한다.
 
 ### 구현 경계
