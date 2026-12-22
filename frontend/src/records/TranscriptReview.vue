@@ -1,4 +1,5 @@
 <script setup>
+import { privacyHints } from './privacy.js'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
@@ -20,6 +21,22 @@ const turns = ref(draftTurns(props.transcript.utterances))
 const employee = ref(props.transcript.employeeSpeaker || '')
 const self = ref(props.transcript.userSpeaker || '')
 const context = ref(props.transcript.contextRedacted ?? '')
+const visibleHints = ref(10)
+const candidates = computed(() => [...turns.value.map(t => t.redactedText), context.value]
+  .flatMap((text, index) => privacyHints(text).map(h => ({ ...h, index }))))
+function hideCandidate({ index, start, end, value }) {
+  const turn = turns.value[index]
+  const text = turn ? turn.redactedText : context.value
+  if (text.slice(start, end) !== value || props.busy) return
+  if (text.length + 4 - value.length > 2000 || metrics.value.totalChars + 4 - value.length > metrics.value.maxTotal) {
+    tip.value = '가리기 후 글자 수 한도를 넘어요.'
+    return
+  }
+  clearBatchNotice()
+  if (turn) maskSelection(history.value, turn, start, end)
+  else context.value = text.slice(0, start) + '[가림]' + text.slice(end)
+  checked.value = false
+}
 const checked = ref(false)
 const tip = ref('')
 const requestKey = ref(crypto.randomUUID())
@@ -291,7 +308,15 @@ function edit(action, index) {
         <textarea v-model="context" rows="2" maxlength="2000" @input="clearBatchNotice()"
           :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'" />
       </label>
-      <p v-if="warning" role="alert">{{ warning }}</p>
+      <section v-if="candidates.length">
+        <p>개인정보로 보이는 곳이 {{ candidates.length }}개 있어요. 가릴 부분만 선택해 주세요. 놓친 곳이 있을 수 있어요.</p>
+        <button v-for="h in candidates.slice(0, visibleHints)" :key="h.index + '-' + h.start + h.kind"
+          type="button" class="secondary" @click="hideCandidate(h)">
+          {{ h.index === turns.length ? '상황 설명' : (h.index + 1) + '번 발언' }} · {{ h.kind }} {{ h.value }} 가리기
+        </button>
+        <button type="button" v-if="candidates.length > visibleHints" @click="visibleHints += 10">후보 더 보기</button>
+      </section>
+      <p v-if="warning"  role="alert">{{ warning }}</p>
       <p v-else-if="noChange" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>
       <p v-else-if="!body">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
       <label class="check"><input type="checkbox" v-model="checked" :disabled="!body">
