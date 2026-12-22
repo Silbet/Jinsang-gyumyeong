@@ -90,9 +90,17 @@ public class JsonJudgmentRuleRepository implements JudgmentRuleRepository {
                 throw new IllegalStateException("Empty judgment rule file: " + resource.getDescription());
             }
             List<JudgmentRule> rules = raw.rules().stream()
-                    .map(r -> new JudgmentRule(
-                            r.id(), r.typeId(), r.level(), r.when(), r.except(), r.example(),
-                            r.evidenceRefs() == null ? List.of() : List.copyOf(r.evidenceRefs())))
+                    .map(r -> {
+                        if (r == null) {
+                            throw new IllegalArgumentException("Rule entry must not be null");
+                        }
+                        if (r.evidenceRefs() != null && r.evidenceRefs().stream().anyMatch(ref -> ref == null)) {
+                            throw new IllegalArgumentException("evidenceRefs must not contain null for " + r.id());
+                        }
+                        return new JudgmentRule(
+                                r.id(), r.typeId(), r.level(), r.when(), r.except(), r.example(),
+                                r.evidenceRefs() == null ? List.of() : List.copyOf(r.evidenceRefs()));
+                    })
                     .toList();
             return new JudgmentRuleSet(raw.ruleVersion(), raw.types(), rules);
         } catch (IOException | IllegalArgumentException ex) {

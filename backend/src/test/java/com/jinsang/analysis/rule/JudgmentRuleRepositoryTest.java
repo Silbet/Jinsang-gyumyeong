@@ -97,6 +97,28 @@ class JudgmentRuleRepositoryTest {
                 """);
         assertThatIllegalStateException()
                 .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {validV1, validV1}));
+
+        Resource nullRuleEntry = jsonResource("""
+                {
+                  "ruleVersion": "v1",
+                  "types": {"PHYSICAL": "신체 위협"},
+                  "rules": [null]
+                }
+                """);
+        assertThatIllegalStateException()
+                .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {nullRuleEntry}));
+
+        Resource nullEvidenceRef = jsonResource("""
+                {
+                  "ruleVersion": "v1",
+                  "types": {"PHYSICAL": "신체 위협"},
+                  "rules": [
+                    {"id":"T1","typeId":"PHYSICAL","level":"SEVERE","when":"위협","except":"인용","example":"예","evidenceRefs":[null]}
+                  ]
+                }
+                """);
+        assertThatIllegalStateException()
+                .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {nullEvidenceRef}));
     }
 
     private static Resource jsonResource(String json) {

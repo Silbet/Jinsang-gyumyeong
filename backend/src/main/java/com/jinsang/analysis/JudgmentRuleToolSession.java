@@ -39,7 +39,7 @@ public class JudgmentRuleToolSession {
         int count = invocationCount.incrementAndGet();
         if (count > 1) {
             invalidCall = true;
-            return new ToolRuleResponse(ruleSet.ruleVersion(), List.of());
+            throw Judgment.invalid();
         }
         try {
             List<JudgmentRule.PublicRule> publicRules = ruleSet.lookup(typeIds);
@@ -51,7 +51,7 @@ public class JudgmentRuleToolSession {
             return new ToolRuleResponse(ruleSet.ruleVersion(), publicRules);
         } catch (IllegalArgumentException ex) {
             invalidCall = true;
-            return new ToolRuleResponse(ruleSet.ruleVersion(), List.of());
+            throw Judgment.invalid();
         }
     }
 

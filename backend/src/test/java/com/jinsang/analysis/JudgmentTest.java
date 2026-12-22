@@ -78,6 +78,17 @@ class JudgmentTest {
                 "요약", "공감", "조언", "예시", null, null, "v1");
         result.validate(input);
         assertThat(Judgment.verdict(result.level("EMPLOYEE"), result.level("CUSTOMER"))).isEqualTo("NEITHER");
+
+        var missingRuleId = new Finding("CUSTOMER", Level.MILD, null, List.of(12L), "재촉", "불편", "대체", null);
+        assertThatThrownBy(() -> new Judgment("READY", List.of(employeeNormal, missingRuleId),
+                "요약", "공감", "조언", "예시", null, null, "v1").validate(input))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+
+        var withManual = new Conversation(2, "EMPLOYEE", null, List.of(
+                new Line(11, "EMPLOYEE", "안내", "STT"),
+                new Line(12, "CUSTOMER", "보완 설명", "MANUAL")));
+        assertThatThrownBy(() -> result.validate(withManual))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
     }
 
     private Judgment ready(Finding... findings) {

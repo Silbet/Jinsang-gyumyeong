@@ -36,16 +36,20 @@ final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
     private final HttpClient httpClient;
-    private final Duration totalTimeout;
+    private final long deadlineNanos;
     private final int maxResponseBytes;
 
-    BoundedHttpRequestFactory(Duration totalTimeout, int maxResponseBytes) {
-        this.httpClient = HttpClient.newBuilder()
+    BoundedHttpRequestFactory(HttpClient httpClient, Duration totalTimeout, int maxResponseBytes) {
+        this.httpClient = httpClient;
+        this.deadlineNanos = System.nanoTime() + totalTimeout.toNanos();
+        this.maxResponseBytes = maxResponseBytes;
+    }
+
+    static HttpClient newSharedHttpClient() {
+        return HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
-        this.totalTimeout = totalTimeout;
-        this.maxResponseBytes = maxResponseBytes;
     }
 
     @Override
@@ -121,7 +125,12 @@ final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
 
         @Override
         public ClientHttpResponse execute() throws IOException {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(totalTimeout);
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                throw new HttpTimeoutException("Analysis response timed out");
+            }
+            Duration remainingTimeout = Duration.ofNanos(Math.max(1_000_000L, remainingNanos));
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(remainingTimeout);
             byte[] payload = bodyStream.toByteArray();
             if (payload.length > 0 || method == HttpMethod.POST || method == HttpMethod.PUT || method == HttpMethod.PATCH) {
                 builder.method(method.name(), HttpRequest.BodyPublishers.ofByteArray(payload));

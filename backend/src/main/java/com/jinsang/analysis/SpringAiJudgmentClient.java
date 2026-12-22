@@ -12,9 +12,11 @@ import com.jinsang.analysis.rule.JudgmentRuleRepository;
 import com.jinsang.analysis.rule.JudgmentRuleSet;
 import com.jinsang.recording.RecordFailure;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,10 +28,20 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
+import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.ai.openai.api.ResponseFormat;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.retry.support.RetryTemplate;
@@ -62,6 +74,15 @@ class SpringAiJudgmentClient implements JudgmentClient {
     private final String model;
     private final JudgmentRuleRepository ruleRepository;
     private final boolean allowLoopbackHttp;
+    private final Duration requestTimeout;
+    private final HttpClient httpClient = BoundedHttpRequestFactory.newSharedHttpClient();
+    private final ToolCallingManager toolCallingManager = DefaultToolCallingManager.builder()
+            .toolCallbackResolver(toolName -> {
+                throw Judgment.invalid();
+            })
+            .toolExecutionExceptionProcessor(
+                    DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(true).build())
+            .build();
 
     @Autowired
     SpringAiJudgmentClient(
@@ -69,7 +90,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
             @Value("${JG_ANALYSIS_API_KEY:}") String apiKey,
             @Value("${JG_ANALYSIS_MODEL:}") String model,
             JudgmentRuleRepository ruleRepository) {
-        this(endpoint, apiKey, model, ruleRepository, false);
+        this(endpoint, apiKey, model, ruleRepository, false, REQUEST_TIMEOUT);
     }
 
     SpringAiJudgmentClient(
@@ -78,11 +99,22 @@ class SpringAiJudgmentClient implements JudgmentClient {
             String model,
             JudgmentRuleRepository ruleRepository,
             boolean allowLoopbackHttp) {
+        this(endpoint, apiKey, model, ruleRepository, allowLoopbackHttp, REQUEST_TIMEOUT);
+    }
+
+    SpringAiJudgmentClient(
+            String endpoint,
+            String apiKey,
+            String model,
+            JudgmentRuleRepository ruleRepository,
+            boolean allowLoopbackHttp,
+            Duration requestTimeout) {
         this.endpoint = endpoint == null ? "" : endpoint.trim();
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null ? "" : model.trim();
         this.ruleRepository = Objects.requireNonNull(ruleRepository, "ruleRepository");
         this.allowLoopbackHttp = allowLoopbackHttp;
+        this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
     }
 
     @Override
@@ -92,6 +124,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
         String systemPrompt = buildSystemPrompt(ruleSet);
         String userPayload = serializeConversation(conversation, ruleSet.ruleVersion());
 
+        // 전체 분석 시도(도구 조회 2단계 + 누락 시 1회 재요청 포함)에 단일 60초 예산을 공유한다.
         ChatClient chatClient = buildChatClient(spec);
         // D-4: 도구 호출 누락 시 동일 대본·규칙 버전으로 최대 1회만 자동 재요청한다.
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -114,7 +147,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
     }
 
     private ChatClient buildChatClient(EndpointSpec spec) {
-        BoundedHttpRequestFactory requestFactory = new BoundedHttpRequestFactory(REQUEST_TIMEOUT, MAX_RESPONSE_BYTES);
+        BoundedHttpRequestFactory requestFactory =
+                new BoundedHttpRequestFactory(httpClient, requestTimeout, MAX_RESPONSE_BYTES);
         RestClient.Builder restClientBuilder = RestClient.builder().requestFactory(requestFactory);
 
         OpenAiApi openAiApi = OpenAiApi.builder()
@@ -132,6 +166,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
         OpenAiChatModel chatModel = OpenAiChatModel.builder()
                 .openAiApi(openAiApi)
                 .defaultOptions(options)
+                .toolCallingManager(toolCallingManager)
                 .retryTemplate(RetryTemplate.builder().maxAttempts(1).build())
                 .build();
 
@@ -141,21 +176,39 @@ class SpringAiJudgmentClient implements JudgmentClient {
     private String executeModelCall(ChatClient chatClient, String systemPrompt, String userPayload,
                                     JudgmentRuleToolSession toolSession) {
         try {
-            String content = chatClient.prompt()
+            ToolCallback[] strictCallbacks = Arrays.stream(ToolCallbacks.from(toolSession))
+                    .map(StrictToolCallback::new)
+                    .toArray(ToolCallback[]::new);
+            ChatResponse response = chatClient.prompt()
                     .system(systemPrompt)
                     .user(userPayload)
-                    .tools(toolSession)
+                    .toolCallbacks(strictCallbacks)
                     .call()
-                    .content();
+                    .chatResponse();
+            if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+                throw Judgment.invalid();
+            }
+            String finishReason = response.getResult().getMetadata() == null
+                    ? null
+                    : response.getResult().getMetadata().getFinishReason();
+            if (!"STOP".equalsIgnoreCase(finishReason)) {
+                throw Judgment.invalid();
+            }
+            String content = response.getResult().getOutput().getText();
             if (content == null || content.isBlank()) {
                 throw Judgment.invalid();
             }
             return content.trim();
-        } catch (RecordFailure failure) {
-            throw failure;
         } catch (RuntimeException ex) {
+            RecordFailure failure = findCause(ex, RecordFailure.class);
+            if (failure != null) {
+                throw failure;
+            }
             if (isTimeout(ex)) {
                 throw new RecordFailure(504, "ANALYSIS_TIMEOUT");
+            }
+            if (findCause(ex, ToolExecutionException.class) != null) {
+                throw Judgment.invalid();
             }
             log.warn("Spring AI judgment call failed: {} ({})",
                     ex.getClass().getSimpleName(),
@@ -188,20 +241,22 @@ class SpringAiJudgmentClient implements JudgmentClient {
 
         if ("NEEDS_INFO".equals(raw.status())) {
             if (raw.transcriptVersion() != null || raw.ruleVersion() != null
-                    || (raw.findings() != null && !raw.findings().isEmpty())
+                    || raw.findings() != null
                     || raw.summary() != null || raw.empathy() != null
                     || raw.advice() != null || raw.example() != null) {
                 throw Judgment.invalid();
             }
-            return new Judgment("NEEDS_INFO", null, null, null, null, null,
+            Judgment deferred = new Judgment("NEEDS_INFO", null, null, null, null, null,
                     raw.reason(), raw.questions(), ruleSet.ruleVersion());
+            deferred.validate(conversation);
+            return deferred;
         }
 
         if (!"READY".equals(raw.status())
                 || raw.transcriptVersion() == null || raw.transcriptVersion() != conversation.version()
                 || !ruleSet.ruleVersion().equals(raw.ruleVersion())
                 || raw.findings() == null || raw.findings().size() < 2 || raw.findings().size() > 16
-                || raw.reason() != null || (raw.questions() != null && !raw.questions().isEmpty())) {
+                || raw.reason() != null || raw.questions() != null) {
             throw Judgment.invalid();
         }
 
@@ -255,7 +310,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
             throw Judgment.invalid();
         }
 
-        return new Judgment(
+        Judgment ready = new Judgment(
                 "READY",
                 List.copyOf(findings),
                 raw.summary(),
@@ -265,6 +320,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 null,
                 null,
                 ruleSet.ruleVersion());
+        ready.validate(conversation);
+        return ready;
     }
 
     private EndpointSpec parseEndpoint() {
@@ -282,7 +339,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
         boolean validHttps = "https".equalsIgnoreCase(scheme) && host != null && !host.isBlank();
         boolean validLoopback = allowLoopbackHttp && "http".equalsIgnoreCase(scheme)
                 && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host));
-        if ((!validHttps && !validLoopback) || uri.getUserInfo() != null) {
+        if ((!validHttps && !validLoopback) || uri.getUserInfo() != null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw notConfigured();
         }
         String path = (uri.getRawPath() == null || uri.getRawPath().isBlank()) ? "/v1/chat/completions" : uri.getRawPath();
@@ -336,20 +394,70 @@ class SpringAiJudgmentClient implements JudgmentClient {
         return value == null || value.isBlank();
     }
 
-    private static boolean isTimeout(Throwable throwable) {
+    private static <T extends Throwable> T findCause(Throwable throwable, Class<T> type) {
         Throwable cursor = throwable;
         while (cursor != null) {
-            if (cursor instanceof HttpTimeoutException) {
-                return true;
+            if (type.isInstance(cursor)) {
+                return type.cast(cursor);
             }
             cursor = cursor.getCause();
         }
-        return false;
+        return null;
+    }
+
+    private static boolean isTimeout(Throwable throwable) {
+        return findCause(throwable, HttpTimeoutException.class) != null;
     }
 
     private static RecordFailure notConfigured() {
         return new RecordFailure(503, "ANALYSIS_NOT_CONFIGURED");
     }
+
+    private static final class StrictToolCallback implements ToolCallback {
+        private final ToolCallback delegate;
+
+        private StrictToolCallback(ToolCallback delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public ToolDefinition getToolDefinition() {
+            return delegate.getToolDefinition();
+        }
+
+        @Override
+        public ToolMetadata getToolMetadata() {
+            return delegate.getToolMetadata();
+        }
+
+        @Override
+        public String call(String toolInput) {
+            validateToolArguments(toolInput);
+            return delegate.call(toolInput);
+        }
+
+        @Override
+        public String call(String toolInput, ToolContext toolContext) {
+            validateToolArguments(toolInput);
+            return delegate.call(toolInput, toolContext);
+        }
+
+        private static void validateToolArguments(String toolInput) {
+            if (toolInput == null || toolInput.isBlank()) {
+                throw Judgment.invalid();
+            }
+            try {
+                RawToolArguments args = JSON.readValue(toolInput, RawToolArguments.class);
+                if (args == null || args.typeIds() == null) {
+                    throw Judgment.invalid();
+                }
+            } catch (JsonProcessingException ex) {
+                throw Judgment.invalid();
+            }
+        }
+    }
+
+    private record RawToolArguments(List<String> typeIds) {}
 
     private record EndpointSpec(String baseUrl, String completionsPath) {}
 

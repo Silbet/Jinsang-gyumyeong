@@ -35,15 +35,17 @@ public final class JudgmentRuleSet {
             throw new IllegalArgumentException("Judgment rules must not be empty");
         }
         Map<String, JudgmentRule> index = new LinkedHashMap<>();
+        List<JudgmentRule> normalizedRules = new java.util.ArrayList<>(rules.size());
         Set<String> coveredTypes = new HashSet<>();
         for (JudgmentRule rule : rules) {
-            validateRule(rule, cleanTypes);
-            if (index.put(rule.id(), rule) != null) {
-                throw new IllegalArgumentException("Duplicate rule id in version " + this.ruleVersion + ": " + rule.id());
+            JudgmentRule normalized = validateAndNormalizeRule(rule, cleanTypes);
+            if (index.put(normalized.id(), normalized) != null) {
+                throw new IllegalArgumentException("Duplicate rule id in version " + this.ruleVersion + ": " + normalized.id());
             }
-            if (rule.typeId() != null) {
-                coveredTypes.add(rule.typeId());
+            if (normalized.typeId() != null) {
+                coveredTypes.add(normalized.typeId());
             }
+            normalizedRules.add(normalized);
         }
         for (String registeredType : cleanTypes.keySet()) {
             if (!coveredTypes.contains(registeredType)) {
@@ -51,33 +53,36 @@ public final class JudgmentRuleSet {
                         "Registered type has no rules in version " + this.ruleVersion + ": " + registeredType);
             }
         }
-        this.rules = List.copyOf(rules);
+        this.rules = List.copyOf(normalizedRules);
         this.rulesById = Collections.unmodifiableMap(index);
     }
 
-    private static void validateRule(JudgmentRule rule, Map<String, String> registeredTypes) {
+    private static JudgmentRule validateAndNormalizeRule(JudgmentRule rule, Map<String, String> registeredTypes) {
         if (rule == null) {
             throw new IllegalArgumentException("Rule entry must not be null");
         }
-        requireText(rule.id(), "rule.id");
-        requireText(rule.when(), "rule.when for " + rule.id());
-        requireText(rule.except(), "rule.except for " + rule.id());
-        requireText(rule.example(), "rule.example for " + rule.id());
+        String id = requireText(rule.id(), "rule.id");
+        String when = requireText(rule.when(), "rule.when for " + id);
+        String except = requireText(rule.except(), "rule.except for " + id);
+        String example = requireText(rule.example(), "rule.example for " + id);
         if (rule.level() == null) {
-            throw new IllegalArgumentException("rule.level must not be null for " + rule.id());
+            throw new IllegalArgumentException("rule.level must not be null for " + id);
         }
         boolean general = rule.level() == Judgment.Level.NONE || rule.level() == Judgment.Level.MILD;
+        String typeId = rule.typeId();
         if (general) {
-            if (rule.typeId() != null) {
-                throw new IllegalArgumentException("General rule must have null typeId: " + rule.id());
+            if (typeId != null) {
+                throw new IllegalArgumentException("General rule must have null typeId: " + id);
             }
-        } else if (rule.typeId() == null || !registeredTypes.containsKey(rule.typeId())) {
-            throw new IllegalArgumentException("Unregistered or missing typeId for rule " + rule.id());
+        } else if (typeId == null || !registeredTypes.containsKey(typeId)) {
+            throw new IllegalArgumentException("Unregistered or missing typeId for rule " + id);
         }
         if (rule.evidenceRefs() == null || rule.evidenceRefs().isEmpty()
                 || rule.evidenceRefs().stream().anyMatch(ref -> ref == null || ref.isBlank())) {
-            throw new IllegalArgumentException("Rule must declare non-empty evidenceRefs: " + rule.id());
+            throw new IllegalArgumentException("Rule must declare non-empty evidenceRefs: " + id);
         }
+        List<String> cleanRefs = rule.evidenceRefs().stream().map(String::trim).toList();
+        return new JudgmentRule(id, typeId, rule.level(), when, except, example, cleanRefs);
     }
 
     public String ruleVersion() {

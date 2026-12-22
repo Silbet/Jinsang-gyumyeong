@@ -73,7 +73,8 @@ public record Judgment(String status, List<Finding> findings, String summary, St
             validateFindingDetails(finding, toolMode);
             for (Long id : finding.evidenceIds) {
                 if (id == null || input.turns().stream().noneMatch(line -> line.id() == id
-                        && line.role().equals(finding.role))) {
+                        && line.role().equals(finding.role)
+                        && (!toolMode || "STT".equals(line.origin()) || "CORRECTED".equals(line.origin())))) {
                     throw invalid();
                 }
             }
@@ -93,6 +94,9 @@ public record Judgment(String status, List<Finding> findings, String summary, St
     }
 
     private static void validateFindingDetails(Finding finding, boolean toolMode) {
+        if (toolMode && !text(finding.ruleId, 32)) {
+            throw invalid();
+        }
         if (finding.level == Level.NONE) {
             if (finding.type != null || finding.impact != null || finding.alternative != null) {
                 throw invalid();
