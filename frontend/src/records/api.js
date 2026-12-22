@@ -12,6 +12,8 @@ const errors = {
   INVALID_REQUEST: '입력한 내용을 확인한 뒤 다시 시도해 주세요.',
   AUTH_REQUIRED: '로그인 상태가 바뀌었어요. 다시 로그인해 주세요.',
   INVALID_RECORDED_AT: '휴대폰의 날짜와 시간을 확인해 주세요.',
+  AUDIO_TOO_LONG: '10분 이내의 녹음 파일을 선택해 주세요.',
+  AUDIO_CHECK_UNAVAILABLE: '파일을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
   UNSUPPORTED_AUDIO: '지원하지 않는 녹음 형식이에요. 다른 브라우저에서 시도해 주세요.',
   AUDIO_TOO_LARGE: '25MB를 넘었어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.',
   UPLOAD_RETIRED: '이미 전체 삭제한 녹음이에요. 다시 전송할 수 없어요.',

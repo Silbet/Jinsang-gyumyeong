@@ -30,6 +30,10 @@ export function watchCaptureVisibility(doc, page, cancel) {
 }
 
 export const limit = 600000
+// Keep recording at 10 minutes. Compressed streams may include a final padded frame.
+export function exceedsDuration(seconds, extension) {
+  return Number.isFinite(seconds) && seconds * 1000 > limit + (extension === "wav" ? 0 : 500)
+}
 export const maxUploadBytes = 25 * 1024 * 1024
 const formats = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus']
 
