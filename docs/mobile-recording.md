@@ -88,7 +88,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 
 - 개발 환경은 Flyway V7의 InnoDB 비공개 BLOB에 원본과 서버 동의 시각을 보관하고, V8의 작업 리스(`job_token`/`job_deadline`)와 V9의 보완 요청 멱등성(`base_version`/`request_key`/`request_fingerprint`)으로 중복·지연 요청을 차단한다. V6는 전사 상태 변경 전용이다. 예전 기기 내 전사 시안의 별도 V6 스크립트를 함께 사용하지 않는다. 운영 객체 저장소는 별도 결정이다.
 - Flyway V10은 전체 삭제 트랜잭션에서 회원 번호와 회원별 요청 키의 SHA-256 해시만 `retired_upload_key`에 보존한다. 원본·대본·기록 번호·본문 지문은 이 테이블에 남기지 않는다. 요청에 별도 만료일이 없어 회원 행이 삭제될 때까지 키 재사용을 막고, 회원 행 삭제 시 함께 제거한다. V10 적용 전 이미 삭제한 키는 복원하지 않는다.
-- Flyway V11은 최초 분석 선점 시 선택한 판단 기준 버전(`rule_version`)을 `transcript_revision`에 보존해, 기술 실패 후 같은 대본을 재시도할 때도 동일한 규칙 버전을 유지한다.
+- Flyway V12는 최초 분석 선점 시 선택한 판단 기준 버전(`rule_version`)을 `transcript_revision`에 보존해, 기술 실패 후 같은 대본을 재시도할 때도 동일한 규칙 버전을 유지한다.
 - 녹음 상한은 브라우저에서 10분, 서버 수신은 25MiB다. WebM, MP4/M4A, Ogg, MP3, WAV의 MIME과 기본 컨테이너 서명을 검사하며 실제 재생과 음성 인식은 별도로 검증한다.
 - 판단 입력은 가림 검토된 양측 발언, 발언 ID, 역할, 수정 출처, 대본 버전, 선택 상황 설명뿐이다. 가림은 수동이다. 사용자가 남긴 개인정보는 그대로 전송될 수 있다.
 - 확정 결정 [D-004](planning/decisions.md#d-004)에 따라 Spring AI Tool Calling과 `backend/src/main/resources/judgment/rules-v1.json`(8개 행동 유형·19개 규칙)을 적용한다. 모델은 `getJudgmentRules`로 후보 기준을 조회해 발언별 근거·`ruleId`·등급을 제안하고, 서버가 실제 호출 기록·규칙·역할·발언 ID를 검증한 뒤 화자별 최고 등급으로 판정한다. 기술 실패는 `FAILED`, 맥락 부족은 `NEEDS_INFO`이며 둘 다 최종 판정을 만들지 않는다. 유보 건은 최대 2회 보완(`POST /records/{id}/supplements`) 후 재분석할 수 있고, 기술 실패 재시도와 도구 누락 1회 재요청은 보완 횟수를 소모하지 않는다. 운영 모델 선정과 후속 채팅은 이 경로에 포함하지 않았다.
