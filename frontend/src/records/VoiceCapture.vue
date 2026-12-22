@@ -1,4 +1,7 @@
 <script setup>
+import { monitor } from './level.js'
+const quiet = ref(false)
+let stopMonitor
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
   acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
@@ -33,6 +36,8 @@ let stopProbe
 let recorder, stream, timer, unsubscribe
 
 function release() {
+  stopMonitor?.()
+  stopMonitor = null
   clearTimeout(stopFallback)
   lock?.release().catch(() => {})
   lock = null
@@ -196,6 +201,7 @@ async function start() {
       }
     }
     recorder.start(1000)
+    stopMonitor = monitor(stream, value => { quiet.value = value })
     phase.value = 'recording'
     keepAwake(current)
     timer = setInterval(() => {
@@ -275,7 +281,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
       <button class="secondary" @click="reset()">취소</button>
     </div>
     <div v-else-if="phase === 'recording' || phase === 'finishing'" class="centered">
-      <strong class="live" role="status">{{ phase === 'recording' ? '녹음 중' : '녹음을 마치고 있어요' }}</strong>
+      <strong class="live" role="status">{{ phase === 'recording' ? (quiet ? '소리가 잘 들리지 않아요' : '녹음 중') : '녹음을 마치고 있어요' }}</strong>
       <div class="time" role="timer">{{ clock(elapsed) }}</div>
       <progress :value="elapsed" :max="limit" aria-label="녹음 경과 시간" />
       <div v-if="!discard && phase === 'recording'" class="actions">
