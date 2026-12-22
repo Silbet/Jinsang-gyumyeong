@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 
 const apiPort = process.env.JINSANG_API_PORT ?? '8080'
 if (!/^[1-9]\d{0,4}$/.test(apiPort) || Number(apiPort) > 65535) {
@@ -8,7 +9,7 @@ if (!/^[1-9]\d{0,4}$/.test(apiPort) || Number(apiPort) > 65535) {
 const proxy = { '/api': { target: 'http://127.0.0.1:' + apiPort, changeOrigin: false } }
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), tailwindcss()],
   server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true, proxy },
 })

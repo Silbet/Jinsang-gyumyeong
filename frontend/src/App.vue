@@ -166,12 +166,6 @@ async function submit() {
   }
 }
 
-function goHome(event) {
-  if (!flow.value) return
-  event.preventDefault()
-  flow.value.goHome()
-}
-
 async function removed() {
   remember.value = false
   storeRememberedEmail(false, '')
@@ -239,8 +233,10 @@ async function changePassword() {
   }
   busy.value = true
   try {
-    await authRequest('/members/me/password', { method: 'PATCH',
-      body: { currentPassword: currentPassword.value, newPassword: password.value } })
+    await authRequest('/members/me/password', {
+      method: 'PATCH',
+      body: { currentPassword: currentPassword.value, newPassword: password.value },
+    })
     await returnToLogin('비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.')
   } catch (e) {
     busy.value = false
@@ -330,156 +326,304 @@ onMounted(() => {
 
 <template>
   <HealthStatus v-if="diagnostic" />
-  <div v-else class="shell">
-    <a class="skip" href="#main-content">본문으로 바로가기</a>
-    <header class="shell-header">
-      <a href="/" class="brand" @click="goHome">
-        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
-          <rect width="40" height="40" rx="14" fill="#163d34" />
-          <path d="M10 18v4m5-9v14m5-18v22m5-18v14m5-9v4" stroke="#cbf197" stroke-width="2.2" stroke-linecap="round" />
-        </svg>
-        <span>진상규명</span>
-      </a>
-      <button v-if="member" type="button" class="shell-link" :disabled="busy" @click="logout">로그아웃</button>
-      <a v-else class="shell-link" href="/?view=health">연결 상태</a>
-    </header>
 
-    <main id="main-content" class="shell-main" tabindex="-1">
-      <p v-if="member && error && !changeOpen" role="alert" class="alert">{{ error }}</p>
-      <p v-if="socialMessage" role="status" class="notice">{{ socialMessage }}</p>
-      <PasswordReset v-if="resetOpen" ref="resetForm" :token="resetToken"
-        @cancel="closeReset()" @completed="closeReset(true)" />
-      <section v-else-if="state === 'loading'" class="shell-card" aria-busy="true">
-        <h1>로그인 상태를 확인하고 있어요</h1>
-      </section>
-      <section v-else-if="state === 'unavailable'" class="shell-card">
-        <h1>서버 연결을 확인해 주세요</h1>
-        <p role="alert">{{ error }}</p>
-        <button type="button" class="primary" @click="restore">다시 확인</button>
-      </section>
-      <section v-else-if="member && changeOpen" class="shell-card home-card">
-        <h1>비밀번호 변경</h1>
-        <p>현재 비밀번호를 확인한 뒤 변경합니다. 변경하면 다시 로그인해야 해요.</p>
-        <p v-if="error" id="change-error" role="alert" class="alert">{{ error }}</p>
-        <form class="auth-form" :aria-busy="busy" @submit.prevent="changePassword">
-          <label for="change-current">현재 비밀번호</label>
-          <PasswordField id="change-current" toggle-label="현재 비밀번호 표시" ref="currentField" v-model="currentPassword" autocomplete="current-password"
-            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'current'"
-            :describedby="errorField === 'current' ? 'change-error' : undefined" @edit="onEdit('current')" />
-          <label for="change-new">새 비밀번호</label>
-          <PasswordField id="change-new" toggle-label="새 비밀번호 표시" ref="passwordField" v-model="password" autocomplete="new-password"
-            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'password'"
-            :describedby="errorField === 'password' ? 'change-error' : undefined" @edit="onEdit('password')" />
-          <label for="change-confirmation">새 비밀번호 확인</label>
-          <PasswordField id="change-confirmation" toggle-label="새 비밀번호 확인 표시" ref="confirmationField" v-model="confirmation" autocomplete="new-password"
-            :revision="hideRevision" :disabled="busy" :invalid="errorField === 'confirmation'"
-            :describedby="errorField === 'confirmation' ? 'change-error' : undefined" @edit="onEdit('confirmation')" />
-          <button class="primary" type="submit" :disabled="busy">{{ busy ? '변경 중…' : '비밀번호 변경' }}</button>
-        </form>
-        <button class="inline-link" type="button" :disabled="busy" @click="changeView(false)">홈으로 돌아가기</button>
-      </section>
-      <RecordFlow v-else-if="member" ref="flow" :member-id="member.memberId" :key="member.memberId"
-        @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')">
-        <span class="eyebrow">내 계정</span>
-        <h1 ref="title" tabindex="-1">계정 관리</h1>
-        <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
-        <div v-if="member.email" class="social-note">
-          <strong>소셜 계정 연결</strong>
-          <small>기존 이메일 계정에 소셜 계정을 직접 연결할 수 있어요.</small>
-          <div v-if="socialConfigured" class="account-links">
-            <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
-              :disabled="busy || !socialAvailability[provider]"
-              @click="openSocialLink(provider, $event.currentTarget)">{{ label }} 연결</button>
-          </div>
-          <small v-if="socialStatus === 'ready' && !socialConfigured">외부 제공자 설정이 없어 연결할 수 없어요.</small>
-          <small v-if="socialStatus === 'loading'" role="status">소셜 제공자 상태를 확인하고 있어요.</small>
-          <div v-if="socialStatus === 'error'">
-            <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
-            <button class="inline-link" type="button" @click="refreshSocialStatus">제공자 상태 다시 확인</button>
-          </div>
-          <form v-if="socialLink" class="auth-form" @submit.prevent="socialStart(socialLink, 'link')">
-            <label for="link-password">{{ providers[socialLink] }} 연결을 위한 현재 비밀번호</label>
-            <PasswordField id="link-password" toggle-label="소셜 연결용 현재 비밀번호 표시" ref="socialPasswordField" v-model="socialPassword" autocomplete="current-password"
-              :revision="hideRevision" :disabled="busy" />
-            <button type="submit" :disabled="busy">{{ providers[socialLink] }} 연결 계속하기</button>
-            <button type="button" class="inline-link" :disabled="busy"
-              @click="closeSocialLink">취소</button>
-          </form>
+  <!-- 로그인 완료: 풀스크린 앱 셸 (RecordFlow가 모바일 3탭 / PC 사이드바 담당) -->
+  <RecordFlow
+    v-else-if="member && !changeOpen && !resetOpen"
+    ref="flow"
+    :member-id="member.memberId"
+    :key="member.memberId"
+    @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')"
+    @logout="logout"
+  >
+    <div class="account-page animate-pop-in">
+      <div>
+        <span class="eyebrow-tag"><span class="brand-dot"></span> 내 정보</span>
+        <h1 ref="title" tabindex="-1" style="margin: 8px 0 6px; font-size: 28px; font-weight: 800; letter-spacing: -0.03em">
+          계정 관리
+        </h1>
+        <p class="account-identity">
+          {{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}
+        </p>
+      </div>
+
+      <p v-if="error" role="alert" class="banner-alert">{{ error }}</p>
+      <p v-if="socialMessage" role="status" class="banner-notice">{{ socialMessage }}</p>
+
+      <div v-if="member.email" class="account-section">
+        <strong style="font-size: 15px; font-weight: 700">소셜 계정 연결</strong>
+        <p class="account-identity" style="font-size: 13px">기존 이메일 계정에 소셜 계정을 직접 연결할 수 있어요.</p>
+        <div v-if="socialConfigured" class="account-links">
+          <button
+            v-for="(label, provider) in providers"
+            :key="provider"
+            type="button"
+            class="btn-pill-secondary"
+            :disabled="busy || !socialAvailability[provider]"
+            @click="openSocialLink(provider, $event.currentTarget)"
+          >
+            {{ label }} 연결
+          </button>
         </div>
+        <small v-if="socialStatus === 'ready' && !socialConfigured" class="field-help">외부 제공자 설정이 없어 연결할 수 없어요.</small>
+        <small v-if="socialStatus === 'loading'" role="status" class="field-help">소셜 제공자 상태를 확인하고 있어요.</small>
+        <div v-if="socialStatus === 'error'" class="account-links">
+          <small role="status" class="field-help">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
+          <button class="inline-link" type="button" @click="refreshSocialStatus">다시 확인</button>
+        </div>
+
+        <form v-if="socialLink" class="auth-form" @submit.prevent="socialStart(socialLink, 'link')">
+          <div class="field-group">
+            <label for="link-password">{{ providers[socialLink] }} 연결을 위한 현재 비밀번호</label>
+            <PasswordField
+              id="link-password"
+              toggle-label="소셜 연결용 현재 비밀번호 표시"
+              ref="socialPasswordField"
+              v-model="socialPassword"
+              autocomplete="current-password"
+              :revision="hideRevision"
+              :disabled="busy"
+            />
+          </div>
+          <div class="account-links">
+            <button type="submit" class="btn-pill-primary" style="width: auto; padding: 0 22px" :disabled="busy">
+              {{ providers[socialLink] }} 연결 계속하기
+            </button>
+            <button type="button" class="inline-link" :disabled="busy" @click="closeSocialLink">취소</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="account-section">
         <div class="account-links">
-          <button v-if="member.email" class="inline-link" type="button" :disabled="busy" @click="changeView(true)">비밀번호 변경</button>
-          <WithdrawAccount :member="member" :disabled="busy" @removed="removed"
-            @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')" />
+          <button v-if="member.email" class="inline-link" type="button" :disabled="busy" @click="changeView(true)">
+            비밀번호 변경
+          </button>
+          <button type="button" class="inline-link" :disabled="busy" @click="logout">로그아웃</button>
+          <WithdrawAccount
+            :member="member"
+            :disabled="busy"
+            @removed="removed"
+            @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')"
+          />
           <a href="/?view=health" class="inline-link">개발 환경 연결 상태</a>
         </div>
-      </RecordFlow>
-      <div v-else class="auth-layout">
-        <section class="intro">
-          <span class="eyebrow">대화 대응 도우미</span>
-          <h2>어려웠던 대화를<br />다시 정리할 때</h2>
-          <p>대화가 끝난 뒤 상황을 돌아보고 다음에 어떻게 대응할지 정리하는 공간이에요.</p>
+      </div>
+    </div>
+  </RecordFlow>
+
+  <!-- 비로그인 / 로딩 / 비밀번호 변경·재설정: Luma 에어리 오라 셸 -->
+  <div v-else class="auth-shell">
+    <a class="skip" href="#main-content">본문으로 바로가기</a>
+    <div class="aura-backdrop" aria-hidden="true"></div>
+
+    <header class="auth-header">
+      <a href="/" class="brand-link">
+        <span class="brand-dot"></span>
+        <span>진상규명</span>
+      </a>
+      <button v-if="member" type="button" class="header-ghost" :disabled="busy" @click="logout">로그아웃</button>
+      <a v-else class="header-ghost" href="/?view=health">연결 상태</a>
+    </header>
+
+    <main id="main-content" class="auth-main" tabindex="-1">
+      <p v-if="socialMessage" role="status" class="banner-notice" style="margin-bottom: 16px">{{ socialMessage }}</p>
+
+      <PasswordReset
+        v-if="resetOpen"
+        ref="resetForm"
+        :token="resetToken"
+        @cancel="closeReset()"
+        @completed="closeReset(true)"
+      />
+
+      <section v-else-if="state === 'loading'" class="auth-panel centered-panel" aria-busy="true">
+        <h1>로그인 상태를 확인하고 있어요</h1>
+        <p class="auth-sub">잠시만 기다려 주세요.</p>
+      </section>
+
+      <section v-else-if="state === 'unavailable'" class="auth-panel centered-panel">
+        <h1>서버 연결을 확인해 주세요</h1>
+        <p role="alert" class="banner-alert">{{ error }}</p>
+        <button type="button" class="btn-pill-primary" @click="restore">다시 확인</button>
+      </section>
+
+      <section v-else-if="member && changeOpen" class="auth-panel centered-panel animate-pop-in">
+        <h1>비밀번호 변경</h1>
+        <p class="auth-sub">현재 비밀번호를 확인한 뒤 변경해요. 변경하면 다시 로그인해야 해요.</p>
+        <p v-if="error" id="change-error" role="alert" class="banner-alert">{{ error }}</p>
+        <form class="auth-form" :aria-busy="busy" @submit.prevent="changePassword">
+          <div class="field-group">
+            <label for="change-current">현재 비밀번호</label>
+            <PasswordField
+              id="change-current"
+              toggle-label="현재 비밀번호 표시"
+              ref="currentField"
+              v-model="currentPassword"
+              autocomplete="current-password"
+              :revision="hideRevision"
+              :disabled="busy"
+              :invalid="errorField === 'current'"
+              :describedby="errorField === 'current' ? 'change-error' : undefined"
+              @edit="onEdit('current')"
+            />
+          </div>
+          <div class="field-group">
+            <label for="change-new">새 비밀번호</label>
+            <PasswordField
+              id="change-new"
+              toggle-label="새 비밀번호 표시"
+              ref="passwordField"
+              v-model="password"
+              autocomplete="new-password"
+              :revision="hideRevision"
+              :disabled="busy"
+              :invalid="errorField === 'password'"
+              :describedby="errorField === 'password' ? 'change-error' : undefined"
+              @edit="onEdit('password')"
+            />
+          </div>
+          <div class="field-group">
+            <label for="change-confirmation">새 비밀번호 확인</label>
+            <PasswordField
+              id="change-confirmation"
+              toggle-label="새 비밀번호 확인 표시"
+              ref="confirmationField"
+              v-model="confirmation"
+              autocomplete="new-password"
+              :revision="hideRevision"
+              :disabled="busy"
+              :invalid="errorField === 'confirmation'"
+              :describedby="errorField === 'confirmation' ? 'change-error' : undefined"
+              @edit="onEdit('confirmation')"
+            />
+          </div>
+          <button class="btn-pill-primary" type="submit" :disabled="busy">
+            {{ busy ? '변경 중…' : '비밀번호 변경' }}
+          </button>
+        </form>
+        <button class="inline-link" type="button" :disabled="busy" @click="changeView(false)">내 정보로 돌아가기</button>
+      </section>
+
+      <div v-else class="auth-grid animate-pop-in">
+        <section class="auth-intro">
+          <span class="eyebrow-tag"><span class="brand-dot"></span> AI 대화 돌아보기</span>
+          <h2>
+            어려웠던 대화,<br />
+            <span class="text-accent-gradient">시원하게</span><br />
+            정리해 드려요
+          </h2>
+          <p>
+            방금 겪은 대화를 녹음하면 양측 발언을 같은 기준으로 살피고, 근거와 다음 대응 문구까지 한눈에 정리해 드려요.
+          </p>
         </section>
-        <section class="shell-card">
+
+        <section class="auth-panel">
           <h1>{{ heading }}</h1>
-          <p>{{ mode === 'signup' ? '이메일과 비밀번호만 필요해요.' : '이메일로 로그인해 주세요.' }}</p>
-          <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-          <p v-if="error" id="auth-error" role="alert" class="alert">{{ error }}</p>
+          <p class="auth-sub">{{ mode === 'signup' ? '이메일과 비밀번호만 있으면 바로 시작해요.' : '이메일로 로그인해 주세요.' }}</p>
+          <p v-if="notice" role="status" class="banner-notice">{{ notice }}</p>
+          <p v-if="error" id="auth-error" role="alert" class="banner-alert">{{ error }}</p>
+
           <form class="auth-form" :aria-busy="busy" @submit.prevent="submit">
-            <label for="email">이메일</label>
-            <input id="email" ref="emailField" v-model="email" type="email" inputmode="email"
-              autocomplete="username" maxlength="254" required :disabled="busy" placeholder="name@example.com"
-              :aria-invalid="errorField === 'email' ? 'true' : undefined"
-              :aria-describedby="errorField === 'email' ? 'auth-error' : undefined" @input="onEdit('email')" />
-            <label for="password">비밀번호</label>
-            <PasswordField id="password" toggle-label="비밀번호 표시" ref="passwordField" v-model="password"
-              :revision="hideRevision" :disabled="busy" :invalid="errorField === 'password'"
-              :describedby="mode === 'signup' ? (errorField === 'password' ? 'password-help auth-error' : 'password-help') : undefined"
-              :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" @edit="onEdit('password')" />
-            <template v-if="mode === 'signup'">
-              <small id="password-help">8~128자, 영문과 숫자 각 1개 이상</small>
+            <div class="field-group">
+              <label for="email">이메일</label>
+              <input
+                id="email"
+                ref="emailField"
+                v-model="email"
+                class="field-input"
+                type="email"
+                inputmode="email"
+                autocomplete="username"
+                maxlength="254"
+                required
+                :disabled="busy"
+                placeholder="name@example.com"
+                :aria-invalid="errorField === 'email' ? 'true' : undefined"
+                :aria-describedby="errorField === 'email' ? 'auth-error' : undefined"
+                @input="onEdit('email')"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="password">비밀번호</label>
+              <PasswordField
+                id="password"
+                toggle-label="비밀번호 표시"
+                ref="passwordField"
+                v-model="password"
+                :revision="hideRevision"
+                :disabled="busy"
+                :invalid="errorField === 'password'"
+                :describedby="mode === 'signup' ? (errorField === 'password' ? 'password-help auth-error' : 'password-help') : undefined"
+                :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'"
+                @edit="onEdit('password')"
+              />
+              <small v-if="mode === 'signup'" id="password-help" class="field-help">8~128자, 영문과 숫자 각 1개 이상</small>
+            </div>
+
+            <div v-if="mode === 'signup'" class="field-group">
               <label for="confirmation">비밀번호 확인</label>
-              <PasswordField id="confirmation" toggle-label="비밀번호 확인 표시" ref="confirmationField" v-model="confirmation" autocomplete="new-password"
-                :revision="hideRevision" :disabled="busy" :invalid="errorField === 'confirmation'"
-                :describedby="errorField === 'confirmation' ? 'auth-error' : undefined" @edit="onEdit('confirmation')" />
-            </template>
+              <PasswordField
+                id="confirmation"
+                toggle-label="비밀번호 확인 표시"
+                ref="confirmationField"
+                v-model="confirmation"
+                autocomplete="new-password"
+                :revision="hideRevision"
+                :disabled="busy"
+                :invalid="errorField === 'confirmation'"
+                :describedby="errorField === 'confirmation' ? 'auth-error' : undefined"
+                @edit="onEdit('confirmation')"
+              />
+            </div>
+
             <div v-else class="remember-row">
               <input id="remember-email" type="checkbox" :checked="remember" :disabled="busy" @change="setRemember" />
               <label for="remember-email">이 기기에서 이메일 기억하기</label>
             </div>
-            <button class="primary" type="submit" :disabled="busy">
+
+            <button class="btn-pill-primary" type="submit" :disabled="busy">
               {{ busy ? '확인 중…' : mode === 'signup' ? '가입하기' : '로그인' }}
             </button>
           </form>
-          <div v-if="socialConfigured || socialStatus === 'error'" class="social-note">
+
+          <div v-if="socialConfigured || socialStatus === 'error'" class="social-block">
             <strong>소셜 계정으로 시작하기</strong>
             <small>처음이면 가입하고, 이미 사용한 계정이면 바로 로그인해요.</small>
-            <small>기존 이메일 계정과 연결하려면 먼저 이메일로 로그인해 주세요.</small>
             <div class="account-links">
-              <button v-for="(label, provider) in providers" :key="provider" type="button" class="shell-link"
-                :disabled="busy || !socialAvailability[provider]" @click="socialStart(provider, 'login')">
+              <button
+                v-for="(label, provider) in providers"
+                :key="provider"
+                type="button"
+                class="btn-pill-secondary"
+                :disabled="busy || !socialAvailability[provider]"
+                @click="socialStart(provider, 'login')"
+              >
                 {{ label }}로 계속하기
               </button>
             </div>
-            <small v-if="socialStatus === 'ready' && !socialConfigured">외부 로그인 설정이 없어 이메일 로그인을 사용해 주세요.</small>
-          <small v-if="socialStatus === 'loading'" role="status">소셜 제공자 상태를 확인하고 있어요.</small>
-          <div v-if="socialStatus === 'error'">
-            <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
-            <button class="inline-link" type="button" @click="refreshSocialStatus">제공자 상태 다시 확인</button>
+            <div v-if="socialStatus === 'error'" class="account-links">
+              <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
+              <button class="inline-link" type="button" @click="refreshSocialStatus">다시 확인</button>
+            </div>
           </div>
-          </div>
+
           <div class="account-links">
-          <button v-if="mode === 'login'" type="button" class="inline-link" :disabled="busy"
-            @click="openReset">비밀번호를 잊으셨나요?</button>
-          <button type="button" class="inline-link" :disabled="busy"
-            @click="switchMode(mode === 'signup' ? 'login' : 'signup')">
-            {{ mode === 'signup' ? '이미 계정이 있어요' : '처음이신가요? 회원가입' }}
-          </button>
+            <button v-if="mode === 'login'" type="button" class="inline-link" :disabled="busy" @click="openReset">
+              비밀번호를 잊으셨나요?
+            </button>
+            <button type="button" class="inline-link" :disabled="busy" @click="switchMode(mode === 'signup' ? 'login' : 'signup')">
+              {{ mode === 'signup' ? '이미 계정이 있어요' : '처음이신가요? 회원가입' }}
+            </button>
           </div>
         </section>
       </div>
     </main>
-    <footer class="shell-footer">
-      <span>진상규명</span><small>개발 환경 · 개인정보가 없는 예시 대화로 테스트해 주세요.</small>
+
+    <footer class="auth-footer">
+      <span>진상규명</span>
+      <span>개발 환경 · 개인정보가 없는 예시 대화로 테스트해 주세요.</span>
     </footer>
   </div>
 </template>

@@ -1,95 +1,328 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { Check, Copy, ShieldAlert, Sparkles } from 'lucide-vue-next'
 import { nicknames } from './nicknames.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { levels, verdicts } from './api.js'
+
 const props = defineProps({ detail: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['supplement'])
 const badges = computed(() => nicknames(props.detail))
+const copied = ref(false)
+
+// 심각 등급 자동 감지 -> 이중 톤 스위치 (안전 모드)
+const isSevere = computed(() => {
+  const r = props.detail?.result
+  return r?.employeeLevel === 'SEVERE' || r?.customerLevel === 'SEVERE'
+})
+
+// 대표 별명 (주의 등급 완료 결과에서 첫 번째 매칭 별명)
+const heroBadge = computed(() => {
+  if (isSevere.value || !badges.value.size) return null
+  const [index, badge] = badges.value.entries().next().value
+  const finding = props.detail.result?.findings?.[index]
+  return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+})
+
 function quote(id) {
-  return props.detail.transcript.turns.find(t => t.turnId === id)
+  return props.detail.transcript?.turns?.find(t => t.turnId === id)
 }
+
 function originLabel(origin) {
   if (origin === 'MANUAL') return '사용자가 추가한 발언'
   if (origin === 'CORRECTED') return '사용자가 수정한 발언'
   return ''
 }
+
+async function copyAdvice(text) {
+  if (!text) return
+  try {
+    await navigator.clipboard?.writeText(text)
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 1600)
+  } catch {
+    copied.value = false
+  }
+}
 </script>
 
 <template>
-  <div v-if="detail.result" class="outcome">
-    <span class="marker">03 &nbsp; 분석 결과</span>
-    <h1>{{ verdicts[detail.result.verdict] }}</h1>
-    <p>{{ detail.result.summary }}</p>
-    <div class="ratings">
-      <div v-for="side in ['employee', 'customer']" :key="side" :class="detail.result[side + 'Level']">
-        {{ side === 'employee' ? '직원' : '고객' }}
-        {{ (detail.transcript.userSpeaker === detail.transcript.employeeSpeaker) === (side === 'employee') ? ' · 나' : '' }}
-        <strong>{{ levels[detail.result[side + 'Level']] }}</strong>
+  <!-- 완료 결과 -->
+  <div v-if="detail.result" class="outcome animate-pop-in" :class="{ 'safety-mode': isSevere }">
+    <div class="result-hero-block">
+      <span class="eyebrow-label">
+        <ShieldAlert v-if="isSevere" :size="15" style="color: var(--status-danger-ink)" aria-hidden="true" />
+        <Sparkles v-else :size="15" style="color: var(--accent-coral)" aria-hidden="true" />
+        {{ isSevere ? '진상규명 · 안전 우선 안내' : '진상규명 · 대화 분석 완료' }}
+      </span>
+
+      <!-- Luma 스타일 히어로 타이틀 -->
+      <h1 v-if="isSevere" class="hero-verdict">
+        {{ verdicts[detail.result.verdict] || '안전 대응이 먼저 필요해요' }}
+      </h1>
+      <h1 v-else-if="heroBadge" class="hero-verdict">
+        {{ heroBadge.roleLabel }} 쪽에<br />
+        <span class="text-accent-gradient">{{ heroBadge.name }}</span><br />
+        패턴이 보였어요
+      </h1>
+      <h1 v-else class="hero-verdict">
+        {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
+      </h1>
+
+      <!-- 카드 없는 양측 등급 칩 -->
+      <div class="chip-row">
+        <span
+          v-for="side in ['customer', 'employee']"
+          :key="side"
+          class="status-chip"
+          :class="detail.result[side + 'Level']"
+        >
+          {{ side === 'employee' ? '직원' : '고객' }}
+          {{ (detail.transcript?.userSpeaker === detail.transcript?.employeeSpeaker) === (side === 'employee') ? '(나)' : '' }}
+          · {{ levels[detail.result[side + 'Level']] }}
+        </span>
       </div>
+
+      <p v-if="detail.result.summary" class="summary-lead">{{ detail.result.summary }}</p>
+      <p v-if="detail.result.empathy" class="empathy-copy">{{ detail.result.empathy }}</p>
     </div>
-    <p class="comfort">{{ detail.result.empathy }}</p>
-    <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
-    <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
-      <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</strong>
-      <div v-if="badges.has(i)" class="behavior" :data-group="badges.get(i).code[0]">
-        <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="none" overflow="hidden">
-          <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
-          <image v-else :href="secondSheet" width="1402" height="1122" />
-        </svg>
-        <div>
-          <small>행동 별명 · {{ badges.get(i).code }}</small>
-          <b>{{ badges.get(i).name }}</b>
-          <span>유형 예시 · {{ badges.get(i).example }}</span>
+
+    <!-- 판단에 사용한 발언 (근거) -->
+    <div v-if="detail.result.findings?.length" class="section-block">
+      <div class="section-kicker">
+        <span>이렇게 판단한 근거 발언</span>
+        <span>{{ detail.result.findings.length }}건</span>
+      </div>
+
+      <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding-item">
+        <div class="finding-role-line">
+          <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</strong>
+          <span>· {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</span>
         </div>
+
+        <!-- 행동 별명 캐릭터 (주의 등급 매칭 시, 안전 모드에서는 자동 생략) -->
+        <div v-if="!isSevere && badges.has(i)" class="nickname-strip">
+          <svg
+            :viewBox="badges.get(i).box"
+            width="64"
+            height="64"
+            aria-hidden="true"
+            preserveAspectRatio="none"
+            overflow="hidden"
+            class="nickname-art"
+          >
+            <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+            <image v-else :href="secondSheet" width="1402" height="1122" />
+          </svg>
+          <div>
+            <small class="nickname-code">행동 별명 · {{ badges.get(i).code }}</small>
+            <strong class="nickname-name">{{ badges.get(i).name }}</strong>
+            <span class="nickname-example">{{ badges.get(i).example }}</span>
+          </div>
+        </div>
+
+        <blockquote v-for="id in finding.evidenceIds" :key="id" class="evidence-quote">
+          <p>“{{ quote(id)?.redactedText }}”</p>
+          <small v-if="originLabel(quote(id)?.origin)">{{ originLabel(quote(id)?.origin) }}</small>
+        </blockquote>
+
+        <p class="finding-reason">{{ finding.reason }}</p>
+        <p v-if="finding.impact" class="finding-sub">{{ finding.impact }}</p>
+        <p v-if="finding.alternative" class="finding-alt">다르게 표현하면 “{{ finding.alternative }}”</p>
       </div>
-      <small v-if="badges.has(i)">판단 근거 · 대본 속 발언</small>
-      <blockquote v-for="id in finding.evidenceIds" :key="id">
-        {{ quote(id)?.redactedText }}
-        <small v-if="originLabel(quote(id)?.origin)">{{ originLabel(quote(id)?.origin) }}</small>
-      </blockquote>
-      <p>{{ finding.reason }}</p>
-      <p v-if="finding.impact">{{ finding.impact }}</p>
-      <p v-if="finding.alternative">다르게 표현하면 “{{ finding.alternative }}”</p>
     </div>
-    <template v-if="detail.result.response">
-      <h2>다음에는 이렇게 말해 보세요</h2>
-      <p>{{ detail.result.response.advice }}</p>
-      <blockquote>{{ detail.result.response.example }}</blockquote>
-    </template>
-    <small>검토한 대화에 바탕을 둔 AI의 해석이에요. 실제 상황에 따라 판단이 달라질 수 있어요.</small>
+
+    <!-- 대응 조언 & 예시 문구 -->
+    <div v-if="detail.result.response" class="section-block">
+      <div class="section-kicker">
+        <span>{{ isSevere ? '지금 바로 할 수 있는 안전 조치' : '다음에는 이렇게 말해 보세요' }}</span>
+      </div>
+      <p v-if="detail.result.response.advice" class="empathy-copy" style="margin-bottom: 14px">
+        {{ detail.result.response.advice }}
+      </p>
+      <div v-if="detail.result.response.example" class="advice-surface">
+        <blockquote>“{{ detail.result.response.example }}”</blockquote>
+        <button type="button" class="copy-pill" @click="copyAdvice(detail.result.response.example)">
+          <Check v-if="copied" :size="14" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
+          <span>{{ copied ? '복사했어요' : '문구 복사하기' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <p class="disclaimer-line">
+      AI 분석 결과는 참고용이며, 실제 상황이나 법적 판단을 대신하지 않아요.
+    </p>
   </div>
-  <div v-else-if="detail.status === 'NEEDS_INFO'" class="outcome">
-    <span class="marker">03 &nbsp; 판단 유보</span>
-    <h1>판단을 잠시 보류했어요</h1>
-    <p>{{ detail.missing?.reason || '대화의 맥락을 더 확인해야 해요.' }}</p>
-    <p v-for="q in detail.missing?.questions" :key="q" class="comfort">{{ q }}</p>
-    <template v-if="(detail.supplementRemaining ?? 0) > 0 && detail.transcript">
-      <button class="wide" :disabled="busy" @click="emit('supplement')">
+
+  <!-- 판단 유보 -->
+  <div v-else-if="detail.status === 'NEEDS_INFO'" class="outcome animate-pop-in">
+    <div class="result-hero-block">
+      <span class="eyebrow-label"><span class="brand-dot"></span> 03 · 판단 유보</span>
+      <h1 class="hero-verdict">앞뒤 맥락이 조금 부족해<br />결론을 아껴뒀어요</h1>
+      <p class="empathy-copy">{{ detail.missing?.reason || '대화의 맥락을 조금 더 확인해야 정확히 살펴볼 수 있어요.' }}</p>
+    </div>
+
+    <div v-if="detail.missing?.questions?.length" class="section-block">
+      <div class="section-kicker"><span>이런 내용을 보태주시면 좋아요</span></div>
+      <div v-for="q in detail.missing.questions" :key="q" class="evidence-quote">
+        <p>{{ q }}</p>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <button
+        v-if="(detail.supplementRemaining ?? 0) > 0 && detail.transcript"
+        type="button"
+        class="btn-grad"
+        :disabled="busy"
+        @click="emit('supplement')"
+      >
         대본·상황 보완하고 다시 분석하기 (남은 횟수 {{ detail.supplementRemaining }}/2)
       </button>
-    </template>
-    <small v-else>보완 횟수(2회)를 모두 사용해 판단을 유보한 상태로 마쳤어요. 추가 확인 없이는 어느 쪽의 문제 여부도 단정하지 않아요.</small>
+      <p v-else class="disclaimer-line" style="text-align: left">
+        보완 횟수(2회)를 모두 사용해 판단을 유보한 상태로 마쳤어요. 추가 확인 없이는 어느 쪽의 문제 여부도 단정하지 않아요.
+      </p>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.behavior {
+.result-hero-block {
+  padding-bottom: 24px;
+}
+
+.hero-verdict {
+  margin: 0;
+  font-size: clamp(28px, 6vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.24;
+  color: var(--ink-primary);
+}
+
+.safety-mode .hero-verdict {
+  color: var(--status-danger-ink);
+}
+
+.summary-lead {
+  margin: 14px 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--ink-primary);
+}
+
+.empathy-copy {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+
+.finding-item {
+  padding: 16px 0;
+}
+
+.finding-item + .finding-item {
+  border-top: 1px solid var(--hairline);
+}
+
+.finding-role-line {
+  font-size: 14px;
+  color: var(--ink-secondary);
+  margin-bottom: 8px;
+}
+
+.finding-role-line strong {
+  color: var(--ink-primary);
+  font-weight: 800;
+}
+
+.nickname-strip {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 12px 0 16px;
-  padding: 12px;
+  gap: 14px;
+  margin: 12px 0 14px;
+  padding: 12px 14px;
   border-radius: 16px;
+  background: var(--surface-subtle);
+}
+
+.nickname-art {
+  flex-shrink: 0;
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  background: #FFFFFF;
+}
+
+.nickname-code {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-coral);
+}
+
+.nickname-name {
+  display: block;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  margin: 2px 0;
+}
+
+.nickname-example {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.finding-reason {
+  margin: 10px 0 0;
   font-size: 14px;
+  line-height: 1.58;
+  color: var(--ink-secondary);
+}
+
+.finding-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.finding-alt {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.copy-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(20, 20, 22, 0.06);
+}
+
+.disclaimer-line {
+  margin: 20px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
   line-height: 1.5;
 }
-.behavior[data-group="A"] { background: #ffefcb; color: #814208; }
-.behavior[data-group="B"] { background: #ffe3e9; color: #932044; }
-.behavior[data-group="C"] { background: #d3f4ea; color: #07594c; }
-.behavior[data-group="D"] { background: #e9e5ff; color: #493985; }
-.behavior svg { flex: none; width: clamp(56px, 19vw, 76px); height: auto; aspect-ratio: 1; background: white; border-radius: 12px; }
-.behavior small { color: inherit; font-weight: 700; }
-.behavior b { display: block; font-size: 18px; color: #12352c; margin: 2px 0; }
 </style>

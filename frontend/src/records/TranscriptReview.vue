@@ -182,92 +182,160 @@ function edit(action, index) {
 
 <template>
   <form @submit.prevent="submitForm">
-    <fieldset class="review" :disabled="busy">
-      <legend>{{ isSupplement ? '빠진 맥락과 발언을 보완해 주세요' : '누가 어떤 말을 했나요?' }}</legend>
-      <p v-if="isSupplement">실제 발언과 관찰한 사실만 적어 주세요. 추측은 제외하고, 이름·전화번호·주소 등 개인정보는 직접 가려 주세요. 원본 녹음은 바뀌지 않아요.</p>
-      <p v-else>녹음과 다른 부분을 고치고 이름, 전화번호, 주소 등은 직접 가려 주세요. 잘못 나뉜 발언은 커서 위치에서 나눌 수 있어요.</p>
-      <p>말이 겹쳤다면 상대방의 말만 선택해 ‘다른 화자로 분리’를 누르세요. 빠진 말은 원음에서 확인한 후 추가해 주세요. 가리기는 해당 발언을 수정하거나 나누고 합치기 전까지 되돌릴 수 있어요.</p>
-      <div class="roles">
-        <label>직원
+    <fieldset class="review-form" :disabled="busy">
+      <legend style="font-size: 18px; font-weight: 800; margin-bottom: 6px">
+        {{ isSupplement ? '빠진 맥락과 발언을 보완해 주세요' : '누가 어떤 말을 했나요?' }}
+      </legend>
+      <p class="page-desc" style="margin-bottom: 4px">
+        <template v-if="isSupplement">
+          추측보다는 실제로 오간 말이나 눈에 보인 사실만 적어 주세요. 이름·연락처 같은 개인정보는 직접 가려 주세요.
+        </template>
+        <template v-else>
+          잘못 옮겨진 부분을 고치고, 이름·전화번호·주소처럼 민감한 정보는 드래그해서 직접 가려 주세요.
+        </template>
+      </p>
+
+      <div class="roles-grid">
+        <label>직원 화자
           <select v-model="employee" required aria-label="직원 화자">
-            <option value="" disabled>선택</option><option>A</option><option>B</option>
+            <option value="" disabled>선택</option>
+            <option>A</option>
+            <option>B</option>
           </select>
         </label>
-        <label>고객<strong>{{ employee ? (employee === 'A' ? 'B' : 'A') : '자동 지정' }}</strong></label>
-        <label>나
+        <label>고객 화자
+          <strong style="line-height: 40px; font-size: 14px">
+            {{ employee ? (employee === 'A' ? 'B' : 'A') : '자동 지정' }}
+          </strong>
+        </label>
+        <label>본인(나)
           <select v-model="self" required aria-label="본인 화자">
-            <option value="" disabled>선택</option><option>A</option><option>B</option>
+            <option value="" disabled>선택</option>
+            <option>A</option>
+            <option>B</option>
           </select>
         </label>
       </div>
-      <div class="review-toolbar">
-        <span class="review-counter" :class="{ near: metrics.nearLimit, over: metrics.overLimit }" role="status">
-          발언 {{ metrics.turnCount.toLocaleString('ko-KR') }} / {{ metrics.maxTurns.toLocaleString('ko-KR') }}개
-          · 전체 {{ metrics.totalChars.toLocaleString('ko-KR') }} / {{ metrics.maxTotal.toLocaleString('ko-KR') }}자
+
+      <div class="section-kicker" style="margin-bottom: 0">
+        <span class="tabular-nums" role="status">
+          발언 {{ metrics.turnCount.toLocaleString('ko-KR') }} / {{ metrics.maxTurns.toLocaleString('ko-KR') }}개 ·
+          전체 {{ metrics.totalChars.toLocaleString('ko-KR') }} / {{ metrics.maxTotal.toLocaleString('ko-KR') }}자
         </span>
-        <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="addTurn(0)">맨 앞에 발언 추가</button>
+        <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @click="addTurn(0)">
+          + 맨 앞에 추가
+        </button>
       </div>
+
       <div v-if="batchNotice" class="undo-banner" role="status">
         <span>{{ batchNotice }}</span>
-        <button type="button" class="text-action" @click="undoLastBatch">일괄 가리기 되돌리기</button>
+        <button type="button" class="tool-chip" @click="undoLastBatch">일괄 가리기 되돌리기</button>
       </div>
       <div v-if="deletedTurns.length" class="undo-banner" role="status">
         <span>삭제한 발언 {{ deletedTurns.length }}개를 되돌릴 수 있어요.</span>
-        <button type="button" class="text-action" :disabled="turns.length >= maxTurns" @click="undoDeleteTurn">삭제 되돌리기</button>
-      </div>
-      <div v-for="(turn, i) in turns" :key="turn.id" class="turn">
-        <div class="speaker-row">
-          <select v-model="turn.speaker" :aria-label="(i + 1) + '번 화자'" @change="markEdited(turn)">
-            <option value="" disabled>화자 선택</option><option value="A">화자 A</option><option value="B">화자 B</option>
-          </select>
-          <small>{{ employee && turn.speaker ? (turn.speaker === employee ? '직원' : '고객') : '' }}
-            {{ self && turn.speaker === self ? ' · 나' : '' }}
-            {{ turn.origin === 'MANUAL' ? ' · 직접 추가' : '' }}</small>
-          <small v-if="overlapsPrevious(turns, i)">앞 발언과 시간이 겹쳐요 · 원음 확인</small>
-          <small class="stamp">
-            <template v-if="turn.startMs != null">{{ clock(turn.startMs) }} · </template>{{ turn.redactedText.length.toLocaleString('ko-KR') }} / 2,000자
-          </small>
-        </div>
-        <textarea v-model="turn.redactedText" :aria-label="(i + 1) + '번 발언'" maxlength="2000" required
-          :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
-          rows="2" @keydown="undoShortcut($event, turn, i)" @input="markEdited(turn); tip = ''" />
-        <div class="edit-tools">
-          <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
-          <button type="button" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
-          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
-          <button v-if="history.has(turn.id)" type="button" @click="edit('undo', i)">가리기 되돌리기</button>
-          <button v-if="hasAudio && turn.startMs != null" type="button" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
-          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
-          <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
-          <button type="button" :disabled="turns.length >= maxTurns"
-            :aria-label="(i + 1) + '번 뒤에 발언 추가'" @click="addTurn(i + 1)">뒤에 발언 추가</button>
-          <button v-if="turns.length > 1" type="button"
-            :aria-label="(turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제') + ' (' + (i + 1) + '번)'"
-            @click="deleteTurn(i)">
-            {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제' }}
-          </button>
-        </div>
-        <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
+        <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @click="undoDeleteTurn">
+          삭제 되돌리기
+        </button>
       </div>
 
-      <label class="context-field">
-        <span class="context-label-row">
-          <span>상황 설명 <span class="optional">선택</span></span>
-          <small class="metadata">{{ metrics.contextChars.toLocaleString('ko-KR') }} / 2,000자</small>
+      <div>
+        <div v-for="(turn, i) in turns" :key="turn.id" class="turn-item">
+          <div class="turn-head">
+            <select v-model="turn.speaker" :aria-label="(i + 1) + '번 화자'" @change="markEdited(turn)">
+              <option value="" disabled>화자 선택</option>
+              <option value="A">화자 A</option>
+              <option value="B">화자 B</option>
+            </select>
+            <strong>
+              {{ employee && turn.speaker ? (turn.speaker === employee ? '직원' : '고객') : '' }}
+              {{ self && turn.speaker === self ? ' · 나' : '' }}
+              {{ turn.origin === 'MANUAL' ? ' · 직접 추가' : '' }}
+            </strong>
+            <span v-if="overlapsPrevious(turns, i)" style="color: var(--status-warn-ink)">겹친 발언 · 원음 확인</span>
+            <span class="tabular-nums" style="margin-left: auto">
+              <template v-if="turn.startMs != null">{{ clock(turn.startMs) }} · </template>
+              {{ turn.redactedText.length.toLocaleString('ko-KR') }}자
+            </span>
+          </div>
+
+          <textarea
+            v-model="turn.redactedText"
+            class="turn-textarea"
+            :aria-label="(i + 1) + '번 발언'"
+            maxlength="2000"
+            required
+            :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
+            rows="2"
+            @keydown="undoShortcut($event, turn, i)"
+            @input="markEdited(turn); tip = ''"
+          />
+
+          <div class="edit-tools">
+            <button type="button" class="tool-chip" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
+            <button type="button" class="tool-chip" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
+            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
+            <button v-if="history.has(turn.id)" type="button" class="tool-chip" @click="edit('undo', i)">가리기 되돌리기</button>
+            <button v-if="hasAudio && turn.startMs != null" type="button" class="tool-chip" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
+            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
+            <button v-if="i + 1 < turns.length" type="button" class="tool-chip" @click="edit('merge', i)">다음과 합치기</button>
+            <button
+              type="button"
+              class="tool-chip"
+              :disabled="turns.length >= maxTurns"
+              :aria-label="(i + 1) + '번 뒤에 발언 추가'"
+              @click="addTurn(i + 1)"
+            >
+              뒤에 추가
+            </button>
+            <button
+              v-if="turns.length > 1"
+              type="button"
+              class="tool-chip"
+              :aria-label="(turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제') + ' (' + (i + 1) + '번)'"
+              @click="deleteTurn(i)"
+            >
+              {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '삭제' }}
+            </button>
+          </div>
+          <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
+        </div>
+      </div>
+
+      <div class="section-block" style="padding-bottom: 0">
+        <div class="section-kicker">
+          <span>상황 설명 (선택)</span>
+          <span class="tabular-nums">{{ metrics.contextChars.toLocaleString('ko-KR') }} / 2,000자</span>
+        </div>
+        <textarea
+          v-model="context"
+          class="turn-textarea"
+          rows="2"
+          maxlength="2000"
+          @input="clearBatchNotice()"
+          :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'"
+        />
+      </div>
+
+      <p v-if="warning" class="rec-alert" role="alert">{{ warning }}</p>
+      <p v-else-if="noChange" class="banner-notice" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>
+      <p v-else-if="!body" class="banner-notice">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
+
+      <label class="consent-check">
+        <input type="checkbox" v-model="checked" :disabled="!body" />
+        <span>
+          화자와 개인정보 가림을 확인했어요.
+          {{ isSupplement ? '보완한 대본과 상황 설명을 외부 AI에 보내 다시 분석하는 데 동의해요.' : '검토한 대본과 상황 설명을 외부 AI에 보내 분석하는 데 동의해요.' }}
         </span>
-        <textarea v-model="context" rows="2" maxlength="2000" @input="clearBatchNotice()"
-          :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'" />
       </label>
-      <p v-if="warning" role="alert">{{ warning }}</p>
-      <p v-else-if="noChange" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>
-      <p v-else-if="!body">직원과 본인을 지정하고 A와 B의 발언을 모두 확인해 주세요. 빈 발언은 남길 수 없어요.</p>
-      <label class="check"><input type="checkbox" v-model="checked" :disabled="!body">
-        화자와 개인정보 가림을 확인했어요. {{ isSupplement ? '보완한 대본과 상황 설명을 외부 AI에 보내 다시 분석하는 데 동의해요.' : '검토한 대본과 상황 설명을 외부 AI에 보내 분석하는 데 동의해요.' }}</label>
-      <button class="wide" :disabled="!body || !checked || busy">
+
+      <button type="submit" class="btn-grad" :disabled="!body || !checked || busy">
         {{ isSupplement ? '보완 완료하고 다시 분석하기' : '검토 완료하고 분석하기' }}
       </button>
-      <button v-if="isSupplement" type="button" class="text-action" @click="emit('cancel')">보완 취소</button>
-      <button v-else type="button" class="text-action" @click="emit('discard')">기록 전체 폐기</button>
+
+      <div class="action-row" style="justify-content: center">
+        <button v-if="isSupplement" type="button" class="btn-text" @click="emit('cancel')">보완 취소</button>
+        <button v-else type="button" class="btn-text" @click="emit('discard')">기록 전체 폐기</button>
+      </div>
     </fieldset>
   </form>
 </template>
