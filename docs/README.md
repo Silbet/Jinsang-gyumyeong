@@ -28,6 +28,7 @@
 | 환경 구성·실행·테스트 | [실행 안내](../README.md) · [JPA와 MyBatis](../README.md#jpa--mybatis의-경계) · [문제 해결](../README.md#문제가-생기면) |
 | 인증 설정·DB 확인 | [소셜 로그인](auth-local.md#optional-social-sign-in) · [비밀번호 재설정](auth-local.md#optional-password-reset-delivery) · [DB 검토](auth-local.md#database-and-review) |
 | 프로젝트 범위·설계 배경 | [MVP와 시나리오](planning/overview.md) · [API·데이터 검토안](planning/interfaces.md) · [회의 기록](planning/meeting-decisions.md) |
+| 프론트엔드 디자인·UX·검수 | [디자인 시스템](design/DESIGN.md) · [UX Writing](design/UX-WRITING.md) · [화면별 시각·상태 명세](design/SCREEN-SPEC.md) · [검수 체크리스트](design/REVIEW-CHECKLIST.md) |
 | 이슈·PR·리뷰 | [협업 규칙](../AGENTS.md) · [이슈 양식](../.github/ISSUE_TEMPLATE/) · [PR 양식](../.github/pull_request_template.md) |
 
 <a id="index-maintenance"></a>
