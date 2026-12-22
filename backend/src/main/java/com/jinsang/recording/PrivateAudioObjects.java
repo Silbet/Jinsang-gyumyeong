@@ -63,13 +63,29 @@ class PrivateAudioObjects {
     }
 
     // Register before PUT. If the process exits before attachment, cleanup still owns the orphan.
-    Staged stage(byte[] data) {
-        if (client == null) return null;
-        String key = UUID.randomUUID().toString();
+    boolean enabled() { return client != null; }
+
+    void reserve(String key, long owner, String request) {
+        // Caller holds the owner row. Expired claims never make an old object attachable again.
         db.update("""
-                INSERT INTO private_audio_object(object_key,bucket,retry_at)
-                VALUES (?,?,UTC_TIMESTAMP(3)+INTERVAL 1 HOUR)
-                """, key, bucket);
+                UPDATE private_audio_object SET reservation=NULL
+                WHERE reservation=UNHEX(SHA2(CONCAT(?, ':', ?),256)) AND retry_at<=UTC_TIMESTAMP(3)
+                """, owner, request);
+        try {
+            db.update("""
+                    INSERT INTO private_audio_object(object_key,bucket,retry_at,reservation)
+                    VALUES (?,?,UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE,UNHEX(SHA2(CONCAT(?, ':', ?),256)))
+                    """, key, bucket, owner, request);
+        } catch (org.springframework.dao.DuplicateKeyException busy) {
+            throw new RecordFailure(409, "RECORD_BUSY");
+        }
+    }
+
+    void release(String key) {
+        db.update("UPDATE private_audio_object SET reservation=NULL WHERE object_key=? AND asset_id IS NULL", key);
+    }
+
+    Staged stage(String key, byte[] data) {
         try {
             String digest = hash(data);
             String checksum = java.util.Base64.getEncoder().encodeToString(HexFormat.of().parseHex(digest));
@@ -112,7 +128,7 @@ class PrivateAudioObjects {
                 """, String.class, bucket);
         for (String key : keys) {
             if (db.update("""
-                    UPDATE private_audio_object SET attempts=attempts+1,retry_at=UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE
+                    UPDATE private_audio_object SET reservation=NULL,attempts=attempts+1,retry_at=UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE
                     WHERE object_key=? AND asset_id IS NULL AND retry_at<=UTC_TIMESTAMP(3)
                     """, key) != 1) continue;
             try {

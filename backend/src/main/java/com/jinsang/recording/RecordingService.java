@@ -8,6 +8,7 @@ import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -18,14 +19,36 @@ class RecordingService {
     private final JdbcTemplate audio;
     private final RecordJobLease leases;
 
-    RecordingService(JdbcTemplate jdbc, RecordJobLease leases) {
+    private final PrivateAudioObjects objects;
+    private final TransactionTemplate tx;
+
+    RecordingService(JdbcTemplate jdbc, RecordJobLease leases, PrivateAudioObjects objects, TransactionTemplate tx) {
+        this.objects = objects;
+        this.tx = tx;
         this.jdbc = jdbc;
         this.audio = OriginalAudioStorage.audioQueries(jdbc);
         this.leases = leases;
     }
 
-    @Transactional
-    public Receipt store(long owner, RecordingUpload upload, PrivateAudioObjects.Staged staged) {
+    public Receipt store(long owner, RecordingUpload upload) {
+        if (!objects.enabled()) return tx.execute(status -> save(owner, upload, null));
+        String key = java.util.UUID.randomUUID().toString();
+        Receipt existing = tx.execute(status -> {
+            Receipt prior = previous(owner, upload);
+            if (prior == null) objects.reserve(key, owner, upload.key());
+            return prior;
+        });
+        if (existing != null) return existing;
+        try {
+            var staged = objects.stage(key, upload.bytes());
+            return tx.execute(status -> save(owner, upload, staged));
+        } catch (RuntimeException failure) {
+            objects.release(key);
+            throw failure;
+        }
+    }
+
+    private Receipt previous(long owner, RecordingUpload upload) {
         lockOwner(owner);
         if (!jdbc.queryForList("""
                 SELECT 1 FROM retired_upload_key
@@ -48,6 +71,15 @@ class RecordingService {
                     String.class, same.id(), owner);
             return new Receipt(same.id(), "LIMIT_REACHED".equals(state) ? "NEEDS_INFO" : state, false);
         }
+        return null;
+    }
+
+    private Receipt save(long owner, RecordingUpload upload, PrivateAudioObjects.Staged staged) {
+        Receipt prior = previous(owner, upload);
+        if (prior != null) {
+            if (staged != null) objects.release(staged.key());
+            return prior;
+        }
         var now = LocalDateTime.now(ZoneOffset.UTC);
         long record = insert("""
                 INSERT INTO analysis_session
@@ -60,8 +92,8 @@ class RecordingService {
                 """, record, staged == null ? "database/audio/" + record : staged.key(), upload.mime(), upload.bytes().length);
         if (staged != null) {
             if (audio.update("""
-                    UPDATE private_audio_object SET asset_id=?, retry_at=UTC_TIMESTAMP(3)
-                    WHERE object_key=? AND asset_id IS NULL AND attempts=0 AND retry_at>UTC_TIMESTAMP(3)
+                    UPDATE private_audio_object SET asset_id=?, reservation=NULL, retry_at=UTC_TIMESTAMP(3)
+                    WHERE object_key=? AND asset_id IS NULL AND reservation IS NOT NULL AND attempts=0 AND retry_at>UTC_TIMESTAMP(3)
                     """, asset, staged.key()) != 1) throw new RecordFailure(503, "AUDIO_STORAGE_ERROR");
             audio.update("INSERT INTO recorded_audio_blob(audio_asset_id,object_sha256,stt_consent_at) VALUES (?,?,?)",
                     asset, staged.digest(), now);

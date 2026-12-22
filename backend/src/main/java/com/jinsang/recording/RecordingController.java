@@ -60,7 +60,7 @@ class RecordingController {
         }
         var payload = RecordingUpload.read(request.getHeader("Idempotency-Key"),
                 request.getParameter("recordedAt"), request.getFile("audio"));
-        var receipt = recordings.store(owner, payload, storage.stage(payload.bytes()));
+        var receipt = recordings.store(owner, payload);
         return ResponseEntity.status(receipt.created() ? 201 : 200).cacheControl(CacheControl.noStore())
                 .body(Map.of("recordId", receipt.recordId(), "status", receipt.status()));
     }

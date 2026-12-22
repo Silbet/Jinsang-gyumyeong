@@ -11,7 +11,6 @@ public class OriginalAudioStorage {
 
     private final PrivateAudioObjects objects;
 
-    PrivateAudioObjects.Staged stage(byte[] data) { return objects.stage(data); }
 
     public OriginalAudioStorage(JdbcTemplate jdbc, PrivateAudioObjects objects) {
         this.objects = objects;
