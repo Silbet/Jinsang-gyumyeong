@@ -74,7 +74,7 @@ for endpoint in members sessions; do
     "$base/api/v1/$endpoint" >/dev/null
 done
 docker exec "$tag-api" ffmpeg -loglevel error -f lavfi -i sine=r=8000:d=2 /tmp/tone.wav
-docker cp "$tag-api:/tmp/tone.wav" "$d/tone.wav"
+docker exec "$tag-api" cat /tmp/tone.wav > "$d/tone.wav"
 id=$(api -F "audio=@$d/tone.wav;type=audio/wav" -F 'sttConsent=true' -F 'recordedAt=2026-01-01T00:00:00.000Z' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" "$base/api/v1/records" | jq -er .recordId)
 [[ "$id" =~ ^[1-9][0-9]*$ ]]
