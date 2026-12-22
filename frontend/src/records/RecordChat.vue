@@ -1,17 +1,21 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { privacyHints, maskHint } from './privacy.js'
 const props = defineProps({ api: Function, path: String })
 const history = ref([])
 const question = ref('')
 const confirmed = ref(false)
+const hints = computed(() => privacyHints(question.value))
+const asking = ref(false)
 const busy = ref(false)
 const ready = ref(false)
 const error = ref('')
 let token = crypto.randomUUID()
-watch(question, () => { token = crypto.randomUUID(); confirmed.value = false })
+watch(question, () => { token = crypto.randomUUID(); confirmed.value = false }, { flush: 'sync' })
 
 async function send(ask) {
-  if (busy.value || (ask && (!ready.value || !confirmed.value || !question.value.trim()))) return
+  if (busy.value || (ask && (!ready.value || !confirmed.value || question.value.length > 500 || !question.value.trim()))) return
+  asking.value = ask
   busy.value = true
   error.value = ''
   try {
@@ -38,11 +42,19 @@ async function send(ask) {
     <form v-if="ready" @submit.prevent="send(true)">
       <textarea v-model="question" :disabled="busy" maxlength="500" required aria-label="이 기록에 추가 질문"
         placeholder="개인정보를 제외하고 질문해 주세요." />
+      <p v-if="hints.length" role="status">개인정보일 수 있는 부분이 있어요. 가릴 항목을 선택해 주세요.</p>
+      <div v-if="hints.length" class="candidates">
+        <button v-for="hint in hints" :key="hint.kind + hint.start" type="button" class="secondary"
+          :disabled="busy" @click="question = maskHint(question, hint)">
+          {{ hint.kind }} · {{ hint.value }} 가리기
+        </button>
+      </div>
+      <p v-if="question.length > 500" role="alert">가린 문구를 포함해 500자 이내로 줄여 주세요.</p>
       <label class="check"><input type="checkbox" v-model="confirmed" :disabled="busy">
         개인정보를 확인했어요. 검토한 대본, 결과, 최근 대화와 질문을 외부 AI에 보내고 대화를 저장하는 데 동의해요.</label>
-      <button :disabled="busy || !question.trim() || !confirmed">질문 보내기</button>
+      <button :disabled="busy || question.length > 500 || !question.trim() || !confirmed">질문 보내기</button>
     </form>
-    <p v-if="busy" role="status">대화를 확인하고 있어요.</p>
+    <p v-if="busy" role="status">{{ asking ? '답변을 기다리고 있어요. 최대 50초 정도 걸릴 수 있어요.' : '대화를 확인하고 있어요.' }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <button v-if="error" type="button" @click="send(false)">대화 다시 불러오기</button>
   </details>
@@ -51,4 +63,6 @@ async function send(ask) {
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; }
 summary { cursor: pointer; font-weight: 700; padding-block: 1rem; }
 textarea { width: 100%; }
+.candidates { display: flex; gap: 8px; flex-wrap: wrap; }
+.candidates button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 </style>

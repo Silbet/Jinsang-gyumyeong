@@ -112,7 +112,7 @@ final class ExternalCleanup {
 
     private record Job(String key, String upload, String id, String cursor, int attempts, long due) {}
 
-    @Scheduled(initialDelay = MINUTE, fixedDelay = MINUTE)
+    @Scheduled(scheduler = "cleanupScheduler", initialDelay = MINUTE, fixedDelay = MINUTE)
     public void recover() {
         if (!config.isConfigured()) return;
         try {

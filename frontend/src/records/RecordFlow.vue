@@ -7,6 +7,8 @@ import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
+import ResultActions from './ResultActions.vue'
+import { stopAtEnd } from './evidence.js'
 import RecordChat from './RecordChat.vue'
 import './records.css'
 
@@ -323,7 +325,7 @@ function leave() {
 defineExpose({ focusPanel, leave, goHome: () => navigate('record') })
 onBeforeUnmount(() => { cancelPending(); abort.abort() })
 const player = ref(null)
-async function listen(startMs) {
+async function listen(startMs, endMs) {
   const audio = player.value
   if (!audio) return
   seek?.abort()
@@ -342,12 +344,16 @@ async function listen(startMs) {
       })
     }
     if (signal.aborted || audio !== player.value) return
-    audio.currentTime = Math.max(0, startMs / 1000 - 0.5)
+    if (endMs != null) {
+      audio.currentTime = startMs / 1000
+      stopAtEnd(audio, endMs, signal)
+    } else audio.currentTime = Math.max(0, startMs / 1000 - 0.5)
     await audio.play()
   } catch {
     if (!signal.aborted) playbackError.value = '원본 재생 버튼으로 다시 들어 주세요.'
-  } finally {
     controller.abort()
+  } finally {
+    if (endMs == null) controller.abort()
   }
 }
 
@@ -454,6 +460,8 @@ async function downloadAudio() {
             <p v-if="working">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
           </template>
         </template>
+        <ResultActions v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result"
+          :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
         <RecordChat v-if="detail.status === 'COMPLETED' && detail.result" :key="id" :api="api" :path="path" />
         <p class="metadata">{{ dateLabel(detail.recordedAt) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
@@ -490,6 +498,7 @@ async function downloadAudio() {
         <div v-if="removal" class="prompt" role="group" aria-label="삭제 확인">
           <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
           <p>삭제하면 되돌릴 수 없어요.</p>
+          <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
           <div class="actions">
             <button class="secondary" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
             <button class="danger" @click="remove">삭제하기</button>
