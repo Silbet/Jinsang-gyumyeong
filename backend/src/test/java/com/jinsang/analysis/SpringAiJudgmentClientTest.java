@@ -117,6 +117,35 @@ class SpringAiJudgmentClientTest {
                     .hasMessage("INVALID_ANALYSIS");
             assertThat(mock.recordedRequests()).hasSize(2);
         }
+
+        String needsInfoJson = """
+                {
+                  "status": "NEEDS_INFO",
+                  "reason": "앞선 할인 조건 안내 여부가 빠졌습니다.",
+                  "questions": ["직원이 앞서 어떤 조건을 안내했나요?"]
+                }
+                """;
+        // NEEDS_INFO 도구 미호출 -> 1회 재요청 후 도구 조회 -> 유보 성공 (요청 3회)
+        try (MockOpenAiServer mock = new MockOpenAiServer(List.of(
+                contentResponse(needsInfoJson),
+                toolCallResponse("call-ni-retry", "{\"typeIds\":[\"COMPENSATION\"]}"),
+                contentResponse(needsInfoJson)))) {
+            Judgment result = clientFor(mock).evaluate(sampleConversation);
+            assertThat(result.deferred()).isTrue();
+            assertThat(result.ruleVersion()).isEqualTo("v1");
+            assertThat(mock.recordedRequests()).hasSize(3);
+            assertThat(mock.recordedRequests().get(1)).contains("getJudgmentRules를 한 번 호출");
+        }
+
+        // NEEDS_INFO 2회 연속 도구 미호출 -> FAILED (INVALID_ANALYSIS, 요청 2회)
+        try (MockOpenAiServer mock = new MockOpenAiServer(List.of(
+                contentResponse(needsInfoJson),
+                contentResponse(needsInfoJson)))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("INVALID_ANALYSIS");
+            assertThat(mock.recordedRequests()).hasSize(2);
+        }
     }
 
     @Test

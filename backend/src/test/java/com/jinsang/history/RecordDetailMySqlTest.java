@@ -33,8 +33,8 @@ class RecordDetailMySqlTest {
         assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("jinsang_it");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM flyway_schema_history
-                WHERE version IN ('1','2','3','4','5','6','7','8','9','10') AND success = 1
-                """, Integer.class)).isEqualTo(10);
+                WHERE version IN ('1','2','3','4','5','6','7','8','9','10','11') AND success = 1
+                """, Integer.class)).isEqualTo(11);
 
         long owner = insertMember();
         long other = insertMember();

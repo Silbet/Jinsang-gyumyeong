@@ -120,7 +120,15 @@ class SpringAiJudgmentClient implements JudgmentClient {
     @Override
     public Judgment evaluate(Conversation conversation) {
         EndpointSpec spec = parseEndpoint();
-        JudgmentRuleSet ruleSet = ruleRepository.getRequiredVersion(ruleRepository.currentVersion());
+        String targetVersion = (conversation.ruleVersion() == null || conversation.ruleVersion().isBlank())
+                ? ruleRepository.currentVersion()
+                : conversation.ruleVersion().trim();
+        JudgmentRuleSet ruleSet;
+        try {
+            ruleSet = ruleRepository.getRequiredVersion(targetVersion);
+        } catch (IllegalArgumentException ex) {
+            throw Judgment.invalid();
+        }
         String systemPrompt = buildSystemPrompt(ruleSet);
         String userPayload = serializeConversation(conversation, ruleSet.ruleVersion());
 
@@ -375,9 +383,9 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 2. 첫 응답에서는 반드시 getJudgmentRules 도구만 한 번 호출한다. 양측 후보를 합쳐 중복 없는 typeIds 배열로 보내며, 후보가 없으면 []를 보낸다. 허용되지 않은 값이나 대본은 도구에 보내지 않는다.
                 3. 조회 이후 추가 도구 호출 없이 한국어 JSON 객체 1개만 반환한다. 조회된 규칙의 조건과 예외를 확인하고, 후보라는 이유로 문제 행동을 붙이지 않는다.
                 4. 음량, 의도, 손해액, 화면 밖 행동을 추정하지 않는다. origin이 MANUAL인 발언과 contextRedacted는 보완 설명이며 녹취 근거(evidenceIds)로 인용하지 않는다. CORRECTED는 수정된 발언이다.
-                5. 결론을 바꿀 핵심 사실이 빠졌다면 {"status":"NEEDS_INFO","reason":"부족한 사실","questions":["중립적인 확인 질문"]}만 반환한다. 기술 오류를 정보 부족으로 돌리지 않는다.
+                5. 결론을 바꿀 핵심 사실이 빠졌다면 {"status":"NEEDS_INFO","reason":"부족한 사실(1000자 이내)","questions":["중립적인 확인 질문(각 500자 이내)"]}만 반환하며 questions는 1~4개로 제한한다. 기술 오류를 정보 부족으로 돌리지 않는다.
                 6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
-                7. findings에는 EMPLOYEE와 CUSTOMER를 모두 포함한다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 하며, evidenceIds에는 해당 화자의 STT/CORRECTED 발언 id만 넣는다.
+                7. findings는 EMPLOYEE와 CUSTOMER를 모두 포함해 전체 2~16개 이내로 작성한다. 각 항목의 evidenceIds는 해당 화자의 STT/CORRECTED 발언 id만 중복 없이 1~12개 넣으며, 반복되거나 같은 성격의 발언은 대표 근거로 묶어 한 평가에 담는다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 한다.
                 8. NONE은 impact·alternative를 null로 두고 정상 이유만 적는다. MILD는 impact와 alternative를 반드시 적는다. CAUTION·SEVERE는 문제가 된 선이나 안전 안내를 적는다. 최종 판정·점수·추가 필드·마크다운은 반환하지 않는다.
                 """.formatted(ruleSet.ruleVersion(), typeList, ruleSet.ruleVersion());
     }

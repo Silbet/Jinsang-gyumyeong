@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jinsang.analysis.JudgmentClient.Conversation;
 import com.jinsang.analysis.JudgmentClient.Line;
+import com.jinsang.analysis.rule.JudgmentRuleRepository;
 import com.jinsang.history.AnalysisSession;
 import com.jinsang.history.AnalysisSessionRepository;
 import com.jinsang.recording.RecordFailure;
@@ -30,18 +31,20 @@ class AnalysisService {
     private final TranscriptRevisionRepository revisions;
     private final UtteranceRepository utterances;
     private final JudgmentClient client;
+    private final JudgmentRuleRepository rules;
     private final TransactionTemplate tx;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final RecordJobLease leases;
 
     AnalysisService(AnalysisSessionRepository sessions, TranscriptRevisionRepository revisions,
-                    UtteranceRepository utterances, JudgmentClient client, PlatformTransactionManager manager,
-                    JdbcTemplate jdbc, ObjectMapper json, RecordJobLease leases) {
+                    UtteranceRepository utterances, JudgmentClient client, JudgmentRuleRepository rules,
+                    PlatformTransactionManager manager, JdbcTemplate jdbc, ObjectMapper json, RecordJobLease leases) {
         this.sessions = sessions;
         this.revisions = revisions;
         this.utterances = utterances;
         this.client = client;
+        this.rules = rules;
         this.tx = new TransactionTemplate(manager);
         this.jdbc = jdbc;
         this.json = json;
@@ -105,15 +108,22 @@ class AnalysisService {
             return new Line(u.getId(), role(employee, u.getSpeaker()), u.getRedactedText(), u.getOrigin().name());
         }).toList();
         if (lines.stream().map(Line::role).distinct().count() != 2) throw reviewRequired();
-        var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
-                revision.getContextRedacted(), lines);
         var lease = leases.start(owner, id, Phase.ANALYSIS, version);
         if (lease == null) throw reviewRequired();
+        // D-004: 최초 분석 선점 시 기준 버전을 대본 리비전에 고정해 기술 재시도에도 동일 버전을 유지한다.
+        String pinnedRuleVersion = revision.pinRuleVersionIfAbsent(rules.currentVersion());
+        revisions.save(revision);
+        var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
+                revision.getContextRedacted(), lines, pinnedRuleVersion);
         return new Claim("PROCESSING", revision.getId(), input, lease);
     }
 
     private String save(long id, Claim job, Judgment result) {
         if (!leases.lockCurrent(job.lease())) throw expired();
+        if (result.ruleVersion() != null && job.input().ruleVersion() != null
+                && !job.input().ruleVersion().equals(result.ruleVersion())) {
+            throw Judgment.invalid();
+        }
         int attemptNo = job.input().version();
         String key = (attemptNo == 1 ? "initial-" : "supplement-" + (attemptNo - 1) + "-") + job.revision;
         String fingerprint = fingerprint(write(job.input));

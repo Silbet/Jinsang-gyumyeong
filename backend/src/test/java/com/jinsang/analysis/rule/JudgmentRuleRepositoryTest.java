@@ -4,6 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +16,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 
 class JudgmentRuleRepositoryTest {
@@ -38,7 +44,11 @@ class JudgmentRuleRepositoryTest {
                     .filter(type -> type != null)
                     .collect(Collectors.toSet());
             assertThat(returnedTypes).containsExactlyInAnyOrderElementsOf(subset);
-            assertThat(result).anyMatch(rule -> "G1".equals(rule.id()) && rule.typeId() == null);
+            Set<String> generalIds = result.stream()
+                    .filter(rule -> rule.typeId() == null)
+                    .map(JudgmentRule.PublicRule::id)
+                    .collect(Collectors.toSet());
+            assertThat(generalIds).containsExactlyInAnyOrder("G1", "G2", "G3");
         }
 
         assertThatIllegalArgumentException().isThrownBy(() -> ruleSet.lookup(List.of("UNKNOWN")));
@@ -91,6 +101,8 @@ class JudgmentRuleRepositoryTest {
                   "types": {"PHYSICAL": "신체 위협"},
                   "rules": [
                     {"id":"G1","typeId":null,"level":"NONE","when":"정상","except":"없음","example":"예","evidenceRefs":["B01"]},
+                    {"id":"G2","typeId":null,"level":"MILD","when":"재촉","except":"없음","example":"예","evidenceRefs":["B03"]},
+                    {"id":"G3","typeId":null,"level":"MILD","when":"부주의","except":"없음","example":"예","evidenceRefs":["B09"]},
                     {"id":"T1","typeId":"PHYSICAL","level":"SEVERE","when":"위협","except":"인용","example":"예","evidenceRefs":["B11"]}
                   ]
                 }
@@ -119,6 +131,39 @@ class JudgmentRuleRepositoryTest {
                 """);
         assertThatIllegalStateException()
                 .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {nullEvidenceRef}));
+    }
+
+    @Test
+    void failsFastWhenAnyRequiredV1GeneralRuleIsMissingOrHasWrongLevel() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode base;
+        try (InputStream in = new ClassPathResource("judgment/rules-v1.json").getInputStream()) {
+            base = (ObjectNode) mapper.readTree(in);
+        }
+
+        for (String missingId : List.of("G1", "G2", "G3")) {
+            ObjectNode copy = base.deepCopy();
+            ArrayNode rules = (ArrayNode) copy.get("rules");
+            for (int i = rules.size() - 1; i >= 0; i--) {
+                if (missingId.equals(rules.get(i).path("id").asText())) {
+                    rules.remove(i);
+                }
+            }
+            Resource mutated = jsonResource(mapper.writeValueAsString(copy));
+            assertThatIllegalStateException()
+                    .as("Removing required general rule %s must fail startup", missingId)
+                    .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {mutated}));
+        }
+
+        ObjectNode wrongLevel = base.deepCopy();
+        for (JsonNode rule : wrongLevel.get("rules")) {
+            if ("G1".equals(rule.path("id").asText())) {
+                ((ObjectNode) rule).put("level", "MILD");
+            }
+        }
+        Resource mutatedLevel = jsonResource(mapper.writeValueAsString(wrongLevel));
+        assertThatIllegalStateException()
+                .isThrownBy(() -> new JsonJudgmentRuleRepository("v1", new Resource[] {mutatedLevel}));
     }
 
     private static Resource jsonResource(String json) {

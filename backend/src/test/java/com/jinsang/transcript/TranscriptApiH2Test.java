@@ -117,6 +117,7 @@ class TranscriptApiH2Test {
                     context_redacted TEXT NULL,
                     mask_state VARCHAR(16) NOT NULL,
                     confirmed_at TIMESTAMP NULL,
+                    rule_version VARCHAR(32) NULL,
                     created_at TIMESTAMP NOT NULL,
                     base_version INT NULL,
                     request_key VARCHAR(64) NULL,

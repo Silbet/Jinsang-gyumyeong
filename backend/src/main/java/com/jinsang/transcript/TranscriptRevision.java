@@ -51,6 +51,9 @@ public class TranscriptRevision {
     @Column(name = "confirmed_at")
     private LocalDateTime confirmedAt;
 
+    @Column(name = "rule_version", length = 32)
+    private String ruleVersion;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -164,6 +167,21 @@ public class TranscriptRevision {
 
     public LocalDateTime getConfirmedAt() {
         return confirmedAt;
+    }
+
+    public String getRuleVersion() {
+        return ruleVersion;
+    }
+
+    public String pinRuleVersionIfAbsent(String version) {
+        if (this.ruleVersion != null && !this.ruleVersion.isBlank()) {
+            return this.ruleVersion;
+        }
+        if (version == null || version.isBlank() || version.trim().length() > 32) {
+            throw new IllegalArgumentException("Invalid ruleVersion");
+        }
+        this.ruleVersion = version.trim();
+        return this.ruleVersion;
     }
 
     public LocalDateTime getCreatedAt() {

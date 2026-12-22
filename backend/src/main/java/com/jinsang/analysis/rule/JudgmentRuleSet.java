@@ -37,6 +37,8 @@ public final class JudgmentRuleSet {
         Map<String, JudgmentRule> index = new LinkedHashMap<>();
         List<JudgmentRule> normalizedRules = new java.util.ArrayList<>(rules.size());
         Set<String> coveredTypes = new HashSet<>();
+        boolean hasNoneGeneral = false;
+        boolean hasMildGeneral = false;
         for (JudgmentRule rule : rules) {
             JudgmentRule normalized = validateAndNormalizeRule(rule, cleanTypes);
             if (index.put(normalized.id(), normalized) != null) {
@@ -44,8 +46,23 @@ public final class JudgmentRuleSet {
             }
             if (normalized.typeId() != null) {
                 coveredTypes.add(normalized.typeId());
+            } else if (normalized.level() == Judgment.Level.NONE) {
+                hasNoneGeneral = true;
+            } else if (normalized.level() == Judgment.Level.MILD) {
+                hasMildGeneral = true;
             }
             normalizedRules.add(normalized);
+        }
+        if (!hasNoneGeneral) {
+            throw new IllegalArgumentException("General NONE rule is missing in version " + this.ruleVersion);
+        }
+        if (!hasMildGeneral) {
+            throw new IllegalArgumentException("General MILD rule is missing in version " + this.ruleVersion);
+        }
+        if ("v1".equals(this.ruleVersion)) {
+            requireGeneralRule(index, "G1", Judgment.Level.NONE);
+            requireGeneralRule(index, "G2", Judgment.Level.MILD);
+            requireGeneralRule(index, "G3", Judgment.Level.MILD);
         }
         for (String registeredType : cleanTypes.keySet()) {
             if (!coveredTypes.contains(registeredType)) {
@@ -55,6 +72,14 @@ public final class JudgmentRuleSet {
         }
         this.rules = List.copyOf(normalizedRules);
         this.rulesById = Collections.unmodifiableMap(index);
+    }
+
+    private void requireGeneralRule(Map<String, JudgmentRule> index, String id, Judgment.Level expectedLevel) {
+        JudgmentRule rule = index.get(id);
+        if (rule == null || rule.typeId() != null || rule.level() != expectedLevel) {
+            throw new IllegalArgumentException(
+                    "Required general rule " + id + "(" + expectedLevel + ") is missing in version " + this.ruleVersion);
+        }
     }
 
     private static JudgmentRule validateAndNormalizeRule(JudgmentRule rule, Map<String, String> registeredTypes) {
