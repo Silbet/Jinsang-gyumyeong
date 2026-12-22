@@ -119,7 +119,7 @@ class PrivateAudioObjects {
         }
     }
 
-    @Scheduled(initialDelay = 60000, fixedDelay = 60000)
+    @Scheduled(scheduler = "cleanupScheduler", initialDelay = 60000, fixedDelay = 60000)
     void clean() {
         if (client == null) return;
         var keys = db.queryForList("""
