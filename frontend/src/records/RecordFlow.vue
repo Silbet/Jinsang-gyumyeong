@@ -195,6 +195,17 @@ function leave() {
 }
 defineExpose({ leave, goHome: () => navigate('record') })
 onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
+const player = ref(null)
+async function listen(startMs) {
+  const audio = player.value
+  if (!audio) return
+  try {
+    audio.currentTime = Math.max(0, startMs / 1000 - 0.5)
+    await audio.play()
+  } catch {
+    error.value = '원본 재생 버튼으로 다시 들어 주세요.'
+  }
+}
 </script>
 
 <template>
@@ -240,7 +251,7 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
         </template>
         <p class="metadata">{{ dates.format(new Date(detail.recordedAt)) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
-          <audio :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
+          <audio ref="player" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
           <a class="download" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
         </template>
         <details v-if="confirmed && !supplementDraft" class="reviewed">
@@ -263,9 +274,9 @@ onBeforeUnmount(() => { clearTimeout(poll); abort.abort() })
             <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
           </div>
         </template>
-        <TranscriptReview v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
+        <TranscriptReview :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
           :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
-        <TranscriptReview v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
+        <TranscriptReview :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
           mode="supplement" :busy="!!waiting" @confirm="submitSupplement" @cancel="supplementing = false; focusPanel()" />
         <div v-if="removal" class="prompt">
           <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>

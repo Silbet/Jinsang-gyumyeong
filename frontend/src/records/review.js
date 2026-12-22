@@ -37,7 +37,7 @@ export function insertManualTurn(turns, index, speaker) {
 }
 
 export function redact(turn, start, end) {
-  if (start == null || end <= start) return false
+  if (!validRange(turn.redactedText, start, end)) return false
   turn.redactedText = turn.redactedText.slice(0, start) + '[가림]' + turn.redactedText.slice(end)
   turn.maskMode = 'MANUAL'
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
@@ -114,4 +114,46 @@ export function reviewBody(employeeSpeaker, userSpeaker, context, turns) {
       sourceTurnId,
       speaker, redactedText: redactedText.trim(), origin, maskMode, startMs, endMs, confidence,
     })) }
+}
+
+// 검토 화면에서만 유지하며 서버 요청에는 포함하지 않는다.
+export function maskSelection(history, turn, start, end) {
+  const before = { redactedText: turn.redactedText, origin: turn.origin, maskMode: turn.maskMode }
+  if (!redact(turn, start, end)) return false
+  const stack = history.get(turn.id) ?? []
+  stack.push({ before, after: turn.redactedText })
+  history.set(turn.id, stack.slice(-30))
+  return true
+}
+
+export function undoMask(history, turn) {
+  const stack = history.get(turn.id)
+  if (!stack?.length || stack.at(-1).after !== turn.redactedText) return false
+  Object.assign(turn, stack.pop().before)
+  if (!stack.length) history.delete(turn.id)
+  return true
+}
+
+export function separateSpeech(turns, index, start, end) {
+  const turn = turns[index]
+  if (!turn?.speaker || turns.length >= maxTurns || !validRange(turn.redactedText, start, end)) return false
+  const selected = turn.redactedText.slice(start, end).trim()
+  const rest = (turn.redactedText.slice(0, start) + turn.redactedText.slice(end)).trim()
+  if (!selected || !rest) return false
+  const origin = turn.origin === 'MANUAL' ? 'MANUAL' : 'CORRECTED'
+  Object.assign(turn, { redactedText: rest, origin, confidence: null })
+  turns.splice(index + 1, 0, { ...turn, id: crypto.randomUUID(), redactedText: selected,
+    speaker: turn.speaker === 'A' ? 'B' : 'A' })
+  return true
+}
+
+function validRange(text, start, end) {
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= text.length
+}
+
+export function overlapsPrevious(turns, index) {
+  const a = turns[index - 1], b = turns[index]
+  return !!(a?.speaker && b?.speaker && a.speaker !== b.speaker &&
+    [a.startMs, a.endMs, b.startMs, b.endMs].every(Number.isFinite) &&
+    Math.max(a.startMs, b.startMs) < Math.min(a.endMs, b.endMs))
 }
