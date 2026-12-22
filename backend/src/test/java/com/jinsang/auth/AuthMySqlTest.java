@@ -20,6 +20,30 @@ import org.springframework.test.context.DynamicPropertySource;
 class AuthMySqlTest extends AuthContract {
     @Autowired AppUserRepository users;
     @Autowired SocialAccounts social;
+    @Autowired WithdrawalService withdrawal;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
+
+    @Test
+    void socialWithdrawalRequiresRecentLoginAndRollsBackTogether() {
+        String subject = "it-" + UUID.randomUUID();
+        var member = social.signInOrCreate("google", subject).orElseThrow();
+        var login = new AuthController.LoginSession(member.id(), PasswordHasher.version(member.passwordHash()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> withdrawal.withdraw(login, "", 0L))
+                .hasMessage("RECENT_LOGIN_REQUIRED");
+        assertThat(social.findLinked("google", subject)).isPresent();
+
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        tx.executeWithoutResult(status -> {
+            withdrawal.withdraw(login, "", System.currentTimeMillis());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE id=?",
+                    Integer.class, member.id())).isZero();
+            status.setRollbackOnly();
+        });
+        assertThat(social.findLinked("google", subject)).isPresent();
+        withdrawal.withdraw(login, "", System.currentTimeMillis());
+        assertThat(social.findLinked("google", subject)).isEmpty();
+        assertThat(users.findById(member.id())).isEmpty();
+    }
 
     @Test
     void v3StoresOnlyLinksAndPreservesOwnershipAcrossProviders() {

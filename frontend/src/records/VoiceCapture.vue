@@ -19,6 +19,7 @@ const draft = shallowRef(null)
 const playback = ref('')
 const tooLarge = computed(() => (draft.value?.audio?.size ?? 0) > maxUploadBytes)
 let revision = 0
+let stopProbe
 let recorder, stream, timer, unsubscribe
 
 function release() {
@@ -29,6 +30,7 @@ function release() {
 
 function reset(reason = '') {
   revision++
+  stopProbe?.()
   release()
   if (playback.value) URL.revokeObjectURL(playback.value)
   draft.value = null
@@ -57,8 +59,32 @@ function pickFile(event) {
     draft.value = importAudio(file)
     playback.value = URL.createObjectURL(draft.value.audio)
     error.value = ''
-    phase.value = 'consent'
+    phase.value = 'checking'
     emit('active', true)
+    // 같은 확장자에도 영상이 들어갈 수 있다. 로컬 URL에서만 트랙을 확인한다.
+    const probe = document.createElement('video')
+    const invalid = () => reset('음성을 확인할 수 없어요. 이 브라우저에서 재생 가능한 녹음 파일을 선택해 주세요.')
+    const timeout = setTimeout(invalid, 15000)
+    stopProbe = () => {
+      clearTimeout(timeout)
+      probe.onerror = probe.onloadedmetadata = null
+      probe.removeAttribute('src')
+      probe.load()
+      stopProbe = null
+    }
+    probe.preload = 'metadata'
+    probe.muted = true
+    probe.playsInline = true
+    probe.onerror = invalid
+    probe.onloadedmetadata = () => {
+      if (probe.videoWidth || probe.videoHeight || probe.videoTracks?.length) {
+        reset('영상이 포함된 파일이에요. 음성만 있는 녹음 파일을 선택해 주세요.')
+        return
+      }
+      stopProbe()
+      phase.value = 'consent'
+    }
+    probe.src = playback.value
   } catch (err) {
     reset(err.message)
   }
@@ -157,21 +183,25 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
         <p>녹음을 마친 뒤 전송 여부를 정할 수 있어요.<br>화면을 열어 둔 채 최대 10분간 녹음해 주세요.</p>
       </div>
       <div class="input-options">
-      <button class="mic" @click="start">
-        <svg width="42" height="48" viewBox="0 0 40 46" fill="none" aria-hidden="true">
-          <rect x="13" y="3" width="14" height="25" rx="7" fill="currentColor" />
-          <path d="M7 20a13 13 0 0 0 26 0M20 34v8m-6 0h12" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-        </svg>
-        녹음 시작
-      </button>
-      <label class="file-choice">
-        녹음 파일 올리기
-        <input type="file" aria-label="녹음 파일 올리기"
-          accept=".m4a,.mp3,.wav,.webm,.ogg,.oga,.mp4,audio/mp4,audio/mpeg,audio/wav,audio/webm,audio/ogg"
-          @change="pickFile" />
-      </label>
-      <small>M4A · MP3 · WAV · WebM · OGG<br>최대 25MB</small>
+        <button class="mic" @click="start">
+          <svg width="42" height="48" viewBox="0 0 40 46" fill="none" aria-hidden="true">
+            <rect x="13" y="3" width="14" height="25" rx="7" fill="currentColor" />
+            <path d="M7 20a13 13 0 0 0 26 0M20 34v8m-6 0h12" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+          </svg>
+          녹음 시작
+        </button>
+        <label class="file-choice">
+          녹음 파일 올리기
+          <input type="file" aria-label="녹음 파일 올리기"
+            accept=".m4a,.mp3,.wav,.webm,.ogg,.oga,.mp4,audio/mp4,audio/mpeg,audio/wav,audio/webm,audio/ogg"
+            @change="pickFile" />
+        </label>
+        <small>M4A · MP3 · WAV · WebM · OGG<br>최대 25MB</small>
       </div>
+    </div>
+    <div v-else-if="phase === 'checking'" class="centered">
+      <p role="status">기기에서 녹음 파일을 확인하고 있어요.</p>
+      <button class="secondary" @click="reset()">파일 확인 취소</button>
     </div>
     <div v-else-if="phase === 'requesting'" class="centered">
       <h1>마이크 권한을 확인하고 있어요</h1>
