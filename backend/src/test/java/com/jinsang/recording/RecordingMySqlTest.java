@@ -72,6 +72,53 @@ class RecordingMySqlTest {
                 "classpath:db/migration,classpath:db/mysql", "validate");
     }
 
+    @Autowired com.jinsang.work.RecordJobLease recordLeases;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired RecordingService storedRecords;
+
+    @Test
+    void privateUploadReservesBeforePutAndRetriesRemovalAfterDelete() throws Exception {
+        long id = storeForTest(login());
+        long member = jdbc.queryForObject("SELECT owner_id FROM analysis_session WHERE id=?", Long.class, id);
+        var client = org.mockito.Mockito.mock(software.amazon.awssdk.services.s3.S3Client.class);
+        var objects = new PrivateAudioObjects(jdbc, "test-private", client);
+        var service = new RecordingService(jdbc, recordLeases, objects, transactions);
+        var payload = new RecordingUpload(UUID.randomUUID().toString(), java.time.Instant.now(), "audio/ogg",
+                AUDIO, PrivateAudioObjects.hash(AUDIO));
+        when(client.putObject(any(software.amazon.awssdk.services.s3.model.PutObjectRequest.class),
+                any(software.amazon.awssdk.core.sync.RequestBody.class))).thenAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, payload))
+                    .hasMessage("RECORD_BUSY");
+            return software.amazon.awssdk.services.s3.model.PutObjectResponse.builder().build();
+        });
+        var receipt = service.store(member, payload);
+        assertThat(receipt.created()).isTrue();
+        assertThat(service.store(member, payload).created()).isFalse();
+        var conflict = new RecordingUpload(payload.key(), payload.started(), payload.mime(), AUDIO, "different");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, conflict))
+                .hasMessage("UPLOAD_CONFLICT");
+        String key = jdbc.queryForObject("""
+                SELECT o.object_key FROM private_audio_object o JOIN audio_asset a ON a.id=o.asset_id
+                JOIN recorded_audio_blob b ON b.audio_asset_id=a.id WHERE a.session_id=?
+                AND b.source_bytes IS NULL AND b.object_sha256=? AND o.reservation IS NULL
+                """, String.class, receipt.recordId(), payload.fingerprint());
+        objects.clean();
+        storedRecords.delete(member, receipt.recordId(), false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, payload))
+                .hasMessage("UPLOAD_RETIRED");
+        verify(client).putObject(any(software.amazon.awssdk.services.s3.model.PutObjectRequest.class),
+                any(software.amazon.awssdk.core.sync.RequestBody.class));
+        when(client.deleteObject(any(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.class)))
+                .thenThrow(new IllegalStateException())
+                .thenReturn(software.amazon.awssdk.services.s3.model.DeleteObjectResponse.builder().build());
+        objects.clean();
+        assertThat(jdbc.update("UPDATE private_audio_object SET retry_at=UTC_TIMESTAMP(3) WHERE object_key=? AND attempts=1", key)).isOne();
+        objects.clean();
+        assertThat(jdbc.queryForList("SELECT 1 FROM private_audio_object WHERE object_key=?", key)).isEmpty();
+    }
+
     private MockHttpSession login() throws Exception {
         String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
                 "password", "synthetic-" + UUID.randomUUID() + "1"));
