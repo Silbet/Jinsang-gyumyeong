@@ -160,7 +160,7 @@ async function main() {
         return response
       }
     })
-    await p.goto(base)
+    await p.goto(base + '/?qa=1')
     await button('로그인').waitFor()
     await shot('01-login')
     await button('처음이신가요? 회원가입').click()
@@ -247,6 +247,20 @@ async function main() {
     await button('같은 녹음 다시 전송').dblclick()
     await p.getByLabel('직원 화자').waitFor()
     assert.deepEqual(audio, local)
+    await plays('녹음 원본')
+    const savedBytes = await downloadBytes('원본 다운로드')
+    await p.locator('.qa summary').click()
+    await p.getByLabel('다운로드한 파일 대조').setInputFiles({
+      name: 'saved.webm', mimeType: 'audio/webm', buffer: savedBytes,
+    })
+    await p.getByText(/원본 재생 확인 · 저장 파일 일치/).waitFor()
+    const measured = JSON.parse(await p.locator('.qa pre').textContent())
+    assert.equal(measured.statistics.short.upload.failureRate, 0.5)
+    assert.equal(measured.statistics.short.stt.attempts, 1)
+    assert.equal(measured.runs.at(-1).source, 'microphone')
+    assert.equal(measured.runs.at(-1).bytesMatch, true)
+    await fits()
+    console.log('PASS HTTPS QA, retry counts and reselected download')
     assert.deepEqual(calls, ['POST /v2/upload', 'POST /v2/transcript', 'GET /v2/transcript/synthetic',
       'DELETE /v2/transcript/synthetic'])
     assert.equal(requests.filter(x => x === 'POST /api/v1/records').length, 2)

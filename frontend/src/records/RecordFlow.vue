@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId } from './api.js'
+import { measurement } from './measurement.js'
+import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
@@ -10,6 +12,9 @@ const props = defineProps({ memberId: { type: Number, required: true } })
 const emit = defineEmits(['expired'])
 const abort = new AbortController()
 const api = recordApi(props.memberId, abort.signal)
+const runs = ref([])
+const qa = location.protocol === 'https:' && window.isSecureContext &&
+  new URLSearchParams(location.search).get('qa') === '1' ? measurement(runs.value) : null
 const screen = ref('record')
 const active = ref(false)
 const waiting = ref('')
@@ -21,6 +26,7 @@ const detail = ref(null)
 const draft = ref(null)
 const supplementing = ref(false)
 const id = ref(null)
+const measured = computed(() => qa?.forRecord(id.value))
 const removal = ref('')
 const title = ref(null)
 const path = computed(() => '/' + id.value)
@@ -98,6 +104,7 @@ function navigate(tab) {
   if (waiting.value || active.value) return
   if ((draft.value || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
+  qa?.reset()
   clear()
   screen.value = tab
   if (tab === 'history') perform('기록을 불러오고 있어요', list)
@@ -108,6 +115,7 @@ async function refresh() {
   const data = await api(path.value)
   if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
   detail.value = data
+  qa?.result(data)
   if (!data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
     const text = await api(path.value + '/transcript')
     if (text.recordId !== id.value || !text.utterances?.length || text.maskState === 'REVIEWED') {
@@ -122,7 +130,8 @@ async function refresh() {
 
 async function transcribe() {
   completedAfterRetry = () => !!draft.value || !!detail.value?.transcript
-  const text = await api(path.value + '/stt', { method: 'POST', timeout: 150000 })
+  const request = () => api(path.value + '/stt', { method: 'POST', timeout: 150000 })
+  const text = await (qa ? qa.measure('stt', request) : request())
   if (text.recordId !== id.value) throw new Error('Wrong transcript')
   await refresh()
   focusPanel()
@@ -143,7 +152,8 @@ async function analyse(versionNo) {
   completedAfterRetry = () => detail.value?.transcript?.version === versionNo &&
     ['COMPLETED', 'NEEDS_INFO'].includes(detail.value.status)
   waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
-  await api(path.value + '/analyses', { method: 'POST', body: { versionNo }, timeout: 75000 })
+  const request = () => api(path.value + '/analyses', { method: 'POST', body: { versionNo }, timeout: 75000 })
+  await (qa ? qa.measure('analysis', request) : request())
   await refresh()
   focusPanel()
 }
@@ -216,7 +226,7 @@ async function listen(startMs) {
         @click="navigate(tab)">{{ name }}</button>
     </nav>
     <div class="rec-panel" ref="title" tabindex="-1" :aria-busy="!!waiting">
-      <VoiceCapture v-if="screen === 'record'" :api="api" @active="active = $event" @expired="emit('expired')"
+      <VoiceCapture v-if="screen === 'record'" :api="api" :qa="qa" @active="active = $event" @expired="emit('expired')"
         @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')" />
       <slot v-else-if="screen === 'account'" />
       <template v-else-if="screen === 'history'">
@@ -251,8 +261,8 @@ async function listen(startMs) {
         </template>
         <p class="metadata">{{ dates.format(new Date(detail.recordedAt)) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
-          <audio ref="player" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
-          <a class="download" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
+          <audio ref="player" @playing="measured && (measured.played = true)" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
+          <a class="download" @click="measured && (measured.downloadClicked = true)" :href="'/api/v1/records' + path + '/audio?download=true'" download>원본 다운로드</a>
         </template>
         <details v-if="confirmed && !supplementDraft" class="reviewed">
           <summary>검토한 대본 보기 (v{{ detail.transcript.version }})</summary>
@@ -296,5 +306,6 @@ async function listen(startMs) {
         <button v-if="screen === 'history'" class="text-action" @click="navigate('history')">다시 확인</button>
       </div>
     </div>
+    <MeasurementPanel v-if="qa" :runs="runs" :current="measured" @compare="qa.compare" />
   </div>
 </template>

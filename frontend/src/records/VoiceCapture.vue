@@ -6,7 +6,7 @@ import {
 } from './capture.js'
 import { message, uploadRecording } from './api.js'
 
-const props = defineProps({ api: { type: Function, required: true } })
+const props = defineProps({ qa: Object, api: { type: Function, required: true } })
 const emit = defineEmits(['stored', 'expired', 'active'])
 const phase = ref('idle')
 const error = ref('')
@@ -81,6 +81,7 @@ function pickFile(event) {
         reset('영상이 포함된 파일이에요. 음성만 있는 녹음 파일을 선택해 주세요.')
         return
       }
+      props.qa?.begin(draft.value, probe.duration * 1000)
       stopProbe()
       phase.value = 'consent'
     }
@@ -125,6 +126,7 @@ async function start() {
       try {
         elapsed.value = Math.min(limit, performance.now() - started)
         draft.value = captureFrom(parts, recorder.mimeType, recordedAt)
+        props.qa?.begin(draft.value, elapsed.value)
         playback.value = URL.createObjectURL(draft.value.audio)
         phase.value = 'consent'
         revision++
@@ -152,7 +154,8 @@ async function send() {
   sent.value = true
   error.value = ''
   try {
-    const receipt = await uploadRecording(props.api, draft.value, consent.value)
+    const request = () => uploadRecording(props.api, draft.value, consent.value)
+    const receipt = await (props.qa ? props.qa.measure('upload', request) : request())
     if (current === revision) emit('stored', receipt)
   } catch (err) {
     if (current !== revision) return
