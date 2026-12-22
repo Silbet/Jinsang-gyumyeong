@@ -157,7 +157,12 @@ async function main() {
           window.lostReview = true
           throw new TypeError('synthetic lost review response')
         }
-        if (!window.lostAnalysis && String(path).endsWith('/analyses') && response.status === 200) {
+        if (!window.lostAnalysis && response.ok && String(path).includes('/jobs')) {
+          const receipt = await response.clone().json()
+          if (String(path).endsWith('/jobs') && JSON.parse(options.body).phase === 'ANALYSIS') {
+            window.analysisJob = receipt.jobId
+          }
+          if (!window.analysisJob || window.analysisJob !== receipt.jobId || receipt.status !== 'DONE') return response
           await response.arrayBuffer()
           window.lostAnalysis = true
           throw new TypeError('synthetic lost analysis response')
