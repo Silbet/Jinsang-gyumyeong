@@ -15,6 +15,12 @@ import org.springframework.web.multipart.MultipartFile;
 record RecordingUpload(String key, Instant started, String mime, byte[] bytes, String fingerprint) {
     private static final int MAX_BYTES = 25 * 1024 * 1024;
 
+    static RecordingUpload read(boolean verify, String key, String recordedAt, MultipartFile audio) throws IOException {
+        var upload = read(key, recordedAt, audio);
+        if (verify) AudioCheck.verify(upload.bytes(), upload.mime());
+        return upload;
+    }
+
     static RecordingUpload read(String key, String recordedAt, MultipartFile audio) throws IOException {
         if (key == null || !key.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
                 || recordedAt == null || recordedAt.length() != 24 || audio == null || audio.isEmpty()) {

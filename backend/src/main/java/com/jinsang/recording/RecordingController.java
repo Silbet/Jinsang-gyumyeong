@@ -60,9 +60,8 @@ class RecordingController {
                 || Collections.list(request.getHeaders("Idempotency-Key")).size() != 1) {
             throw new RecordFailure(400, "INVALID_UPLOAD");
         }
-        var payload = RecordingUpload.read(request.getHeader("Idempotency-Key"),
+        var payload = RecordingUpload.read(verifyAudio, request.getHeader("Idempotency-Key"),
                 request.getParameter("recordedAt"), request.getFile("audio"));
-        if (verifyAudio) AudioCheck.verify(payload.bytes(), payload.mime());
         var receipt = recordings.store(owner, payload);
         return ResponseEntity.status(receipt.created() ? 201 : 200).cacheControl(CacheControl.noStore())
                 .body(Map.of("recordId", receipt.recordId(), "status", receipt.status()));
