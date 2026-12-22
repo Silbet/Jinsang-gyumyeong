@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
-  maskAllOccurrences, maskSelection, undoBatchMask, undoMask, separateSpeech, overlapsPrevious,
+  maskAllOccurrences, maskSelection, overlapsMaskToken, undoBatchMask, undoMask, separateSpeech, overlapsPrevious,
   removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
 } from './review.js'
 import { clock } from './capture.js'
@@ -126,6 +126,10 @@ function edit(action, index) {
       tip.value = '가릴 글자를 먼저 선택해 주세요.'
       return
     }
+    if (overlapsMaskToken(turn.redactedText, start, end)) {
+      tip.value = '이미 가린 표시는 일괄 가리기할 수 없어요.'
+      return
+    }
     const selected = turn.redactedText.slice(start, end)
     const outcome = maskAllOccurrences(history.value, turns.value, selected, context.value)
     if (!outcome.ok) {
@@ -140,9 +144,11 @@ function edit(action, index) {
     }
     context.value = outcome.nextContext
     lastBatch.value = outcome.batch
-    batchNotice.value = outcome.contextHits > 0
-      ? `발언 ${outcome.affectedTurns}곳(${outcome.turnHits}회)과 상황 설명 ${outcome.contextHits}곳을 한꺼번에 가렸어요.`
-      : `발언 ${outcome.affectedTurns}곳(총 ${outcome.turnHits}회)을 한꺼번에 가렸어요.`
+    batchNotice.value = outcome.affectedTurns === 0 && outcome.contextHits > 0
+      ? `상황 설명 ${outcome.contextHits}곳을 가렸어요.`
+      : outcome.contextHits > 0
+        ? `발언 ${outcome.affectedTurns}곳(${outcome.turnHits}회)과 상황 설명 ${outcome.contextHits}곳을 한꺼번에 가렸어요.`
+        : `발언 ${outcome.affectedTurns}곳(총 ${outcome.turnHits}회)을 한꺼번에 가렸어요.`
     checked.value = false
   } else if (action === 'undo') {
     clearBatchNotice()

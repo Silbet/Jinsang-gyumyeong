@@ -107,6 +107,7 @@ export function reviewMetrics(context, turns) {
     turnCount >= Math.floor(maxTurns * 0.85)
     || totalChars >= Math.floor(maxTotal * 0.85)
     || contextChars >= Math.floor(maxText * 0.85)
+    || turns.some(t => (t.redactedText ?? '').length >= Math.floor(maxText * 0.85))
   )
   return { turnCount, maxTurns, totalChars, maxTotal, contextChars, maxText, nearLimit, overLimit }
 }
@@ -159,6 +160,16 @@ export function undoMask(history, turn) {
   Object.assign(turn, stack.pop().before)
   if (!stack.length) history.delete(turn.id)
   return true
+}
+
+export function overlapsMaskToken(text, start, end) {
+  if (typeof text !== 'string' || !validRange(text, start, end)) return false
+  let pos = text.indexOf('[가림]')
+  while (pos !== -1) {
+    if (start < pos + 4 && end > pos) return true
+    pos = text.indexOf('[가림]', pos + 4)
+  }
+  return false
 }
 
 function replaceOutsideMasks(text, target) {

@@ -31,7 +31,7 @@ const errors = {
   SUPPLEMENT_CONFLICT: '같은 보완 요청으로 다른 내용이 전송됐어요. 최신 기록을 다시 열어 확인해 주세요.',
   INVALID_RECORD_ID: '올바른 기록 번호가 아니에요.',
   INVALID_CURSOR: '목록 위치가 올바르지 않아요. 다시 불러와 주세요.',
-  INVALID_FILTER: '조회 조건을 확인해 주세요. 종료일은 시작일 이후여야 해요.',
+  INVALID_FILTER: '조회 조건을 확인해 주세요. 시작일은 종료일과 같거나 이전이어야 해요.',
   REVIEW_TOO_LONG: '발언 1,200개, 한 발언 2,000자, 전체 3만 자까지 가능해요. 원본은 내 기록에서 저장하고 짧게 나눠 녹음해 주세요.',
   REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
 }
@@ -60,7 +60,9 @@ function localDayStartIso(dateStr, addDays = 0) {
     return undefined
   }
   const target = addDays ? new Date(year, month - 1, day + addDays, 0, 0, 0, 0) : check
-  return target.toISOString()
+  const iso = target.toISOString()
+  if (!/^[1-9]\d{3}-/.test(iso)) return undefined
+  return iso
 }
 
 export function historyQuery({ before = null, fromDate = '', untilDate = '', status = '', verdict = '' } = {}) {

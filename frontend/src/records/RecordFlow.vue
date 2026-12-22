@@ -103,12 +103,16 @@ async function perform(label, work) {
   }
 }
 
+function syncFilterInputs() {
+  filterFrom.value = appliedFilters.value.fromDate
+  filterUntil.value = appliedFilters.value.untilDate
+  filterStatus.value = appliedFilters.value.status
+  filterVerdict.value = appliedFilters.value.verdict
+}
+
 function clearFilters() {
-  filterFrom.value = ''
-  filterUntil.value = ''
-  filterStatus.value = ''
-  filterVerdict.value = ''
   appliedFilters.value = emptyFilters()
+  syncFilterInputs()
 }
 
 function onStatusFilterChange() {
@@ -168,6 +172,7 @@ function navigate(tab) {
   const fromDetail = screen.value === 'detail'
   clear()
   if (tab !== 'history' || !fromDetail) clearFilters()
+  else syncFilterInputs()
   screen.value = tab
   if (tab === 'history') perform('기록을 불러오고 있어요', list)
   focusPanel()
@@ -254,6 +259,7 @@ function remove() {
     if (audioOnly) await refresh()
     else {
       clear()
+      syncFilterInputs()
       screen.value = 'history'
       await list()
     }
@@ -297,10 +303,10 @@ async function listen(startMs) {
         <form class="history-filters" aria-label="기록 필터" @submit.prevent="applyFilters">
           <div class="filter-grid">
             <label>시작일
-              <input type="date" v-model="filterFrom" aria-label="시작일" :disabled="!!waiting" />
+              <input type="date" v-model="filterFrom" aria-label="시작일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
             </label>
             <label>종료일
-              <input type="date" v-model="filterUntil" aria-label="종료일" :disabled="!!waiting" />
+              <input type="date" v-model="filterUntil" aria-label="종료일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
             </label>
             <label>상태
               <select v-model="filterStatus" aria-label="상태 필터" :disabled="!!waiting" @change="onStatusFilterChange">

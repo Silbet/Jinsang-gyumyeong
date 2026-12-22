@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  draftTurns, maskAllOccurrences, maskSelection, undoBatchMask, undoMask, separateSpeech,
+  draftTurns, maskAllOccurrences, maskSelection, overlapsMaskToken, undoBatchMask, undoMask, separateSpeech,
   overlapsPrevious, mergeNext, removeTurn, restoreTurn, reviewBody, reviewMetrics,
 } from '../src/records/review.js'
 import { nicknames } from '../src/records/nicknames.js'
@@ -125,6 +125,8 @@ test('반복 개인정보 일괄 가리기와 되돌리기, 한도 보호 및 �
   assert.equal(maskedTurns[0].redactedText, '[가림] 고객, 김[가림]님 확인')
   assert.equal(maskedTurns[1].redactedText, '[가림]입니다.')
   assert.equal(safeMask.nextContext, '[가림] 메모의 김[가림]')
+  assert.equal(overlapsMaskToken('[가림] 김가림님', 1, 3), true)
+  assert.equal(overlapsMaskToken('[가림] 김가림님', 6, 8), false)
 })
 
 test('실시간 글자 수·발언 수 카운터와 잡음 STT 발언 삭제·복원을 검증한다', () => {
@@ -139,6 +141,7 @@ test('실시간 글자 수·발언 수 카운터와 잡음 STT 발언 삭제·�
   assert.equal(m.totalChars, 2 + '배경 잡음'.length + '안내드립니다.'.length + '알겠습니다.'.length)
   assert.equal(m.nearLimit, false)
   assert.equal(m.overLimit, false)
+  assert.equal(reviewMetrics('', [{ redactedText: '가'.repeat(1700) }]).nearLimit, true)
 
   const deleted = removeTurn(turns, 0)
   assert.ok(deleted)
