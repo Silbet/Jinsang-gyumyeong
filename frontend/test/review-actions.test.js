@@ -50,16 +50,22 @@ test('도감 32종, 양측 대표 1개, 버전·화자·안전 조건', () => {
     turns: [{ turnId: 1, speaker: 'A', redactedText: '가' }, { turnId: 2, speaker: 'B', redactedText: '나' }] } }
   assert.equal(nicknames(detail).size, 2)
   assert.equal(nicknames(detail).get(0).name, '막말 수도꼭지')
+  const examples = new Set()
   const names = new Set()
   for (const [i, type] of ['보상·특혜 압박', '폭언·모욕', '반복 요구·운영 방해', '수칙 위반·타인 방해'].entries()) {
     for (let n = 1; n <= 8; n++) {
       result.findings = [{ ...f, type, nicknameCode: 'v2:' + 'ABCD'[i] + '0' + n }]
-      names.add(nicknames(detail).get(0).name)
+      const card = nicknames(detail).get(0)
+      assert.equal(card.code, 'ABCD'[i] + '0' + n)
+      names.add(card.name)
+      assert.ok(card.example.trim())
+      examples.add(card.example)
     }
   }
   assert.equal(names.size, 32)
+  assert.equal(examples.size, 32)
   for (const change of [{ evidenceIds: [2] }, { nicknameCode: 'v3:B05' }, { nicknameCode: 'v2:A01' },
-    { level: 'MILD' }, { evidenceIds: [] }]) {
+    { nicknameCode: ['v2:B05'] }, { nicknameCode: 'N01' }, { level: 'MILD' }, { evidenceIds: [] }]) {
     result.findings = [{ ...f, ...change }]
     assert.equal(nicknames(detail).size, 0)
   }
@@ -68,7 +74,14 @@ test('도감 32종, 양측 대표 1개, 버전·화자·안전 조건', () => {
     assert.equal(nicknames(detail).size, 0)
   }
   result.findings = [f]
-  assert.equal(nicknames({ ...detail, status: 'NEEDS_INFO' }).size, 0)
+  assert.equal(nicknames(detail).get(0).example, '욕설을 줄줄 쏟아 내')
+  for (const status of ['NEEDS_INFO', 'FAILED']) {
+    assert.equal(nicknames({ ...detail, status }).size, 0)
+  }
+  for (const employeeLevel of ['NONE', 'MILD', 'SEVERE']) {
+    assert.equal(nicknames({ ...detail, result: { ...result, employeeLevel } }).size, 0)
+  }
+  assert.equal(nicknames({ ...detail, result: { ...result, customerLevel: 'SEVERE' } }).size, 0)
 })
 
 test('반복 개인정보 일괄 가리기와 되돌리기, 한도 보호 및 원문 미노출을 검증한다', () => {
