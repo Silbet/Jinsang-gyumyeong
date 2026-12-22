@@ -122,6 +122,7 @@ function pickFile(event) {
       }
       const ready = () => {
         if (phase.value !== 'checking' || draft.value !== chosen) return
+        if (Number.isFinite(probe.duration) && probe.duration * 1000 > limit) return reset('10분 이내의 녹음 파일을 선택해 주세요.')
         props.qa?.begin(chosen, probe.duration * 1000)
         stopProbe()
         phase.value = 'consent'
@@ -263,7 +264,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
             accept=".m4a,.mp3,.wav,.webm,.ogg,.oga,.mp4,audio/mp4,audio/mpeg,audio/wav,audio/webm,audio/ogg"
             @change="pickFile" />
         </label>
-        <small>M4A · MP3 · WAV · WebM · OGG<br>최대 25MB</small>
+        <small>M4A · MP3 · WAV · WebM · OGG<br>최대 10분 · 25MiB</small>
       </div>
     </div>
     <div v-else-if="phase === 'checking'" class="centered">

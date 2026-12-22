@@ -34,6 +34,8 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 @RestController
 @RequestMapping("/api/v1/records")
 class RecordingController {
+    @org.springframework.beans.factory.annotation.Value("${jg.audio.verify:false}")
+    private boolean verifyAudio;
     private final SessionAuth auth;
     private final RecordingService recordings;
     private final OriginalAudioStorage storage;
@@ -60,6 +62,7 @@ class RecordingController {
         }
         var payload = RecordingUpload.read(request.getHeader("Idempotency-Key"),
                 request.getParameter("recordedAt"), request.getFile("audio"));
+        if (verifyAudio) AudioCheck.verify(payload.bytes(), payload.mime());
         var receipt = recordings.store(owner, payload);
         return ResponseEntity.status(receipt.created() ? 201 : 200).cacheControl(CacheControl.noStore())
                 .body(Map.of("recordId", receipt.recordId(), "status", receipt.status()));
