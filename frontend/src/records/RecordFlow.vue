@@ -1,4 +1,5 @@
 <script setup>
+import RecordChat from './RecordChat.vue'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
@@ -452,6 +453,7 @@ async function downloadAudio() {
             <p v-if="working">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
           </template>
         </template>
+        <RecordChat v-if="detail.status === 'COMPLETED' && detail.result" :key="id" :api="api" :path="path" />
         <p class="metadata">{{ dateLabel(detail.recordedAt) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
           <audio ref="player" @playing="measured && (measured.played = true)" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
