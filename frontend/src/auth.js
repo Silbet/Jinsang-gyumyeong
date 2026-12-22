@@ -1,4 +1,7 @@
 const messages = {
+  RECENT_LOGIN_REQUIRED: '로그아웃한 뒤 소셜 계정으로 다시 로그인하고 5분 안에 진행해 주세요.',
+  CONFIRM_WITHDRAWAL: '확인 문구를 정확히 입력해 주세요.',
+  RECORD_BUSY: '대본 생성이나 분석이 진행 중이에요. 완료 후 다시 시도해 주세요.',
   RESET_DELIVERY_UNAVAILABLE: '메일 발송이 아직 설정되지 않았어요. 지금은 재설정 링크를 받을 수 없어요.',
   RESET_TRY_LATER: '요청이 많아요. 잠시 뒤 다시 시도해 주세요.',
   INVALID_RESET_LINK: '재설정 링크가 만료됐거나 이미 사용됐어요. 새 링크를 요청해 주세요.',
@@ -21,6 +24,7 @@ export function authMessage(error) {
 }
 
 const expectedStatus = {
+  'DELETE /members/me': 204,
   'POST /password-resets': 202,
   'POST /password-resets/complete': 204,
   'POST /members': 201,

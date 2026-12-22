@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
+import WithdrawAccount from './WithdrawAccount.vue'
 import RecordFlow from './records/RecordFlow.vue'
 import HealthStatus from './HealthStatus.vue'
 import { providers, providerStatus, beginSocial, readSocialOutcome, sessionCheckedSocialOutcome } from './social.js'
@@ -169,6 +170,12 @@ function goHome(event) {
   if (!flow.value) return
   event.preventDefault()
   flow.value.goHome()
+}
+
+async function removed() {
+  remember.value = false
+  storeRememberedEmail(false, '')
+  await returnToLogin('계정과 모든 기록을 삭제했어요.')
 }
 
 async function logout() {
@@ -401,6 +408,8 @@ onMounted(() => {
         </div>
         <div class="account-links">
           <button v-if="member.email" class="inline-link" type="button" :disabled="busy" @click="changeView(true)">비밀번호 변경</button>
+          <WithdrawAccount :member="member" :disabled="busy" @removed="removed"
+            @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')" />
           <a href="/?view=health" class="inline-link">개발 환경 연결 상태</a>
         </div>
       </RecordFlow>
