@@ -74,6 +74,8 @@ class RecordingController {
         long id = RecordFailure.parseRecordId(recordId);
         var file = storage.forMember(memberId, id);
         String extension = switch (file.contentType()) {
+            case "audio/mpeg" -> "mp3";
+            case "audio/wav" -> "wav";
             case "audio/mp4" -> "m4a";
             case "audio/ogg" -> "ogg";
             case "audio/webm" -> "webm";
