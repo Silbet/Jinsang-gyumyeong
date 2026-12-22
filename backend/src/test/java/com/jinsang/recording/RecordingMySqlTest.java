@@ -626,17 +626,41 @@ class RecordingMySqlTest {
     @Test
     void streamsAcrossChunkBoundariesAndPreservesRangeOffsets() throws Exception {
         var owner = login();
-        byte[] large = java.util.Arrays.copyOf(AUDIO, 25 * 1024 * 1024);
-        for (int i = AUDIO.length; i < large.length; i++) large[i] = (byte) (i % 251);
-        var receipt = mvc.perform(upload(UUID.randomUUID().toString(), "true", large).session(owner))
-                .andExpect(status().isCreated()).andReturn().getResponse();
+        // Exactly 25 MiB including the 44-byte header, 48 kHz mono PCM, about 273 seconds.
+        var pcm = java.nio.ByteBuffer.allocate(25 * 1024 * 1024).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        pcm.putInt(0x46464952).putInt(pcm.capacity() - 8).putInt(0x45564157).putInt(0x20746d66).putInt(16)
+                .putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000)
+                .putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(pcm.capacity() - 44);
+        while (pcm.hasRemaining()) pcm.putShort((short) (pcm.position() % 200 - 100));
+        byte[] large = pcm.array();
+        var request = multipart(BASE).file(new MockMultipartFile("audio", "tone.wav", "audio/wav", large))
+                .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", "true")
+                .header(HEADER, "1").header("Idempotency-Key", UUID.randomUUID().toString()).secure(true);
+        var receipt = mvc.perform(request.session(owner)).andExpect(status().isCreated()).andReturn().getResponse();
         String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
-        mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
-                .andExpect(content().bytes(large));
-        mvc.perform(get(path + "/audio").session(owner).header("Range", "bytes=39-1048700"))
-                .andExpect(status().isPartialContent())
-                .andExpect(content().bytes(java.util.Arrays.copyOfRange(large, 39, 1048701)));
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        try {
+            var download = pool.submit(() -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
+                        .andExpect(content().bytes(large));
+                return true;
+            });
+            var playback = pool.submit(() -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                mvc.perform(get(path + "/audio").session(owner).header("Range", "bytes=39-1048700"))
+                        .andExpect(status().isPartialContent())
+                        .andExpect(content().bytes(java.util.Arrays.copyOfRange(large, 39, 1048701)));
+                return true;
+            });
+            download.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            playback.get(60, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
         mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isNotFound());
     }
 
     @Test
