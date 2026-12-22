@@ -545,6 +545,13 @@ class RecordingMySqlTest {
                 INSERT INTO chat_message(result_id,seq_no,turn_key,role,content,status)
                 VALUES (?,1,'sample','USER','예시','SUCCEEDED')
                 """, result);
+        mvc.perform(get(path + "/chat").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].content").value("예시"));
+        mvc.perform(get(path + "/chat").session(other)).andExpect(status().isNotFound());
+        mvc.perform(post(path + "/chat").session(other).header(HEADER, "1")
+                .contentType("application/json").content("""
+                        {"turnKey":"00000000-0000-4000-8000-000000000001","text":"예시","confirmed":true}
+                        """)).andExpect(status().isNotFound());
         jdbc.update("INSERT INTO social_identity(member_id,provider,subject) VALUES (?,'google',?)",
                 member, UUID.randomUUID().toString());
         jdbc.update("""
