@@ -12,6 +12,7 @@ cleanup() {
   rm -rf -- "$d"
 }
 trap cleanup EXIT
+trap 'echo "Rehearsal failed on line $LINENO"' ERR
 docker build -f deploy/Dockerfile -t "$tag" . || docker build -f deploy/Dockerfile -t "$tag" .
 docker network create --internal "$tag" >/dev/null
 mkdir "$d"/{tls,db,secrets}
@@ -85,7 +86,10 @@ api -H 'Range: bytes=40-79' "$rec/audio" > "$d/part"
 cmp "$d/part" <(dd if="$d/out" bs=1 skip=40 count=40 status=none)
 key=$(sql jinsang_prod -e 'SELECT object_key FROM private_audio_object WHERE asset_id IS NOT NULL')
 [[ -n "$key" ]]
-curl -fsS "$store/audio/$key" > "$d/remote"
+echo 'PASS authenticated audio upload, download and range'
+signed() { curl --aws-sigv4 'aws:amz:us-east-1:s3' --user synthetic:synthetic "$@"; }
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$store/audio/$key") == 403 ]]
+signed -fsS "$store/audio/$key" > "$d/remote"
 cmp "$d/remote" "$d/out"
 api -X DELETE "$rec" >/dev/null
 [[ $(api -o /dev/null -w '%{http_code}' "$rec/audio" 2>/dev/null || true) == 404 ]]
@@ -94,7 +98,7 @@ for i in {1..45}; do
   sleep 2
 done
 [[ $(sql jinsang_prod -e 'SELECT COUNT(*) FROM private_audio_object') == 0 ]]
-[[ $(curl -sS -o /dev/null -w '%{http_code}' "$store/audio/$key") == 404 ]]
+[[ $(signed -sS -o /dev/null -w '%{http_code}' "$store/audio/$key") == 404 ]]
 echo 'PASS login, FFmpeg, emulated S3, Range, download and deferred deletion'
 docker exec -e MYSQL_PWD="$pass" "$tag-db" mysqldump -uroot --single-transaction --no-tablespaces jinsang_prod > "$d/backup.sql"
 sql -e 'CREATE DATABASE rehearsal_restore'
