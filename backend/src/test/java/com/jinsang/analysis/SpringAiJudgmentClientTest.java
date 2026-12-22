@@ -392,8 +392,190 @@ class SpringAiJudgmentClientTest {
                 .hasMessage("ANALYSIS_NOT_CONFIGURED");
     }
 
+    @Test
+    void executesStatelessResponsesApiToolCallingLoopAndEnforcesSafetyGuards() throws Exception {
+        String readyJson = """
+                {
+                  "status": "READY",
+                  "transcriptVersion": 1,
+                  "ruleVersion": "v1",
+                  "findings": [
+                    {"role": "employee", "evidenceIds": [102], "ruleId": "G1", "level": "NONE", "reason": "결제 확인을 안내함", "impact": null, "alternative": null},
+                    {"role": "customer", "evidenceIds": [103], "ruleId": "T1", "level": "SEVERE", "reason": "직원을 때리겠다고 위협함", "impact": null, "alternative": null}
+                  ],
+                  "summary": "고객이 환불 요청 과정에서 신체 위해를 예고했습니다.",
+                  "empathy": "위협을 들으면 불안할 수 있어요.",
+                  "advice": "안전한 거리를 확보하고 주변에 도움을 요청하세요.",
+                  "example": "위협적인 말씀은 중단해 주세요. 안전을 위해 응대를 종료하겠습니다."
+                }
+                """;
+
+        // 1) 정상 2단계 무상태(store=false) Responses API 루프 검증
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/gmsapi/api.openai.com/v1/responses",
+                List.of(
+                        responsesToolCall("call-resp-1", "getJudgmentRules", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                        responsesText(readyJson, "completed")))) {
+            Judgment result = clientFor(mock).evaluate(sampleConversation);
+            result.validate(sampleConversation);
+
+            assertThat(mock.recordedRequests()).hasSize(2);
+            JsonNode first = JSON.readTree(mock.recordedRequests().get(0));
+            assertThat(first.path("model").asText()).isEqualTo("synthetic-model");
+            assertThat(first.path("store").asBoolean()).isFalse();
+            assertThat(first.has("previous_response_id")).isFalse();
+            assertThat(first.path("text").path("format").path("type").asText()).isEqualTo("json_object");
+            assertThat(first.path("tools").get(0).path("name").asText()).isEqualTo(JudgmentRuleToolSession.TOOL_NAME);
+            assertThat(first.path("input").get(0).path("role").asText()).isEqualTo("developer");
+            assertThat(first.path("input").get(1).path("role").asText()).isEqualTo("user");
+
+            JsonNode second = JSON.readTree(mock.recordedRequests().get(1));
+            assertThat(second.path("store").asBoolean()).isFalse();
+            assertThat(second.has("previous_response_id")).isFalse();
+            assertThat(second.path("input").get(2).path("type").asText()).isEqualTo("function_call");
+            assertThat(second.path("input").get(2).path("call_id").asText()).isEqualTo("call-resp-1");
+            assertThat(second.path("input").get(3).path("type").asText()).isEqualTo("function_call_output");
+            assertThat(second.path("input").get(3).path("output").asText())
+                    .contains("\"T1\"")
+                    .doesNotContain("evidenceRefs");
+
+            assertThat(result.ruleVersion()).isEqualTo("v1");
+            assertThat(result.level("EMPLOYEE")).isEqualTo(Level.NONE);
+            assertThat(result.level("CUSTOMER")).isEqualTo(Level.SEVERE);
+            assertThat(Judgment.verdict(result.level("EMPLOYEE"), result.level("CUSTOMER"))).isEqualTo("CUSTOMER");
+        }
+
+        // 2) 도구 호출 누락 시 1회 자동 재요청 후 성공
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(
+                        responsesText(readyJson, "completed"),
+                        responsesToolCall("call-resp-retry", "getJudgmentRules", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                        responsesText(readyJson, "completed")))) {
+            Judgment result = clientFor(mock).evaluate(sampleConversation);
+            assertThat(result.level("CUSTOMER")).isEqualTo(Level.SEVERE);
+            assertThat(mock.recordedRequests()).hasSize(3);
+            assertThat(mock.recordedRequests().get(1)).contains("getJudgmentRules를 한 번 호출");
+        }
+
+        // 3) incomplete 상태 응답 차단
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(
+                        responsesToolCall("call-resp-inc", "getJudgmentRules", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                        responsesText(readyJson, "incomplete")))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("INVALID_ANALYSIS");
+        }
+
+        // 4) 허용되지 않은 도구명·추가 인자·중복 호출 즉시 차단
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(responsesToolCall("call-resp-bad", "otherTool", "{\"typeIds\":[]}")))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("INVALID_ANALYSIS");
+            assertThat(mock.recordedRequests()).hasSize(1);
+        }
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(responsesToolCall("call-resp-extra", "getJudgmentRules",
+                        "{\"typeIds\":[\"PHYSICAL\"],\"text\":\"extra\"}")))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("INVALID_ANALYSIS");
+            assertThat(mock.recordedRequests()).hasSize(1);
+        }
+        try (MockOpenAiServer mock = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(
+                        responsesToolCall("call-resp-dup1", "getJudgmentRules", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                        responsesToolCall("call-resp-dup2", "getJudgmentRules", "{\"typeIds\":[\"PHYSICAL\"]}")))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("INVALID_ANALYSIS");
+            assertThat(mock.recordedRequests()).hasSize(2);
+        }
+
+        // 5) 2단계 왕복 합산 시간이 단일 예산을 초과하면 504 ANALYSIS_TIMEOUT 반환
+        try (MockOpenAiServer slow = new MockOpenAiServer(
+                "/v1/responses",
+                List.of(
+                        responsesToolCall("call-resp-slow", "getJudgmentRules", "{\"typeIds\":[]}"),
+                        responsesText(readyJson, "completed")),
+                450L)) {
+            SpringAiJudgmentClient shortBudget = new SpringAiJudgmentClient(
+                    slow.endpoint(), "synthetic-key", "synthetic-model",
+                    ruleRepository, true, Duration.ofMillis(700));
+            assertThatThrownBy(() -> shortBudget.evaluate(sampleConversation))
+                    .isInstanceOf(RecordFailure.class)
+                    .hasMessage("ANALYSIS_TIMEOUT");
+        }
+    }
+
     private SpringAiJudgmentClient clientFor(MockOpenAiServer server) {
         return new SpringAiJudgmentClient(server.endpoint(), "synthetic-key", "synthetic-model", ruleRepository, true);
+    }
+
+    private static String responsesToolCall(String callId, String toolName, String argumentsJson) throws Exception {
+        return """
+                {
+                  "id": "resp-tool",
+                  "object": "response",
+                  "status": "completed",
+                  "incomplete_details": null,
+                  "error": null,
+                  "output": [
+                    {
+                      "type": "reasoning",
+                      "id": "rs-1",
+                      "summary": []
+                    },
+                    {
+                      "type": "function_call",
+                      "id": "fc-1",
+                      "call_id": %s,
+                      "name": %s,
+                      "arguments": %s,
+                      "status": "completed"
+                    }
+                  ]
+                }
+                """.formatted(
+                JSON.writeValueAsString(callId),
+                JSON.writeValueAsString(toolName),
+                JSON.writeValueAsString(argumentsJson));
+    }
+
+    private static String responsesText(String contentJson, String status) throws Exception {
+        String incompleteDetails = "incomplete".equals(status) ? "{\"reason\":\"max_output_tokens\"}" : "null";
+        return """
+                {
+                  "id": "resp-final",
+                  "object": "response",
+                  "status": %s,
+                  "incomplete_details": %s,
+                  "error": null,
+                  "output": [
+                    {
+                      "type": "message",
+                      "id": "msg-1",
+                      "role": "assistant",
+                      "status": "completed",
+                      "content": [
+                        {
+                          "type": "output_text",
+                          "text": %s
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.formatted(
+                JSON.writeValueAsString(status),
+                incompleteDetails,
+                JSON.writeValueAsString(contentJson));
     }
 
     private static String toolCallResponse(String callId, String argumentsJson) throws Exception {
@@ -461,17 +643,27 @@ class SpringAiJudgmentClientTest {
 
     private static final class MockOpenAiServer implements AutoCloseable {
         private final HttpServer server;
+        private final String path;
         private final Queue<String> responses;
         private final List<String> recordedRequests = new CopyOnWriteArrayList<>();
 
         private MockOpenAiServer(List<String> responses) throws IOException {
-            this(responses, 0L);
+            this("/v1/chat/completions", responses, 0L);
         }
 
         private MockOpenAiServer(List<String> responses, long delayMillis) throws IOException {
+            this("/v1/chat/completions", responses, delayMillis);
+        }
+
+        private MockOpenAiServer(String path, List<String> responses) throws IOException {
+            this(path, responses, 0L);
+        }
+
+        private MockOpenAiServer(String path, List<String> responses, long delayMillis) throws IOException {
+            this.path = path;
             this.responses = new ConcurrentLinkedQueue<>(responses);
             this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            this.server.createContext("/v1/chat/completions", exchange -> {
+            this.server.createContext(path, exchange -> {
                 try (exchange) {
                     byte[] requestBytes = exchange.getRequestBody().readAllBytes();
                     recordedRequests.add(new String(requestBytes, StandardCharsets.UTF_8));
@@ -495,7 +687,7 @@ class SpringAiJudgmentClientTest {
         }
 
         private String endpoint() {
-            return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            return "http://127.0.0.1:" + server.getAddress().getPort() + path;
         }
 
         private List<String> recordedRequests() {

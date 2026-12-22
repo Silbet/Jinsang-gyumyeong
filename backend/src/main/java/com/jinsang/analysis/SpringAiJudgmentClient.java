@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
@@ -160,6 +161,20 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 new BoundedHttpRequestFactory(httpClient, requestTimeout, MAX_RESPONSE_BYTES);
         RestClient.Builder restClientBuilder = RestClient.builder().requestFactory(requestFactory);
 
+        ChatModel chatModel = spec.isResponsesApi()
+                ? new OpenAiResponsesChatModel(
+                        spec.baseUrl(),
+                        spec.completionsPath(),
+                        apiKey,
+                        model,
+                        restClientBuilder,
+                        toolCallingManager)
+                : buildChatCompletionsModel(spec, restClientBuilder);
+
+        return ChatClient.builder(chatModel).build();
+    }
+
+    private OpenAiChatModel buildChatCompletionsModel(EndpointSpec spec, RestClient.Builder restClientBuilder) {
         OpenAiApi openAiApi = OpenAiApi.builder()
                 .baseUrl(spec.baseUrl())
                 .completionsPath(spec.completionsPath())
@@ -172,14 +187,12 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 .responseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build())
                 .build();
 
-        OpenAiChatModel chatModel = OpenAiChatModel.builder()
+        return OpenAiChatModel.builder()
                 .openAiApi(openAiApi)
                 .defaultOptions(options)
                 .toolCallingManager(toolCallingManager)
                 .retryTemplate(RetryTemplate.builder().maxAttempts(1).build())
                 .build();
-
-        return ChatClient.builder(chatModel).build();
     }
 
     private String executeModelCall(ChatClient chatClient, String systemPrompt, String userPayload,
@@ -476,7 +489,11 @@ class SpringAiJudgmentClient implements JudgmentClient {
 
     private record RawToolArguments(List<String> typeIds) {}
 
-    private record EndpointSpec(String baseUrl, String completionsPath) {}
+    private record EndpointSpec(String baseUrl, String completionsPath) {
+        boolean isResponsesApi() {
+            return "/responses".equals(completionsPath) || completionsPath.endsWith("/responses");
+        }
+    }
 
     private record RawToolJudgment(
             String status,
