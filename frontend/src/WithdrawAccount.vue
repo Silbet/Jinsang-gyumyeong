@@ -64,11 +64,3 @@ async function withdraw() {
     </form>
   </dialog>
 </template>
-
-<style scoped>
-dialog { width: min(92vw, 420px); max-height: 90dvh; border: 0; border-radius: 18px; padding: 22px; color: #163d34; }
-dialog::backdrop { background: #112f2ab3; }
-dialog p { line-height: 1.6; }
-dialog input, dialog button { min-height: 44px; min-width: 0; }
-dialog [role=alert] { color: #942f29; }
-</style>

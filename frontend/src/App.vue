@@ -330,17 +330,17 @@ onMounted(() => {
 
 <template>
   <HealthStatus v-if="diagnostic" />
-  <div v-else class="shell">
+  <div v-else class="shell" :class="{ guest: !member || changeOpen }">
     <a class="skip" href="#main-content">본문으로 바로가기</a>
     <header class="shell-header">
       <a href="/" class="brand" @click="goHome">
         <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
-          <rect width="40" height="40" rx="14" fill="#163d34" />
-          <path d="M10 18v4m5-9v14m5-18v22m5-18v14m5-9v4" stroke="#cbf197" stroke-width="2.2" stroke-linecap="round" />
+          <rect width="40" height="40" rx="14" fill="currentColor" />
+          <path d="M10 18v4m5-9v14m5-18v22m5-18v14m5-9v4" stroke="white" stroke-width="2.2" stroke-linecap="round" />
         </svg>
         <span>진상규명</span>
       </a>
-      <button v-if="member" type="button" class="shell-link" :disabled="busy" @click="logout">로그아웃</button>
+      <button v-if="member && !changeOpen" type="button" class="shell-link" :disabled="busy" @click="logout">로그아웃</button>
       <a v-else class="shell-link" href="/?view=health">연결 상태</a>
     </header>
 
@@ -359,7 +359,7 @@ onMounted(() => {
       </section>
       <section v-else-if="member && changeOpen" class="shell-card home-card">
         <h1>비밀번호 변경</h1>
-        <p>현재 비밀번호를 확인한 뒤 변경합니다. 변경하면 다시 로그인해야 해요.</p>
+        <p>현재 비밀번호를 확인한 뒤 변경해요. 변경하면 다시 로그인해야 해요.</p>
         <p v-if="error" id="change-error" role="alert" class="alert">{{ error }}</p>
         <form class="auth-form" :aria-busy="busy" @submit.prevent="changePassword">
           <label for="change-current">현재 비밀번호</label>
@@ -380,8 +380,8 @@ onMounted(() => {
       </section>
       <RecordFlow v-else-if="member" ref="flow" :member-id="member.memberId" :key="member.memberId"
         @expired="returnToLogin('로그인 상태가 바뀌었어요. 다시 로그인해 주세요.')">
-        <span class="eyebrow">내 계정</span>
-        <h1 ref="title" tabindex="-1">계정 관리</h1>
+        <span class="eyebrow">계정 관리</span>
+        <h1 ref="title" tabindex="-1">내 정보</h1>
         <p class="identity">{{ member.email ? member.email + ' 계정으로 로그인했어요.' : '소셜 계정으로 로그인했어요.' }}</p>
         <div v-if="member.email" class="social-note">
           <strong>소셜 계정 연결</strong>
@@ -414,11 +414,6 @@ onMounted(() => {
         </div>
       </RecordFlow>
       <div v-else class="auth-layout">
-        <section class="intro">
-          <span class="eyebrow">대화 대응 도우미</span>
-          <h2>어려웠던 대화를<br />다시 정리할 때</h2>
-          <p>대화가 끝난 뒤 상황을 돌아보고 다음에 어떻게 대응할지 정리하는 공간이에요.</p>
-        </section>
         <section class="shell-card">
           <h1>{{ heading }}</h1>
           <p>{{ mode === 'signup' ? '이메일과 비밀번호만 필요해요.' : '이메일로 로그인해 주세요.' }}</p>
@@ -428,6 +423,7 @@ onMounted(() => {
             <label for="email">이메일</label>
             <input id="email" ref="emailField" v-model="email" type="email" inputmode="email"
               autocomplete="username" maxlength="254" required :disabled="busy" placeholder="name@example.com"
+              @invalid.prevent="fieldError('email', '이메일 주소를 확인해 주세요.')"
               :aria-invalid="errorField === 'email' ? 'true' : undefined"
               :aria-describedby="errorField === 'email' ? 'auth-error' : undefined" @input="onEdit('email')" />
             <label for="password">비밀번호</label>
@@ -478,10 +474,5 @@ onMounted(() => {
         </section>
       </div>
     </main>
-    <footer class="shell-footer">
-      <span>진상규명</span><small>개발 환경 · 개인정보가 없는 예시 대화로 테스트해 주세요.</small>
-    </footer>
   </div>
 </template>
-
-<style scoped src="./shell.css"></style>

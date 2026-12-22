@@ -72,10 +72,8 @@ async function submit() {
         <input id="reset-email" v-model="email" type="email" autocomplete="email"
           maxlength="254" required :disabled="busy" />
       </template>
-      <button class="primary" type="submit" :disabled="busy">{{ token ? '저장하기' : '링크 요청하기' }}</button>
+      <button class="primary" type="submit" :disabled="busy">{{ token ? '저장하기' : '재설정 메일 받기' }}</button>
     </form>
     <button type="button" class="inline-link" :disabled="busy" @click="emit('cancel')">돌아가기</button>
   </section>
 </template>
-
-<style scoped src="./shell.css"></style>

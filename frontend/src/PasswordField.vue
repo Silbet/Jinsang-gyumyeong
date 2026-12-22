@@ -1,4 +1,5 @@
 <script setup>
+import { Eye, EyeOff } from 'lucide-vue-next'
 import { ref, watch } from 'vue'
 
 const props = defineProps({
@@ -27,16 +28,7 @@ defineExpose({ focus: () => input.value?.focus() })
       @input="emit('edit')" />
     <button type="button" :disabled="disabled" :aria-controls="id" :aria-pressed="shown"
       :aria-label="toggleLabel" @click="shown = !shown">
-      {{ shown ? '숨기기' : '보기' }}
+      <component :is="shown ? EyeOff : Eye" :size="20" />
     </button>
   </div>
 </template>
-
-<style scoped>
-.secret-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.secret-row input { min-width: 0; width: 100%; min-height: 44px; box-sizing: border-box; font: inherit;
-  padding: 10px 12px; color: #18382c; background: #fbfcfa; border: 1px solid #a7baac; border-radius: 9px; }
-.secret-row button { min-height: 44px; padding: 0 11px; color: #1d4a39; background: #e8f0e5; border: 1px solid #bbcbbd; }
-.secret-row button:hover { color: #16342b; background: #d9e9d4; }
-.secret-row input:focus-visible { outline: 3px solid #067954; outline-offset: 2px; }
-</style>
