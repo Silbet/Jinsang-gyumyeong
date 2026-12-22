@@ -1,4 +1,5 @@
 <script setup>
+import { recordJob } from './jobs.js'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
@@ -242,7 +243,7 @@ async function refresh(snapshot = null) {
 
 async function transcribe() {
   completedAfterRetry = () => !!draft.value || !!detail.value?.transcript
-  const request = () => api(path.value + '/stt', { method: 'POST', timeout: 150000 })
+  const request = () => recordJob(api, path.value, { phase: 'STT' }, abort.signal)
   const text = await (qa ? qa.measure('stt', request) : request())
   if (text.recordId !== id.value) throw new Error('Wrong transcript')
   await refresh()
@@ -264,7 +265,7 @@ async function analyse(versionNo) {
   completedAfterRetry = () => detail.value?.transcript?.version === versionNo &&
     ['COMPLETED', 'NEEDS_INFO'].includes(detail.value.status)
   waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
-  const request = () => api(path.value + '/analyses', { method: 'POST', body: { versionNo }, timeout: 75000 })
+  const request = () => recordJob(api, path.value, { phase: 'ANALYSIS', versionNo }, abort.signal)
   await (qa ? qa.measure('analysis', request) : request())
   await refresh()
   focusPanel()
