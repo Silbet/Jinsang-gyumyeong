@@ -11,4 +11,4 @@
 - 가림 검토가 끝나지 않은 버전은 노출하지 않고, 발언은 확인된 가림 발언만 순서대로 보낸다. 원본 파일 주소·경로·바이너리, 전송 지문, 비밀번호 정보, 미검토 대본, 분석 모델 내부 데이터는 반환하지 않는다.
 
 검증 명령은 `backend/`에서 `./mvnw -Dtest=RecordDetailH2Test test` (Windows: `.\mvnw.cmd -Dtest=RecordDetailH2Test test`)다.
-이 테스트는 실제 HTTP 핸들러와 격리된 H2용 필드 구조를 검사한다. 격리 MySQL에서 `RecordDetailMySqlTest`가 V1~V10 및 상세 조회를 검사하며 STT·녹음·작업 복구 회귀도 CI에서 별도로 실행한다.
+이 테스트는 실제 HTTP 핸들러와 격리된 H2용 필드 구조를 검사한다. 격리 MySQL에서 `RecordDetailMySqlTest`가 현재 브랜치의 전체 마이그레이션 및 상세 조회를 검사하며 STT·녹음·작업 복구 회귀도 CI에서 별도로 실행한다.
