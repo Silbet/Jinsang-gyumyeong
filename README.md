@@ -8,20 +8,21 @@
 
 이메일 계정 또는 설정된 Google·Kakao·Naver로 로그인하면 녹음, 내 기록, 계정 화면을 사용할 수 있습니다. 직접 녹음하거나 기기에서 녹음 파일을 선택할 수 있습니다. 녹음 후 기기에 저장하거나 폐기할 수 있고, 동의한 경우에만 서버에 원본을 보관하고 AssemblyAI로 전송합니다. 화자와 대본을 검토하고 개인정보를 직접 가린 뒤 분석하면 같은 화면에서 결과와 근거를 볼 수 있습니다. 외부 연동 설정이 없으면 해당 단계에서 멈추며 예시 결과를 대신 표시하지 않습니다.
 
-### 시연 기준 · 2026-12-22
+### 시연 기준 · 2026-12-23
 
-[병합 기준 #45](https://github.com/Silbet/Jinsang-gyumyeong/pull/45)의 DB 버전은 V13입니다. 아래 개발 설정 표의 V12 설명 이후에 V13이 적용됐습니다. 후속 PR의 기능과 버전은 병합 전까지 시연 기준에 포함하지 않습니다.
+현재 MySQL 스키마는 **V15**입니다. 아래 개발 설정 표는 V12 당시 기준입니다. V13은 외부 전사 식별자 비교, V14는 비공개 객체 보관과 삭제 재시도, V15는 전사·판정 작업 접수와 복구를 추가합니다. 새 마이그레이션은 V16부터 사용하세요.
 
 | 순서 | 화면에서 확인할 것 | 서버 동작과 저장 위치 |
 | --- | --- | --- |
 | 1 | 이메일 또는 활성화된 소셜 로그인 | 세션을 복원한 후 본인 기록만 조회 |
-| 2 | 녹음 또는 파일 선택 → 미리 듣기 → 동의 | 동의 전 전송 없음. POST /api/v1/records로 analysis_session, audio_asset과 recorded_audio_blob 저장 |
-| 3 | 대본 생성과 화자 확인 | POST /api/v1/records/{id}/stt → AssemblyAI → transcript_revision 및 utterance 저장 → 외부 삭제 요청. 미확인 건은 external_cleanup에서 재처리 또는 수동 확인 |
-| 4 | 직원·본인 지정 → 대본과 설명을 직접 가림 → 검토 확정 | PUT /api/v1/records/{id}/transcript/review 이후 POST /api/v1/records/{id}/analyses로 분석. 한쪽에 직접 추가한 발언만 남으면 검토 화면에서 안내하고 기존 확정본은 외부 호출 없이 유보 |
+| 2 | 10분 이내 녹음 또는 파일 선택(최대 25MiB) → 미리 듣기 → 동의 | 동의 후 POST /api/v1/records로 저장. 원본은 기본 개발 환경에서 DB, 운영 프로필에서 비공개 S3에 보관 |
+| 3 | 대본 생성과 화자 확인 | POST /api/v1/records/{id}/jobs로 STT 접수 → AssemblyAI → transcript_revision 및 utterance 저장 → 외부 삭제 요청. 미확인 건은 external_cleanup에서 재처리 또는 수동 확인 |
+| 4 | 직원·본인 지정 → 대본과 설명을 직접 가림 → 검토 확정 | PUT /api/v1/records/{id}/transcript/review 이후 POST /api/v1/records/{id}/jobs로 ANALYSIS 접수. 한쪽에 직접 추가한 발언만 남으면 검토 화면에서 안내하고 기존 확정본은 외부 호출 없이 유보 |
 | 5 | 양측 등급과 근거 → 보완 또는 결과 | analysis_result 및 analysis_evidence 조회. 유보 시 같은 기록에서 최대 두 번 보완 |
-| 6 | 내 기록 → 재생·다운로드 → 삭제 범위 확인 | 검토 완료 후 원본만 삭제 가능. 전체 삭제 시 대본과 결과도 제거 |
+| 6 | 완료한 기록에서 추가 질문 → 다시 열기 | /api/v1/records/{id}/chat에서 질문과 답변을 한 쌍으로 저장하고 조회. 기존 판정은 유지 |
+| 7 | 내 기록 → 재생·다운로드 → 삭제 범위 확인 | 검토 완료 후 원본만 삭제 가능. 전체 삭제 시 대본·결과·대화도 제거 |
 
-구현 차이는 [녹음 안내](docs/mobile-recording.md)에서 확인합니다. 기획 초기의 마이크 전용 범위와 달리 파일 선택도 가능합니다. 최초 텍스트 직접 입력은 지원하지 않습니다. V14와 S3는 [#60](https://github.com/Silbet/Jinsang-gyumyeong/pull/60), 운영 프로필은 [#61](https://github.com/Silbet/Jinsang-gyumyeong/pull/61)의 별도 변경입니다.
+[녹음과 API](docs/mobile-recording.md) · [운영 배포와 복구](deploy/README.md). 최초 텍스트 직접 입력은 지원하지 않습니다. 원본은 동의 후 외부 전사 서비스에 전달됩니다. 대본과 상황 설명은 직접 가려 주세요. 추가 질문도 개인정보를 확인한 뒤 보내야 합니다.
 
 ## 처음 실행하기 · Windows PowerShell
 
@@ -92,7 +93,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 
 - `GET /api/v1/health`는 단순 접속이 아니라 V1이 만든 `app_health_probe`의 한글·4바이트 문자를 직접 읽습니다. 정상은 HTTP 200 `{"status":"UP","database":"UP"}`입니다. 실행 중 DB가 끊기거나 값이 손상되면 HTTP 503 `{"status":"DOWN","database":"DOWN"}`입니다. 시작할 때 DB가 없으면 서버 자체가 시작되지 않을 수 있습니다.
 - 과제 필수는 Spring Boot REST와 Vue입니다. 이 프로젝트는 쓰기·엔티티에 Spring Data JPA를, 내부 「내 분석 기록 검색」 한 건에 MyBatis 3.0.5를 사용합니다. 연결 점검은 기존 Spring JDBC를 유지합니다. MySQL 운영 선정·인증·배포를 확정한 것은 아닙니다.
-- 운영 인증·TLS·배포 설정은 포함하지 않습니다. 로컬 HTTP 환경에 실사용 음성·대화·개인정보를 넣거나 포트를 외부로 공개하지 마세요.
+- 기본 local 프로필은 개발용입니다. 운영은 별도 prod 컨테이너에서만 시작하세요. 로컬 HTTP 환경에 실사용 음성·대화·개인정보를 넣거나 포트를 외부로 공개하지 마세요.
 
 ## JPA + MyBatis의 경계
 
@@ -100,7 +101,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 - JPA 저장소는 `analysis_session`의 관리 엔티티를 저장합니다. MyBatis는 조회 SQL 한 개입니다. 같은 DataSource와 JPA 트랜잭션을 공유합니다. 같은 트랜잭션에서 MyBatis 조회 전 JPA 변경을 읽어야 한다면 먼저 flush하세요.
 - 시간 범위는 저장 시각 UTC 기준 **이상 / 미만**이며 날짜·상태·최종 판정 필터는 선택입니다. 페이지 크기는 1~100이고 저장 시각, ID를 내림차순으로 사용합니다. 커서는 같은 회원과 검색 조건에서만 재사용합니다.
 - 삭제 중인 기록·회원과 미저장 건을 제외하고, 원본이 삭제 중이거나 없으면 보유 여부만 `false`로 반환합니다. 최종 판정은 완료 건의 FINAL 결과만 표시합니다. `LIMIT_REACHED`는 판정 없이 `NEEDS_INFO`로 읽습니다. 원본·대본·텍스트·파일 경로는 조회 대상이 아닙니다.
-- V2는 팀 ERD의 기본 테이블, V3~V5는 인증, V6는 전사·검토 상태, V7은 비공개 녹음 저장 테이블, V8은 작업 만료 복구, V9는 보완 요청 중복 방지, V10은 전체 삭제 후 늦게 도착한 재전송 차단을 담당합니다. V11은 외부 삭제 복구, V12는 판단 규칙 버전, V13은 외부 ID와 해시의 대소문자 구분을 담당합니다. Hibernate는 매핑만 검증합니다. 수동으로 만든 같은 이름의 테이블이 있으면 시작 전에 확인하고 기존 볼륨은 보존하세요.
+- V2는 팀 ERD의 기본 테이블, V3~V5는 인증, V6는 전사·검토 상태, V7은 비공개 녹음 저장 테이블, V8은 작업 만료 복구, V9는 보완 요청 중복 방지, V10은 전체 삭제 후 늦게 도착한 재전송 차단을 담당합니다. V11은 외부 삭제 복구, V12는 판단 규칙 버전, V13은 외부 ID와 해시의 대소문자 구분을 담당합니다. V14는 private_audio_object, V15는 record_job과 record_job_gate를 추가합니다. Hibernate는 매핑만 검증합니다. 수동으로 만든 같은 이름의 테이블이 있으면 시작 전에 확인하고 기존 볼륨은 보존하세요.
 
 ### DB 통합 테스트
 
