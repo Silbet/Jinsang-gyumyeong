@@ -119,6 +119,41 @@ class RecordingMySqlTest {
         assertThat(jdbc.queryForList("SELECT 1 FROM private_audio_object WHERE object_key=?", key)).isEmpty();
     }
 
+    @Autowired com.jinsang.work.RecordCapacity capacity;
+
+    @Test
+    void directRequestsRespectWorkerCapacityAndQueuedJobsRemainPending() throws Exception {
+        var owner = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        String job;
+        for (long member = -3; member < 0; member++) assertThat(capacity.acquire(member)).isTrue();
+        try {
+            for (String suffix : List.of("/stt", "/analyses")) {
+                mvc.perform(post(path + suffix).session(owner).header(HEADER,"1")
+                        .contentType("application/json").content("{\"versionNo\":1}"))
+                        .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+            }
+            var response = mvc.perform(post(path + "/jobs").session(owner).header(HEADER,"1")
+                    .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                    .andExpect(status().isAccepted()).andReturn().getResponse();
+            job = json.readTree(response.getContentAsString()).get("jobId").asText();
+            org.awaitility.Awaitility.await().during(java.time.Duration.ofMillis(1500))
+                    .atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                    assertThat(jdbc.queryForObject("SELECT state FROM record_job WHERE job_id=?", String.class, job))
+                            .isEqualTo("QUEUED"));
+            org.mockito.Mockito.verifyNoInteractions(stt, judgments);
+        } finally {
+            for (long member = -3; member < 0; member++) capacity.release(member);
+        }
+        org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->
+                mvc.perform(get(path + "/jobs/" + job).session(owner)).andExpect(jsonPath("$.status").value("DONE")));
+        verify(stt).transcribe(any(), any());
+    }
+
     private MockHttpSession login() throws Exception {
         String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
                 "password", "synthetic-" + UUID.randomUUID() + "1"));

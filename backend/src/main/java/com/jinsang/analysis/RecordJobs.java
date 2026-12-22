@@ -7,6 +7,7 @@ import com.jinsang.transcript.TranscriptService;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import com.jinsang.work.RecordJobLease;
+import com.jinsang.work.RecordCapacity;
 import java.util.Set;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -29,13 +30,16 @@ class RecordJobs {
     private final JdbcTemplate db;
     private final TranscriptService transcripts;
     private final AnalysisService analysis;
-    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS,
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(RecordCapacity.MAX_RUNNING,
+            RecordCapacity.MAX_RUNNING, 0, TimeUnit.SECONDS,
             new SynchronousQueue<>());
     private final TransactionTemplate tx;
     private final RecordJobLease leases;
+    private final RecordCapacity capacity;
 
     RecordJobs(SessionAuth auth, JdbcTemplate db, TranscriptService transcripts, AnalysisService analysis,
-               TransactionTemplate tx, RecordJobLease leases) {
+               TransactionTemplate tx, RecordJobLease leases, RecordCapacity capacity) {
+        this.capacity = capacity;
         this.tx = tx;
         this.leases = leases;
         this.auth = auth;
@@ -84,7 +88,7 @@ class RecordJobs {
                 }
                 busy++;
             }
-            if (busy >= 2) throw new RecordFailure(429, "RATE_LIMITED");
+            if (busy >= RecordCapacity.PER_MEMBER) throw new RecordFailure(429, "RATE_LIMITED");
             if (active.size() >= 15) throw new RecordFailure(503, "RECORD_BUSY");
             UUID key = UUID.randomUUID();
             db.update("INSERT INTO record_job(job_id,session_id,requested_version,state) VALUES (?,?,?,'QUEUED')",
@@ -102,10 +106,18 @@ class RecordJobs {
 
     @Scheduled(fixedDelay = 1000)
     void dispatch() {
-        for (Job job : jobs("WHERE j.state='QUEUED' ORDER BY j.created_at LIMIT 3")) {
+        for (Job job : jobs("WHERE j.state='QUEUED' ORDER BY j.created_at LIMIT 15")) {
+            if (!capacity.acquire(job.owner)) continue;
             try {
-                workers.execute(() -> run(job));
+                workers.execute(() -> {
+                    try {
+                        run(job);
+                    } finally {
+                        capacity.release(job.owner);
+                    }
+                });
             } catch (RejectedExecutionException full) {
+                capacity.release(job.owner);
                 break; // Still QUEUED in MySQL.
             }
         }
