@@ -236,7 +236,8 @@ function edit(action, index) {
           <button type="button" :disabled="turns.length >= maxTurns"
             :aria-label="(i + 1) + '번 뒤에 발언 추가'" @click="addTurn(i + 1)">뒤에 발언 추가</button>
           <button v-if="turns.length > 1" type="button"
-            :aria-label="(i + 1) + '번 발언 삭제'" @click="deleteTurn(i)">
+            :aria-label="(turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제') + ' (' + (i + 1) + '번)'"
+            @click="deleteTurn(i)">
             {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '발언 삭제' }}
           </button>
         </div>
