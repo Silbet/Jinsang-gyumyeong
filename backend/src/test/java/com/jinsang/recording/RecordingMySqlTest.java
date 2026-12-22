@@ -130,6 +130,9 @@ class RecordingMySqlTest {
                 new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
                 new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
         String job;
+        var filler = new java.util.ArrayList<Long>();
+        var other = login();
+        long overflow = storeForTest(other);
         for (long member = -3; member < 0; member++) assertThat(capacity.acquire(member)).isTrue();
         try {
             for (String suffix : List.of("/stt", "/analyses")) {
@@ -145,8 +148,28 @@ class RecordingMySqlTest {
                     .atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
                     assertThat(jdbc.queryForObject("SELECT state FROM record_job WHERE job_id=?", String.class, job))
                             .isEqualTo("QUEUED"));
+            for (int pair = 0; pair < 7; pair++) {
+                var account = login();
+                for (int index = 0; index < 2; index++) {
+                    long record = storeForTest(account);
+                    filler.add(record);
+                    mvc.perform(post(BASE + "/" + record + "/jobs").session(account).header(HEADER, "1")
+                            .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                            .andExpect(status().isAccepted());
+                }
+            }
+            mvc.perform(post(BASE + "/" + overflow + "/jobs").session(other).header(HEADER, "1")
+                    .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                    .andExpect(status().isServiceUnavailable());
+            mvc.perform(get(BASE + "/jobs/active").session(other)).andExpect(jsonPath("$.length()").value(0));
+            for (int visit = 0; visit < 2; visit++) {
+                mvc.perform(get(BASE + "/jobs/active").session(owner)).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].jobId").value(job))
+                        .andExpect(jsonPath("$[0].state").value("QUEUED"));
+            }
             org.mockito.Mockito.verifyNoInteractions(stt, judgments);
         } finally {
+            for (long record : filler) jdbc.update("DELETE FROM record_job WHERE session_id=?", record);
             for (long member = -3; member < 0; member++) capacity.release(member);
         }
         org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->

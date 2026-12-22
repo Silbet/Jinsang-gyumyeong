@@ -1,6 +1,7 @@
 <script setup>
 import { recordJob } from './jobs.js'
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { route, jobLabels } from './router.js'
+import { onMounted, computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
 import MeasurementPanel from './MeasurementPanel.vue'
@@ -37,6 +38,7 @@ const hasActiveFilter = computed(() => Object.values(appliedFilters.value).some(
 const hasFilterInput = computed(() => !!(filterFrom.value || filterUntil.value || filterStatus.value || filterVerdict.value))
 const filterRangeInvalid = computed(() => !!(filterFrom.value && filterUntil.value && filterFrom.value > filterUntil.value))
 const detail = ref(null)
+let touched = false
 const draft = ref(null)
 const supplementing = ref(false)
 const id = ref(null)
@@ -44,7 +46,9 @@ const measured = computed(() => qa?.forRecord(id.value))
 const removal = ref('')
 const title = ref(null)
 const path = computed(() => '/' + id.value)
-const working = computed(() => ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
+const jobs = ref(new Map())
+const job = computed(() => jobs.value.get(id.value))
+const working = computed(() => !!job.value || ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
 const confirmed = computed(() => !!detail.value?.transcript)
 const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
 const supplementDraft = computed(() => {
@@ -86,6 +90,7 @@ function focusPanel() {
 
 function clear() {
   cancelPending()
+  touched = false
   attempts = 0
   error.value = removal.value = ''
   reloadSuggested.value = false
@@ -193,15 +198,35 @@ function reloadHistory() {
 async function list() {
   const query = historyQuery({ ...appliedFilters.value, before: before.value })
   if (query === null) throw Object.assign(new Error('Invalid filter'), { code: 'INVALID_FILTER' })
+  jobs.value = jobLabels(await api('/jobs/active'))
   const data = await api(query)
   if (!Array.isArray(data.items) || data.items.some(item => !validId(item.id))) throw new Error('List')
   entries.value.push(...data.items)
   before.value = data.nextBefore
 }
 
-function navigate(tab) {
+function syncAddress(replace = false) {
+  const hash = screen.value === 'detail' ? '#history/' + id.value : '#' + screen.value
+  if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', hash)
+}
+
+function restoreRoute() {
+  const target = route(location.hash)
+  if (target.tab !== screen.value || (target.id && target.id !== id.value)) {
+    navigate(target.tab, target.id)
+  }
+  syncAddress(true)
+}
+
+onMounted(() => {
+  restoreRoute()
+  window.addEventListener('hashchange', restoreRoute)
+})
+onBeforeUnmount(() => window.removeEventListener('hashchange', restoreRoute))
+
+function navigate(tab, recordId) {
   if (waiting.value || active.value) return
-  if ((draft.value || supplementing.value)
+  if (((draft.value && touched) || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
   emit('navigate')
   qa?.reset()
@@ -209,19 +234,24 @@ function navigate(tab) {
   clear()
   if (tab !== 'history' || !fromDetail) clearFilters()
   else syncFilterInputs()
+  if (recordId) return open(recordId)
   screen.value = tab
+  syncAddress()
   if (tab === 'history') perform('기록을 불러오고 있어요', list)
   focusPanel()
 }
 
 async function refresh(snapshot = null) {
   const token = generation
+  const current = jobLabels(await api('/jobs/active'))
+  if (token !== generation) return
   const data = snapshot ?? await api(path.value)
   if (token !== generation) return
   if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
+  jobs.value = current
   detail.value = data
   qa?.result(data)
-  if (!data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
+  if (!working.value && !data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
     const text = await api(path.value + '/transcript')
     if (token !== generation) return
     if (text.recordId !== id.value || !text.utterances?.length || text.maskState === 'REVIEWED') {
@@ -229,7 +259,7 @@ async function refresh(snapshot = null) {
     }
     draft.value = text
   }
-  if (working.value && attempts++ < 40 && !abort.signal.aborted) {
+  if (working.value && attempts++ < 400 && !abort.signal.aborted) {
     poll = setTimeout(async () => {
       if (token !== generation) return
       try {
@@ -258,6 +288,7 @@ function open(recordId, start = false) {
   active.value = false
   screen.value = 'detail'
   id.value = recordId
+  syncAddress()
   perform(start ? '녹음을 대본으로 바꾸고 있어요' : '기록을 열고 있어요', start ? transcribe : refresh)
   focusPanel()
 }
@@ -312,6 +343,7 @@ function remove() {
       clear()
       syncFilterInputs()
       screen.value = 'history'
+      syncAddress(true)
       await list()
     }
     focusPanel()
@@ -433,13 +465,17 @@ async function downloadAudio() {
           <span>{{ dateLabel(item.savedAtUtc, true) }}
             <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
           </span>
-          <span>{{ verdicts[item.finalVerdict] || states[item.status] }}　›</span>
+          <span>{{ jobs.get(item.id) || verdicts[item.finalVerdict] || states[item.status] }}　›</span>
         </button>
         <button v-if="before" class="secondary wide" :disabled="!!waiting" @click="perform('기록을 불러오고 있어요', list)">더 보기</button>
       </template>
       <template v-else-if="screen === 'detail' && detail">
         <template v-if="!waiting">
-          <template v-if="supplementDraft">
+          <template v-if="job">
+            <h1 role="status">{{ job }}</h1>
+            <p>이미 접수됐어요. 내 기록에서 다시 열어도 진행 상태를 확인할 수 있어요.</p>
+          </template>
+          <template v-else-if="supplementDraft">
             <span class="marker">02 &nbsp; 대본·상황 보완</span>
             <h1>빠진 맥락을 보완해 주세요</h1>
             <div v-if="detail.missing" class="comfort">
@@ -491,8 +527,10 @@ async function downloadAudio() {
             <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
           </div>
         </template>
+        <div v-if="draft" @input.capture="touched = true" @click.capture="touched = true" @change.capture="touched = true">
         <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
           :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
+        </div>
         <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
           mode="supplement" :busy="!!waiting" @confirm="submitSupplement" @cancel="supplementing = false; focusPanel()" />
         <div v-if="removal" class="prompt" role="group" aria-label="삭제 확인">
