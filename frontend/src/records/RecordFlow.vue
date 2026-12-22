@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { recordApi, states, verdicts, message, validId } from './api.js'
+import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
 import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
@@ -22,6 +22,16 @@ const error = ref('')
 const reloadSuggested = ref(false)
 const entries = ref([])
 const before = ref(null)
+const emptyFilters = () => ({ fromDate: '', untilDate: '', status: '', verdict: '' })
+const filterFrom = ref('')
+const filterUntil = ref('')
+const filterStatus = ref('')
+const filterVerdict = ref('')
+const appliedFilters = ref(emptyFilters())
+const filterStatuses = ['STORED', 'TRANSCRIBING', 'PENDING_REVIEW', 'PROCESSING', 'COMPLETED', 'NEEDS_INFO', 'FAILED']
+const hasActiveFilter = computed(() => Object.values(appliedFilters.value).some(Boolean))
+const hasFilterInput = computed(() => !!(filterFrom.value || filterUntil.value || filterStatus.value || filterVerdict.value))
+const filterRangeInvalid = computed(() => !!(filterFrom.value && filterUntil.value && filterFrom.value > filterUntil.value))
 const detail = ref(null)
 const draft = ref(null)
 const supplementing = ref(false)
@@ -93,8 +103,58 @@ async function perform(label, work) {
   }
 }
 
+function clearFilters() {
+  filterFrom.value = ''
+  filterUntil.value = ''
+  filterStatus.value = ''
+  filterVerdict.value = ''
+  appliedFilters.value = emptyFilters()
+}
+
+function onStatusFilterChange() {
+  if (filterStatus.value && filterStatus.value !== 'COMPLETED') {
+    filterVerdict.value = ''
+  }
+}
+
+function onVerdictFilterChange() {
+  if (filterVerdict.value && filterStatus.value && filterStatus.value !== 'COMPLETED') {
+    filterStatus.value = 'COMPLETED'
+  }
+}
+
+function applyFilters() {
+  if (waiting.value || filterRangeInvalid.value) return
+  appliedFilters.value = {
+    fromDate: filterFrom.value,
+    untilDate: filterUntil.value,
+    status: filterStatus.value,
+    verdict: filterVerdict.value,
+  }
+  entries.value = []
+  before.value = null
+  perform('기록을 불러오고 있어요', list)
+}
+
+function resetFilters() {
+  if (waiting.value) return
+  clearFilters()
+  entries.value = []
+  before.value = null
+  perform('기록을 불러오고 있어요', list)
+}
+
+function reloadHistory() {
+  if (waiting.value) return
+  entries.value = []
+  before.value = null
+  perform('기록을 불러오고 있어요', list)
+}
+
 async function list() {
-  const data = await api(before.value ? '?before=' + before.value : '')
+  const query = historyQuery({ ...appliedFilters.value, before: before.value })
+  if (query === null) throw Object.assign(new Error('Invalid filter'), { code: 'INVALID_FILTER' })
+  const data = await api(query)
   if (!Array.isArray(data.items) || data.items.some(item => !validId(item.id))) throw new Error('List')
   entries.value.push(...data.items)
   before.value = data.nextBefore
@@ -105,7 +165,9 @@ function navigate(tab) {
   if ((draft.value || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
   qa?.reset()
+  const fromDetail = screen.value === 'detail'
   clear()
+  if (tab !== 'history' || !fromDetail) clearFilters()
   screen.value = tab
   if (tab === 'history') perform('기록을 불러오고 있어요', list)
   focusPanel()
@@ -232,7 +294,38 @@ async function listen(startMs) {
       <template v-else-if="screen === 'history'">
         <span class="marker">내 기록</span>
         <h1>저장한 대화</h1>
-        <p v-if="!waiting && !error && !entries.length">저장한 대화가 없어요. 전송에 동의한 녹음만 이곳에 남아요.</p>
+        <form class="history-filters" aria-label="기록 필터" @submit.prevent="applyFilters">
+          <div class="filter-grid">
+            <label>시작일
+              <input type="date" v-model="filterFrom" aria-label="시작일" :disabled="!!waiting" />
+            </label>
+            <label>종료일
+              <input type="date" v-model="filterUntil" aria-label="종료일" :disabled="!!waiting" />
+            </label>
+            <label>상태
+              <select v-model="filterStatus" aria-label="상태 필터" :disabled="!!waiting" @change="onStatusFilterChange">
+                <option value="">전체 상태</option>
+                <option v-for="code in filterStatuses" :key="code" :value="code">{{ states[code] }}</option>
+              </select>
+            </label>
+            <label>최종 판정
+              <select v-model="filterVerdict" aria-label="최종 판정 필터"
+                :disabled="!!waiting || (!!filterStatus && filterStatus !== 'COMPLETED')" @change="onVerdictFilterChange">
+                <option value="">전체 판정</option>
+                <option v-for="(label, code) in verdicts" :key="code" :value="code">{{ label }}</option>
+              </select>
+            </label>
+          </div>
+          <p v-if="filterRangeInvalid" class="rec-alert" role="alert">종료일은 시작일과 같거나 이후여야 해요.</p>
+          <div class="filter-actions">
+            <button type="submit" class="secondary" :disabled="!!waiting || filterRangeInvalid">필터 적용</button>
+            <button v-if="hasFilterInput || hasActiveFilter" type="button" class="text-action"
+              :disabled="!!waiting" @click="resetFilters">필터 초기화</button>
+          </div>
+        </form>
+        <p v-if="!waiting && !error && !entries.length">
+          {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 기간이나 상태 필터를 바꿔 보세요.' : '저장한 대화가 없어요. 전송에 동의한 녹음만 이곳에 남아요.' }}
+        </p>
         <button class="entry" v-for="item in entries" :key="item.id" :disabled="!!waiting" @click="open(item.id)">
           <span>{{ dates.format(new Date(item.savedAtUtc + 'Z')) }}
             <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
@@ -303,7 +396,7 @@ async function listen(startMs) {
         <button v-if="id && !draft && (!supplementing || reloadSuggested)" class="text-action" @click="open(id)">
           {{ reloadSuggested ? '최신 기록 다시 열기' : '기록 다시 열기' }}
         </button>
-        <button v-if="screen === 'history'" class="text-action" @click="navigate('history')">다시 확인</button>
+        <button v-if="screen === 'history'" class="text-action" @click="reloadHistory">다시 확인</button>
       </div>
     </div>
     <MeasurementPanel v-if="qa" :runs="runs" :current="measured" @compare="qa.compare" />

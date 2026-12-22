@@ -274,6 +274,12 @@ class RecordingMySqlTest {
                 .contentType("application/json").content(REVIEW.replace("[가림]","후속 수정")))
                 .andExpect(status().isConflict());
         mvc.perform(get(BASE).session(owner)).andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get(BASE).param("status", "PENDING_REVIEW").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get(BASE).param("status", "COMPLETED").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get(BASE).param("status", "PENDING_REVIEW").param("verdict", "NEITHER").session(owner))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_FILTER"));
         when(judgments.evaluate(any())).thenAnswer(call -> {
             JudgmentClient.Conversation input = call.getArgument(0);
             assertThat(input.turns().get(0).text()).isEqualTo("[가림]으로 접수했어요.");

@@ -47,14 +47,21 @@ public class HistorySearchService {
 
     @Transactional(readOnly = true)
     public Recent recent(AuthenticatedOwner owner, Long before) {
-        var filters = new Filters(null, null, null, null);
+        return recent(owner, new Filters(null, null, null, null), before);
+    }
+
+    @Transactional(readOnly = true)
+    public Recent recent(AuthenticatedOwner owner, Filters filters, Long before) {
+        Filters effective = filters == null ? new Filters(null, null, null, null) : filters;
         Cursor after = null;
         if (before != null) {
             LocalDateTime time = mapper.findBoundary(owner.memberId(), before);
-            if (time == null) throw new RecordFailure(400, "INVALID_CURSOR");
-            after = new Cursor(owner.memberId(), filters, time, before);
+            if (time == null) {
+                throw new RecordFailure(400, "INVALID_CURSOR");
+            }
+            after = new Cursor(owner.memberId(), effective, time, before);
         }
-        Page page = search(owner, filters, after, 20);
+        Page page = search(owner, effective, after, 20);
         return new Recent(page.items(), page.nextCursor == null ? null : page.nextCursor.id);
     }
 

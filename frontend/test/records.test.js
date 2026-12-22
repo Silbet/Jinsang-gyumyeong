@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { message, recordApi, uploadRecording } from '../src/records/api.js'
+import { historyQuery, message, recordApi, uploadRecording } from '../src/records/api.js'
 import {
   acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
 } from '../src/records/capture.js'
@@ -209,4 +209,32 @@ test('301개 교차 발언도 검토하며 발언 수와 글자 수 한도를 �
   assert.match(lengthWarning('', [...turns, turns[0]]), /1,200/)
   assert.match(lengthWarning('', turns.map(t => ({ ...t, redactedText: '가'.repeat(30) }))), /30,000/)
   assert.match(lengthWarning('가'.repeat(2001), turns), /2,000/)
+})
+
+test('내 기록 필터 쿼리를 UTC 이상/미만 경계와 상태·판정 조합 규칙에 맞게 생성한다', () => {
+  assert.equal(historyQuery(), '')
+  assert.equal(historyQuery({ before: 42 }), '?before=42')
+  assert.equal(historyQuery({ before: 0 }), null)
+
+  const q = historyQuery({
+    fromDate: '2026-12-20',
+    untilDate: '2026-12-21',
+    status: 'COMPLETED',
+    verdict: 'CUSTOMER',
+    before: 15,
+  })
+  const params = new URLSearchParams(q.slice(1))
+  assert.equal(params.get('before'), '15')
+  assert.equal(params.get('status'), 'COMPLETED')
+  assert.equal(params.get('verdict'), 'CUSTOMER')
+  assert.equal(params.get('from'), new Date(2026, 11, 20, 0, 0, 0, 0).toISOString())
+  assert.equal(params.get('until'), new Date(2026, 11, 22, 0, 0, 0, 0).toISOString())
+
+  assert.equal(historyQuery({ fromDate: '2026-12-22', untilDate: '2026-12-21' }), null)
+  assert.equal(historyQuery({ fromDate: '2026-02-31' }), null)
+  assert.equal(historyQuery({ status: 'FAILED', verdict: 'CUSTOMER' }), null)
+  assert.equal(historyQuery({ status: 'UNKNOWN' }), null)
+  assert.equal(historyQuery({ verdict: 'UNKNOWN' }), null)
+  assert.equal(historyQuery({ verdict: 'NEITHER' }), '?verdict=NEITHER')
+  assert.equal(message({ code: 'INVALID_FILTER' }), '조회 조건을 확인해 주세요. 종료일은 시작일 이후여야 해요.')
 })

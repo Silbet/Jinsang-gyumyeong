@@ -1,0 +1,185 @@
+package com.jinsang.recording;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jinsang.testing.IsolatedTestDatabase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class HistoryFilterH2Test {
+    private static final String BASE = "/api/v1/records";
+    private static final String SECRET = "history-filter-fixture-99!";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private MockHttpSession owner;
+    private MockHttpSession other;
+
+    @DynamicPropertySource
+    static void isolatedDatabase(DynamicPropertyRegistry registry) {
+        IsolatedTestDatabase.pin(registry, "jdbc:h2:mem:jinsang_history_filter;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
+                "sa", "", "public", "classpath:db/migration", "none");
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        jdbc.execute("CREATE TABLE IF NOT EXISTS app_user (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+                + "email VARCHAR(254) UNIQUE, password_hash VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL)");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_session (id BIGINT PRIMARY KEY, owner_id BIGINT, "
+                + "status VARCHAR(24), current_version INT, recorded_at DATETIME(3), saved_at DATETIME(3), "
+                + "job_token CHAR(36), job_deadline DATETIME(3))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS audio_asset (id BIGINT UNIQUE, session_id BIGINT PRIMARY KEY, "
+                + "status VARCHAR(16), storage_key VARCHAR(255))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS recorded_audio_blob (audio_asset_id BIGINT PRIMARY KEY, "
+                + "stt_consent_at DATETIME(3))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_result (id BIGINT PRIMARY KEY, final_session_id BIGINT UNIQUE, "
+                + "verdict VARCHAR(8))");
+        for (String table : new String[] {
+                "analysis_result", "recorded_audio_blob", "audio_asset", "analysis_session", "app_user"
+        }) {
+            jdbc.update("DELETE FROM " + table);
+        }
+
+        owner = login("filter-owner@example.invalid");
+        other = login("filter-other@example.invalid");
+        long ownerId = jdbc.queryForObject("SELECT id FROM app_user WHERE email = ?", Long.class,
+                "filter-owner@example.invalid");
+        long otherId = jdbc.queryForObject("SELECT id FROM app_user WHERE email = ?", Long.class,
+                "filter-other@example.invalid");
+
+        jdbc.update("""
+                INSERT INTO analysis_session (id, owner_id, status, current_version, recorded_at, saved_at) VALUES
+                  (10, ?, 'COMPLETED', 1, '2026-12-10 01:00:00', '2026-12-10 01:05:00'),
+                  (11, ?, 'COMPLETED', 1, '2026-12-15 01:00:00', '2026-12-15 01:05:00'),
+                  (12, ?, 'NEEDS_INFO', 1, '2026-12-16 01:00:00', '2026-12-16 01:05:00'),
+                  (13, ?, 'LIMIT_REACHED', 3, '2026-12-17 01:00:00', '2026-12-17 01:05:00'),
+                  (14, ?, 'FAILED', 0, '2026-12-18 01:00:00', '2026-12-18 01:05:00'),
+                  (15, ?, 'COMPLETED', 1, '2026-12-19 01:00:00', '2026-12-19 01:05:00'),
+                  (20, ?, 'COMPLETED', 1, '2026-12-15 01:00:00', '2026-12-15 01:05:00')
+                """, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId, otherId);
+        jdbc.update("""
+                INSERT INTO analysis_result (id, final_session_id, verdict) VALUES
+                  (100, 10, 'NEITHER'),
+                  (101, 11, 'CUSTOMER'),
+                  (102, 15, 'CUSTOMER'),
+                  (103, 20, 'CUSTOMER')
+                """);
+    }
+
+    @Test
+    void filtersOwnedRecordsByDateStatusVerdictAndCursor() throws Exception {
+        mvc.perform(get(BASE).param("status", "NEEDS_INFO").session(owner))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(13))
+                .andExpect(jsonPath("$.items[0].status").value("NEEDS_INFO"))
+                .andExpect(jsonPath("$.items[1].id").value(12));
+
+        mvc.perform(get(BASE).param("verdict", "CUSTOMER").session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(15))
+                .andExpect(jsonPath("$.items[1].id").value(11));
+
+        mvc.perform(get(BASE)
+                        .param("from", "2026-12-15T00:00:00.000Z")
+                        .param("until", "2026-12-19T00:00:00.000Z")
+                        .param("status", "COMPLETED")
+                        .param("verdict", "CUSTOMER")
+                        .session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(11));
+
+        mvc.perform(get(BASE)
+                        .param("verdict", "CUSTOMER")
+                        .param("before", "15")
+                        .session(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(11));
+
+        mvc.perform(get(BASE).param("verdict", "CUSTOMER").session(other))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(20));
+    }
+
+    @Test
+    void checksAuthenticationFirstAndRejectsInvalidFilters() throws Exception {
+        mvc.perform(get(BASE).param("status", "BAD"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+
+        mvc.perform(get(BASE).param("status", "BAD").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("verdict", "UNKNOWN").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("status", "FAILED").param("verdict", "CUSTOMER").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE)
+                        .param("from", "2026-12-19T00:00:00.000Z")
+                        .param("until", "2026-12-19T00:00:00.000Z")
+                        .session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("from", "2026-12-19T00:00:00+09:00").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("from", "2026-12-19T00:00:00.000001Z").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("status", "COMPLETED").param("status", "FAILED").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("status", "").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+
+        mvc.perform(get(BASE).param("before", "20").session(owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
+    }
+
+    private MockHttpSession login(String email) throws Exception {
+        String body = "{\"email\":\"" + email + "\",\"password\":\"" + SECRET + "\"}";
+        mvc.perform(post("/api/v1/members").header("X-Jinsang-Request", "1")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+        return (MockHttpSession) mvc.perform(post("/api/v1/sessions").header("X-Jinsang-Request", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andReturn().getRequest().getSession(false);
+    }
+}
