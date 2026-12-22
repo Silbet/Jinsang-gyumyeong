@@ -27,7 +27,7 @@ function originLabel(origin) {
     <p class="comfort">{{ detail.result.empathy }}</p>
     <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
     <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
-      <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || '일반적인 대화' }}</strong>
+      <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</strong>
       <blockquote v-for="id in finding.evidenceIds" :key="id">
         {{ quote(id)?.redactedText }}
         <small v-if="originLabel(quote(id)?.origin)">{{ originLabel(quote(id)?.origin) }}</small>
