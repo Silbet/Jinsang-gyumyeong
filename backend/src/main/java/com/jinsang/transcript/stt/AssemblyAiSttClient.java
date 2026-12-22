@@ -11,25 +11,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 public class AssemblyAiSttClient implements SttClient {
-    private static final Logger log = LoggerFactory.getLogger(AssemblyAiSttClient.class);
-
+    private final ExternalCleanup cleanup;
     private final RestClient restClient;
     private final AssemblyAiProperties properties;
     private final Sleeper sleeper;
 
-    public AssemblyAiSttClient(RestClient restClient, AssemblyAiProperties properties) {
-        this(restClient, properties, Thread::sleep);
-    }
-
-    AssemblyAiSttClient(RestClient restClient, AssemblyAiProperties properties, Sleeper sleeper) {
+    AssemblyAiSttClient(RestClient restClient, AssemblyAiProperties properties, Sleeper sleeper, ExternalCleanup cleanup) {
+        this.cleanup = Objects.requireNonNull(cleanup);
         this.restClient = Objects.requireNonNull(restClient, "restClient");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
@@ -44,9 +38,12 @@ public class AssemblyAiSttClient implements SttClient {
             throw new SttException(ErrorCode.STT_INVALID_AUDIO, "Audio payload must not be empty");
         }
 
+        String job = cleanup.begin();
         String uploadUrl = uploadAudio(audioBytes);
+        cleanup.uploaded(job, uploadUrl);
         String transcriptId = createTranscript(uploadUrl);
         try {
+            cleanup.identified(job, transcriptId);
             TranscriptResponse completed = pollUntilCompleted(transcriptId);
             List<SttUtterance> utterances = parseUtterances(completed);
             if (utterances.isEmpty()) {
@@ -61,26 +58,7 @@ public class AssemblyAiSttClient implements SttClient {
 
     @Override
     public void deleteExternalTranscript(String externalTranscriptId) {
-        if (!properties.isConfigured() || externalTranscriptId == null || externalTranscriptId.isBlank()) {
-            return;
-        }
-        int totalAttempts = 1 + properties.getDeleteRetryCount();
-        Exception lastFailure = null;
-        for (int attempt = 1; attempt <= totalAttempts; attempt++) {
-            try {
-                restClient.delete()
-                        .uri(properties.getBaseUrl() + "/v2/transcript/{id}", externalTranscriptId)
-                        .header(HttpHeaders.AUTHORIZATION, properties.getApiKey())
-                        .retrieve()
-                        .toBodilessEntity();
-                return;
-            } catch (RestClientException ex) {
-                lastFailure = ex;
-            }
-        }
-        log.warn("Failed to delete external AssemblyAI transcript id={} after {} attempts: {}",
-                externalTranscriptId, totalAttempts,
-                lastFailure == null ? "unknown" : lastFailure.getClass().getSimpleName());
+        cleanup.deleteNow(externalTranscriptId);
     }
 
     private String uploadAudio(byte[] audioBytes) {
@@ -119,7 +97,7 @@ public class AssemblyAiSttClient implements SttClient {
                     .body(body)
                     .retrieve()
                     .body(TranscriptResponse.class);
-            if (response == null || response.id() == null || response.id().isBlank()) {
+            if (response == null || !ExternalCleanup.validId(response.id())) {
                 throw new SttException(ErrorCode.STT_UPSTREAM_FAILED, "AssemblyAI transcript creation returned empty id");
             }
             return response.id();
