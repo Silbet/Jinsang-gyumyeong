@@ -8,11 +8,13 @@ Email signup, sign-in, sign-out, session restoration and password change work wi
 
 For each enabled provider, set JG_OAUTH_<PROVIDER>_ENABLED=true, JG_OAUTH_<PROVIDER>_CLIENT_ID and JG_OAUTH_<PROVIDER>_CLIENT_SECRET, replacing <PROVIDER> with GOOGLE, KAKAO or NAVER. Set JG_OAUTH_ORIGIN=http://127.0.0.1:5173 (adjust the port consistently). This local implementation requires the exact IPv4 loopback origin. Register the matching callback /api/login/oauth2/code/google, /api/login/oauth2/code/kakao or /api/login/oauth2/code/naver at that origin. For Kakao use the REST API key as client ID and enable OpenID Connect. For Naver use PC web. Use development OAuth clients and approved test accounts; never add credentials to Git, logs, frontend variables or screenshots.
 
-For a new social-only user, the first successful OAuth sign-in creates the member; later sign-ins with the same provider account reuse it. To retain an existing email/password account, log in with email and use explicit account linking instead. Accounts are never merged by email. A social-only account uses its original provider and does not have local email/password recovery.
+Google requests only the openid scope. For a new social-only user, the first successful OAuth sign-in creates the member; later sign-ins with the same provider account reuse it. To retain an existing email/password account, log in with email and use explicit account linking instead. Accounts are never merged by email. A social-only account uses its original provider and does not have local email/password recovery.
 
 ## Optional password reset delivery
 
 Set JG_AUTH_RESET_MAIL_ENABLED=true plus JG_AUTH_RESET_BASE_URL and JG_AUTH_RESET_MAIL_HOST, JG_AUTH_RESET_MAIL_PORT, JG_AUTH_RESET_MAIL_FROM and JG_AUTH_RESET_MAIL_SECURITY. For authenticated SMTP use starttls or tls and also set JG_AUTH_RESET_MAIL_USERNAME and JG_AUTH_RESET_MAIL_PASSWORD. The local (plaintext test) mode accepts loopback IPs only. Use a test mailbox you control; keep real values out of version control. Do not interpret acceptance by the reset endpoint as delivery. Check the mailbox itself and confirm the delivered link expires, works only once and revokes prior sessions.
+
+The shared application.yml binds JG_AUTH_RESET_* for all profiles. Only the local profile imports ../.env. Two workers process a queue of up to 32 waiting requests. Concurrent requests for the same normalized email share a job. A single remote address can have four jobs outstanding. Check proxy and shared network behavior before deployment. Shutdown waits up to 30 seconds for accepted work.
 
 ## Database and review
 

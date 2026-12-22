@@ -103,7 +103,9 @@ public class HistorySearchService {
     public enum Verdict { NEITHER, EMPLOYEE, CUSTOMER, BOTH }
 
     // UTC DATETIME(3). 제목, 원문, 가림 대본, 파일 경로, 오류 코드 등은 내보내지 않는다.
-    public record Item(long id, LocalDateTime savedAtUtc, Status status, Verdict finalVerdict, boolean hasAudio) {}
+    public record Item(long id,
+                       @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+                       LocalDateTime savedAtUtc, Status status, Verdict finalVerdict, boolean hasAudio) {}
 
     public record Page(List<Item> items, Cursor nextCursor) {
         public Page {

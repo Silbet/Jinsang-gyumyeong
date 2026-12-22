@@ -26,7 +26,7 @@ class LocalDatabaseSafetyTest {
             try (var dataSource = config.dataSource(settings)) {
                 assertThat(dataSource.getJdbcUrl()).isEqualTo("jdbc:mysql://127.0.0.1:3307/jinsang_dev"
                         + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
-                        + "&connectTimeout=3000&socketTimeout=5000");
+                        + "&connectTimeout=3000&socketTimeout=45000&rewriteBatchedStatements=true");
                 assertThat(dataSource.getUsername()).isEqualTo("jinsang_app");
                 assertThat(dataSource.getCatalog()).isNull();
                 assertThat(dataSource.getSchema()).isNull();

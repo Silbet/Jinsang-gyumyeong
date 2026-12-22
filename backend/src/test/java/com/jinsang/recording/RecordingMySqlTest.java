@@ -68,7 +68,7 @@ class RecordingMySqlTest {
                 || password == null || password.isBlank()) throw new IllegalStateException("Isolated DB required");
         IsolatedTestDatabase.pin(registry, "jdbc:mysql://127.0.0.1:" + port
                 + "/jinsang_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
-                + "&connectTimeout=3000&socketTimeout=5000", user, password, "jinsang_it",
+                + "&connectTimeout=3000&socketTimeout=45000&rewriteBatchedStatements=true", user, password, "jinsang_it",
                 "classpath:db/migration,classpath:db/mysql", "validate");
     }
 
@@ -324,7 +324,8 @@ class RecordingMySqlTest {
     void supplementsDeferredRecordUpToTwiceRetriesFailureWithoutConsumingAttemptAndStopsAtLimitReached()
             throws Exception {
         var owner = login();
-        String body = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+        String uploadKey = UUID.randomUUID().toString();
+        String body = mvc.perform(upload(uploadKey, "true", AUDIO).session(owner))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         long id = json.readTree(body).get("recordId").asLong();
         String path = BASE + "/" + id;
@@ -413,6 +414,9 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
                 .andExpect(jsonPath("$.supplementRemaining").value(0))
                 .andExpect(jsonPath("$.result").isEmpty());
+
+        mvc.perform(upload(uploadKey, "true", AUDIO).session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
 
         // 3차 보완 차단 & 원본 보존 확인 후 정리
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
@@ -595,5 +599,83 @@ class RecordingMySqlTest {
 
     private static String analysisBody(int versionNo) {
         return "{\"versionNo\":" + versionNo + "}";
+    }
+
+    @Test
+    void defersWithoutProviderWhenOnlyManualSpeechRemainsForOneSpeaker() throws Exception {
+        var owner = login();
+        var receipt = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "가상 문의", 0, 900, null),
+                new SttUtterance(Speaker.B, "가상 안내", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW.replace("STT", "MANUAL"))).andExpect(status().isOk());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                            .contentType("application/json").content(analysisBody(1)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        }
+        org.mockito.Mockito.verifyNoInteractions(judgments);
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.missing.reason").isNotEmpty());
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void streamsAcrossChunkBoundariesAndPreservesRangeOffsets() throws Exception {
+        var owner = login();
+        byte[] large = java.util.Arrays.copyOf(AUDIO, 25 * 1024 * 1024);
+        for (int i = AUDIO.length; i < large.length; i++) large[i] = (byte) (i % 251);
+        var receipt = mvc.perform(upload(UUID.randomUUID().toString(), "true", large).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
+                .andExpect(content().bytes(large));
+        mvc.perform(get(path + "/audio").session(owner).header("Range", "bytes=39-1048700"))
+                .andExpect(status().isPartialContent())
+                .andExpect(content().bytes(java.util.Arrays.copyOfRange(large, 39, 1048701)));
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void recoversExpiredUploadAndStoresAllReviewedRowsInOrder() throws Exception {
+        var owner = login();
+        var key = UUID.randomUUID().toString();
+        var receipt = mvc.perform(upload(key, "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long id = json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        jdbc.update("""
+                UPDATE analysis_session SET status='TRANSCRIBING',job_token=UUID(),
+                  job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=?
+                """, id);
+        mvc.perform(upload(key, "true", AUDIO).session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        var body = json.readTree(REVIEW);
+        var lines = (com.fasterxml.jackson.databind.node.ArrayNode) body.get("turns");
+        for (int i = 2; i < 1200; i++) {
+            lines.addObject().put("speaker", "A").put("redactedText", "발언 " + i)
+                    .put("origin", "MANUAL").put("maskMode", "NONE");
+        }
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(json.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.utterances.length()").value(1200))
+                .andExpect(jsonPath("$.utterances[1199].redactedText").value("발언 1199"))
+                .andExpect(jsonPath("$.utterances[1199].id").isNumber());
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void distinguishesCaseInExternalIds() {
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                AND table_name='external_cleanup' AND collation_name='ascii_bin'
+                """, Integer.class)).isEqualTo(5);
     }
 }

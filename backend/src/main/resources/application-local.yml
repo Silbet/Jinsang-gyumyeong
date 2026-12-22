@@ -3,17 +3,6 @@ spring:
     import: optional:file:../.env[.properties]
 
 jg:
-  auth:
-    reset:
-      base-url: "${JG_AUTH_RESET_BASE_URL:}"
-      mail:
-        enabled: "${JG_AUTH_RESET_MAIL_ENABLED:false}"
-        host: "${JG_AUTH_RESET_MAIL_HOST:}"
-        port: "${JG_AUTH_RESET_MAIL_PORT:0}"
-        from: "${JG_AUTH_RESET_MAIL_FROM:}"
-        security: "${JG_AUTH_RESET_MAIL_SECURITY:}"
-        username: "${JG_AUTH_RESET_MAIL_USERNAME:}"
-        password: "${JG_AUTH_RESET_MAIL_PASSWORD:}"
   stt:
     assemblyai:
       api-key: "${JG_STT_ASSEMBLYAI_API_KEY:}"

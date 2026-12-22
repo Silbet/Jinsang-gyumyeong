@@ -10,7 +10,14 @@ public class OriginalAudioStorage {
     private final JdbcTemplate jdbc;
 
     public OriginalAudioStorage(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+        this.jdbc = audioQueries(jdbc);
+    }
+
+    // 같은 DataSource와 트랜잭션에 참여하고 일반 쿼리의 제한은 유지한다.
+    public static JdbcTemplate audioQueries(JdbcTemplate shared) {
+        var audio = new JdbcTemplate(java.util.Objects.requireNonNull(shared.getDataSource()));
+        audio.setQueryTimeout(30);
+        return audio;
     }
 
     private static final String AVAILABLE = """

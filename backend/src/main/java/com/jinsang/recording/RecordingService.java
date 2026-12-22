@@ -15,10 +15,12 @@ class RecordingService {
     record Receipt(long recordId, String status, boolean created) {}
     private record Existing(long id, String fingerprint, String status) {}
     private final JdbcTemplate jdbc;
+    private final JdbcTemplate audio;
     private final RecordJobLease leases;
 
     RecordingService(JdbcTemplate jdbc, RecordJobLease leases) {
         this.jdbc = jdbc;
+        this.audio = OriginalAudioStorage.audioQueries(jdbc);
         this.leases = leases;
     }
 
@@ -41,7 +43,10 @@ class RecordingService {
                     || Set.of("DELETING", "RECEIVING").contains(same.status())) {
                 throw new RecordFailure(409, "UPLOAD_CONFLICT");
             }
-            return new Receipt(same.id(), same.status(), false);
+            leases.recover(owner, same.id());
+            String state = jdbc.queryForObject("SELECT status FROM analysis_session WHERE id=? AND owner_id=? FOR UPDATE",
+                    String.class, same.id(), owner);
+            return new Receipt(same.id(), "LIMIT_REACHED".equals(state) ? "NEEDS_INFO" : state, false);
         }
         var now = LocalDateTime.now(ZoneOffset.UTC);
         long record = insert("""
@@ -53,7 +58,7 @@ class RecordingService {
                 INSERT INTO audio_asset (session_id, storage_key, mime_type, size_bytes, status)
                 VALUES (?, ?, ?, ?, 'ACTIVE')
                 """, record, "database/audio/" + record, upload.mime(), upload.bytes().length);
-        jdbc.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
+        audio.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
                 asset, upload.bytes(), now);
         return new Receipt(record, "STORED", true);
     }
@@ -85,7 +90,7 @@ class RecordingService {
                     """, Long.class, id).isEmpty()) {
                 throw new RecordFailure(409, "REVIEW_REQUIRED");
             }
-            if (jdbc.update("DELETE FROM audio_asset WHERE session_id=?", id) == 0) {
+            if (audio.update("DELETE FROM audio_asset WHERE session_id=?", id) == 0) {
                 throw new RecordFailure(404, "AUDIO_NOT_FOUND");
             }
             return;
@@ -101,7 +106,7 @@ class RecordingService {
         jdbc.update("DELETE FROM analysis_result WHERE session_id=?", id);
         jdbc.update("DELETE FROM utterance WHERE revision_id IN (SELECT id FROM transcript_revision WHERE session_id=?)", id);
         jdbc.update("DELETE FROM transcript_revision WHERE session_id=?", id);
-        jdbc.update("DELETE FROM audio_asset WHERE session_id=?", id);
+        audio.update("DELETE FROM audio_asset WHERE session_id=?", id);
         jdbc.update("DELETE FROM analysis_session WHERE id=? AND owner_id=?", id, owner);
     }
 
