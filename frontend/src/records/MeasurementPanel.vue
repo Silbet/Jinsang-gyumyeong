@@ -1,13 +1,24 @@
 <script setup>
+import { referenceScore } from './reference.js'
 import { computed } from 'vue'
 import { statistics } from './measurement.js'
 import { verdicts } from './api.js'
-const props = defineProps({ runs: Array, current: Object })
+const props = defineProps({ runs: Array, current: Object, draft: Object })
 const emit = defineEmits(['compare'])
 const report = computed(() => JSON.stringify({
   dateUtc: new Date().toISOString(), https: true, deviceAndProviders: 'unverified',
   runs: props.runs, statistics: statistics(props.runs),
 }, null, 2))
+async function check(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  const run = props.current
+  const turns = props.draft?.utterances
+  if (!run || !file) return
+  try {
+    run.reference = file.size <= 65536 && referenceScore(await file.text(), turns) || false
+  } catch { run.reference = false }
+}
 function save() {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([report.value], { type: 'application/json' }))
@@ -31,6 +42,13 @@ function compare(event) {
       <label v-if="current.downloadClicked">다운로드한 파일 대조
         <input type="file" @change="compare">
       </label>
+      <label v-if="draft?.utterances">합성 정답 대본 대조 (수정 전 전사 기준)
+        <input type="file" accept=".txt" @change="check">
+      </label>
+      <p v-if="current.reference">문자 오류율 {{ current.reference.cerPercent }}% ·
+        시각 대조 {{ current.reference.aligned }}/{{ current.reference.total }}개 ·
+        직원을 A로 지정하면 {{ current.reference.employeeA }}개, B로 지정하면 {{ current.reference.employeeB }}개 일치</p>
+      <p v-if="current.reference === false">정답 대본의 시간과 화자 형식을 확인해 주세요.</p>
       <label>예상 판정
         <select v-model="current.expected">
           <option value="">미지정</option>
