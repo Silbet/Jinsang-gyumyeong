@@ -83,9 +83,9 @@ class RecordChat {
         long id = RecordFailure.parseRecordId(recordId);
         if (!q.confirmed || q.turnKey == null || q.text == null || q.text.isBlank() || q.text.length() > 500)
             throw new RecordFailure(400, "INVALID_QUESTION");
+        Snapshot s = result(member, id, false);
         if (!active.add(id)) throw new RecordFailure(409, "CHAT_BUSY");
         try {
-            Snapshot s = result(member, id, false);
             var prior = history(s.id);
             String token = q.turnKey.toString();
             for (Message m : prior) {
@@ -117,7 +117,7 @@ class RecordChat {
         }
     }
 
-    private String answer(Object context) {
+    String answer(Object context) {
         try {
             URI uri = URI.create(endpoint);
             if (!"https".equals(uri.getScheme()) || key.isBlank() || model.isBlank()) throw new IllegalStateException();
