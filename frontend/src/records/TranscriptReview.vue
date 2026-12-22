@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import {
-  canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext, redact,
+  canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
+  maskSelection, undoMask, separateSpeech, overlapsPrevious,
   reviewBody, splitAt, supplementBody, unchanged,
 } from './review.js'
 import { clock } from './capture.js'
@@ -9,9 +10,10 @@ import { clock } from './capture.js'
 const props = defineProps({
   transcript: { type: Object, required: true },
   busy: Boolean,
+  hasAudio: Boolean,
   mode: { type: String, default: 'initial' },
 })
-const emit = defineEmits(['confirm', 'discard', 'cancel'])
+const emit = defineEmits(['confirm', 'discard', 'cancel', 'listen'])
 const isSupplement = computed(() => props.mode === 'supplement')
 const turns = ref(draftTurns(props.transcript.utterances))
 const employee = ref(props.transcript.employeeSpeaker || '')
@@ -30,6 +32,8 @@ watch(body, () => {
   checked.value = false
   requestKey.value = crypto.randomUUID()
 })
+const history = ref(new Map())
+const active = ref(null)
 const fields = new Map()
 
 function submitForm() {
@@ -38,34 +42,69 @@ function submitForm() {
 }
 
 function markEdited(turn) {
+  history.value.delete(turn.id)
   if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
 }
 
 function addTurn(index) {
-  if (insertManualTurn(turns.value, index, employee.value || 'A')) {
+  if (insertManualTurn(turns.value, index, (turns.value[index - 1]?.speaker === 'A' ? 'B' : 'A'))) {
     const id = turns.value[index].id
     nextTick(() => fields.get(id)?.focus())
   }
 }
 
 function removeManualTurn(index) {
-  if (turns.value[index]?.origin === 'MANUAL' && turns.value.length > 2) {
+  if (turns.value[index]?.origin === 'MANUAL' && turns.value.length > 1) {
+    history.value.delete(turns.value[index].id)
     turns.value.splice(index, 1)
+  }
+}
+
+function undoShortcut(event, turn, index) {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z'
+      && history.value.has(turn.id) && !event.isComposing) {
+    event.preventDefault()
+    edit('undo', index)
   }
 }
 
 function edit(action, index) {
   const turn = turns.value[index]
   const field = fields.get(turn.id)
+  active.value = turn.id
   tip.value = ''
-  if (action === 'mask' && !redact(turn, field?.selectionStart, field?.selectionEnd)) {
-    tip.value = '가릴 글자만 선택한 뒤 ‘선택 가리기’를 눌러 주세요.'
-    field?.focus()
-  } else if (action === 'split' && !splitAt(turns.value, index, field?.selectionStart)) {
-    tip.value = '문장을 나눌 위치에 커서를 놓고 다시 눌러 주세요.'
-    field?.focus()
-  } else if (action === 'merge' && !mergeNext(turns.value, index)) {
-    tip.value = '같은 화자·같은 출처(녹취 또는 직접 추가)의 다음 발언과 2,000자 이내로 합칠 수 있어요.'
+  const start = field?.selectionStart
+  const end = field?.selectionEnd
+  const next = turns.value[index + 1]
+  if (action === 'mask') {
+    if (!maskSelection(history.value, turn, start, end)) tip.value = '가릴 글자를 먼저 선택해 주세요.'
+    else nextTick(() => {
+      field.focus()
+      field.setSelectionRange(start + 4, start + 4)
+    })
+  } else if (action === 'undo') {
+    undoMask(history.value, turn)
+    checked.value = false
+  } else if (action === 'merge') {
+    if (!canMergeNext(turns.value, index)) {
+      tip.value = turn.speaker !== next?.speaker || !turn.speaker
+        ? '같은 사람이 말한 내용이면 두 발언의 화자를 같게 바꾼 뒤 합쳐 주세요.'
+        : '직접 추가한 발언과 녹취 발언은 출처가 달라 합칠 수 없어요.'
+    } else if (!mergeNext(turns.value, index)) {
+      tip.value = '합친 발언이 2,000자를 넘어요.'
+    } else {
+      history.value.delete(turn.id)
+      history.value.delete(next.id)
+    }
+  } else {
+    const overlap = action === 'overlap'
+    const ok = overlap ? separateSpeech(turns.value, index, start, end) : splitAt(turns.value, index, start)
+    if (ok) {
+      history.value.delete(turn.id)
+      nextTick(() => fields.get(turns.value[index + 1].id)?.focus())
+    } else {
+      tip.value = overlap ? '화자를 정하고 상대방이 말한 부분만 선택해 주세요.' : '문장 중간에 커서를 놓아 주세요.'
+    }
   }
 }
 </script>
@@ -76,6 +115,7 @@ function edit(action, index) {
       <legend>{{ isSupplement ? '빠진 맥락과 발언을 보완해 주세요' : '누가 어떤 말을 했나요?' }}</legend>
       <p v-if="isSupplement">실제 발언과 관찰한 사실만 적어 주세요. 추측은 제외하고, 이름·전화번호·주소 등 개인정보는 직접 가려 주세요. 원본 녹음은 바뀌지 않아요.</p>
       <p v-else>녹음과 다른 부분을 고치고 이름, 전화번호, 주소 등은 직접 가려 주세요. 잘못 나뉜 발언은 커서 위치에서 나눌 수 있어요.</p>
+      <p>말이 겹쳤다면 상대방의 말만 선택해 ‘다른 화자로 분리’를 누르세요. 빠진 말은 원음에서 확인한 후 추가해 주세요. 가리기는 해당 발언을 수정하거나 나누고 합치기 전까지 되돌릴 수 있어요.</p>
       <div class="roles">
         <label>직원
           <select v-model="employee" required aria-label="직원 화자">
@@ -97,24 +137,29 @@ function edit(action, index) {
           <small>{{ employee && turn.speaker ? (turn.speaker === employee ? '직원' : '고객') : '' }}
             {{ self && turn.speaker === self ? ' · 나' : '' }}
             {{ turn.origin === 'MANUAL' ? ' · 직접 추가' : '' }}</small>
+          <small v-if="overlapsPrevious(turns, i)">앞 발언과 시간이 겹쳐요 · 원음 확인</small>
           <small v-if="turn.startMs != null" class="stamp">{{ clock(turn.startMs) }}</small>
         </div>
         <textarea v-model="turn.redactedText" :aria-label="(i + 1) + '번 발언'" maxlength="2000" required
           :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
-          rows="2" @input="markEdited(turn); tip = ''" />
+          rows="2" @keydown="undoShortcut($event, turn, i)" @input="markEdited(turn); tip = ''" />
         <div class="edit-tools">
           <button type="button" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
           <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
-          <button v-if="canMergeNext(turns, i)" type="button" @click="edit('merge', i)">다음과 합치기</button>
-          <button v-if="isSupplement" type="button" :disabled="turns.length >= maxTurns"
-            :aria-label="(i + 1) + '번 앞에 발언 추가'" @click="addTurn(i)">앞에 발언 추가</button>
-          <button v-if="turn.origin === 'MANUAL' && turns.length > 2" type="button" @click="removeManualTurn(i)">추가 발언 지우기</button>
+          <button v-if="history.has(turn.id)" type="button" @click="edit('undo', i)">가리기 되돌리기</button>
+          <button v-if="hasAudio && turn.startMs != null" type="button" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
+          <button type="button" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
+          <button v-if="i + 1 < turns.length" type="button" @click="edit('merge', i)">다음과 합치기</button>
+          <button type="button" :disabled="turns.length >= maxTurns"
+            :aria-label="(i + 1) + '번 뒤에 발언 추가'" @click="addTurn(i + 1)">뒤에 발언 추가</button>
+          <button v-if="turn.origin === 'MANUAL' && turns.length > 1" type="button" @click="removeManualTurn(i)">추가 발언 지우기</button>
         </div>
+        <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
       </div>
       <div v-if="isSupplement" class="edit-tools">
-        <button type="button" :disabled="turns.length >= maxTurns" @click="addTurn(turns.length)">누락된 발언 추가</button>
+        <button type="button" :disabled="turns.length >= maxTurns" @click="addTurn(0)">맨 앞에 발언 추가</button>
       </div>
-      <p v-if="tip" role="status" class="rec-alert">{{ tip }}</p>
+
       <label>상황 설명 <span class="optional">선택</span>
         <textarea v-model="context" rows="2" maxlength="2000"
           :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'" />

@@ -8,6 +8,11 @@ import com.jinsang.analysis.Judgment.Level;
 import com.jinsang.analysis.JudgmentClient.Conversation;
 import com.jinsang.analysis.JudgmentClient.Line;
 import com.jinsang.recording.RecordFailure;
+import com.jinsang.transcript.MaskMode;
+import com.jinsang.transcript.ReviewStatus;
+import com.jinsang.transcript.Speaker;
+import com.jinsang.transcript.Utterance;
+import com.jinsang.transcript.UtteranceOrigin;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +72,43 @@ class JudgmentTest {
     void missingConfigurationDoesNotInventResults() {
         assertThatThrownBy(() -> new ChatJudgmentClient("", "", "").evaluate(input))
                 .isInstanceOf(RecordFailure.class).hasMessage("ANALYSIS_NOT_CONFIGURED");
+    }
+
+    @Test
+    void keepsOneMatchingNicknamePerRoleAndDropsBothForSafety() {
+        var a = new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안", "v2:B05");
+        var b = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L), "근거", "영향", "대안", "v2:C03");
+        var result = ready(a, a, b);
+        result.validate(input);
+        assertThat(result.displayFindings()).extracting(Finding::nicknameCode)
+                .containsExactly("v2:B05", null, "v2:C03");
+        for (String code : List.of("v2:B09", "v2:A03", "v3:B05", "N01")) {
+            assertThat(new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안",
+                    code).nicknameCode()).isNull();
+        }
+        var danger = new Finding("CUSTOMER", Level.SEVERE, "신체 위협·폭력", List.of(12L), "근거", "영향", "대안");
+        assertThat(ready(a, danger).displayFindings()).allMatch(f -> f.nicknameCode() == null);
+    }
+
+    @Test
+    void ignoresMalformedOptionalCodeAndRecognizesOnlyRealIntersections() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var f = json.readValue("""
+                {"role":"EMPLOYEE","level":"CAUTION","type":"폭언·모욕","evidenceIds":[11],
+                 "nicknameCode":{"unexpected":true},"reason":"근거","impact":"영향","alternative":"대안"}
+                """, Finding.class);
+        assertThat(f.nicknameCode()).isNull();
+        assertThat(f.reason()).isEqualTo("근거");
+        var a = turn(Speaker.A, 0, 100);
+        assertThat(AnalysisService.overlaps(a, turn(Speaker.B, 90, 120))).isTrue();
+        assertThat(AnalysisService.overlaps(a, turn(Speaker.B, 100, 120))).isFalse();
+        assertThat(AnalysisService.overlaps(a, turn(Speaker.A, 90, 120))).isFalse();
+        assertThat(AnalysisService.overlaps(a, turn(Speaker.B, null, null))).isFalse();
+    }
+
+    private Utterance turn(Speaker speaker, Integer start, Integer end) {
+        return Utterance.of(1, 1, speaker, "예시", UtteranceOrigin.CORRECTED, ReviewStatus.CONFIRMED,
+                MaskMode.NONE, start, end, null);
     }
 
     private Judgment ready(Finding... findings) {

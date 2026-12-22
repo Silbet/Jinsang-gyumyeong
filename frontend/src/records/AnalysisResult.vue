@@ -1,7 +1,12 @@
 <script setup>
+import { computed } from 'vue'
+import { nicknames } from './nicknames.js'
+import firstSheet from './art/o.webp'
+import secondSheet from './art/n.webp'
 import { levels, verdicts } from './api.js'
 const props = defineProps({ detail: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['supplement'])
+const badges = computed(() => nicknames(props.detail))
 function quote(id) {
   return props.detail.transcript.turns.find(t => t.turnId === id)
 }
@@ -28,6 +33,13 @@ function originLabel(origin) {
     <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
     <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
       <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || '일반적인 대화' }}</strong>
+      <div v-if="badges.has(i)" class="behavior">
+        <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="none" overflow="hidden">
+          <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+          <image v-else :href="secondSheet" width="1402" height="1122" />
+        </svg>
+        <div><small>이 발언의 행동 별명</small><b>{{ badges.get(i).name }}</b></div>
+      </div>
       <blockquote v-for="id in finding.evidenceIds" :key="id">
         {{ quote(id)?.redactedText }}
         <small v-if="originLabel(quote(id)?.origin)">{{ originLabel(quote(id)?.origin) }}</small>
@@ -56,3 +68,10 @@ function originLabel(origin) {
     <small v-else>보완 횟수(2회)를 모두 사용해 판단을 유보한 상태로 마쳤어요. 추가 확인 없이는 어느 쪽의 문제 여부도 단정하지 않아요.</small>
   </div>
 </template>
+
+<style scoped>
+.behavior { display: flex; gap: 14px; align-items: center; margin: 12px 0; padding: 10px 14px;
+  border-radius: 14px; background: #f2f7f4; color: #17483d; }
+.behavior svg { flex: none; background: white; border-radius: 12px; }
+.behavior b { display: block; font-size: 18px; }
+</style>

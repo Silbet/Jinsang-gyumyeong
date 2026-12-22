@@ -11,6 +11,7 @@ import com.jinsang.transcript.MaskState;
 import com.jinsang.transcript.ReviewStatus;
 import com.jinsang.transcript.Speaker;
 import com.jinsang.transcript.TranscriptRevisionRepository;
+import com.jinsang.transcript.Utterance;
 import com.jinsang.transcript.UtteranceRepository;
 import com.jinsang.work.RecordJobLease;
 import com.jinsang.work.RecordJobLease.Phase;
@@ -19,6 +20,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -98,11 +100,14 @@ class AnalysisService {
                         && t.getUserSpeaker() != null && t.getUserSpeaker().isAssignedRoleSpeaker())
                 .orElseThrow(AnalysisService::reviewRequired);
         Speaker employee = revision.getEmployeeSpeaker();
-        var lines = utterances.findByRevisionIdOrderBySeqNoAsc(revision.getId()).stream().map(u -> {
+        var turns = utterances.findByRevisionIdOrderBySeqNoAsc(revision.getId());
+        var lines = IntStream.range(0, turns.size()).mapToObj(i -> {
+            var u = turns.get(i);
             if (u.getReviewStatus() != ReviewStatus.CONFIRMED || !u.getSpeaker().isAssignedRoleSpeaker()) {
                 throw reviewRequired();
             }
-            return new Line(u.getId(), role(employee, u.getSpeaker()), u.getRedactedText(), u.getOrigin().name());
+            return new Line(u.getId(), role(employee, u.getSpeaker()), u.getRedactedText(), u.getOrigin().name(),
+                    i > 0 && overlaps(turns.get(i - 1), u));
         }).toList();
         if (lines.stream().map(Line::role).distinct().count() != 2) throw reviewRequired();
         var input = new Conversation(revision.getVersionNo(), role(employee, revision.getUserSpeaker()),
@@ -110,6 +115,12 @@ class AnalysisService {
         var lease = leases.start(owner, id, Phase.ANALYSIS, version);
         if (lease == null) throw reviewRequired();
         return new Claim("PROCESSING", revision.getId(), input, lease);
+    }
+
+    static boolean overlaps(Utterance a, Utterance b) {
+        return a.getSpeaker() != b.getSpeaker() && a.getStartMs() != null && b.getStartMs() != null
+                && a.getEndMs() != null && b.getEndMs() != null
+                && Math.max(a.getStartMs(), b.getStartMs()) < Math.min(a.getEndMs(), b.getEndMs());
     }
 
     private String save(long id, Claim job, Judgment result) {
@@ -121,7 +132,7 @@ class AnalysisService {
             jdbc.update("""
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, missing_context_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v2')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','DEFERRED',?,'review-v3')
                     """, id, job.revision, attemptNo, key, fingerprint,
                     write(new Judgment.Missing(result.reason(), result.questions())));
         } else {
@@ -131,9 +142,9 @@ class AnalysisService {
                     INSERT INTO analysis_result (session_id, revision_id, attempt_no, request_key, request_fingerprint,
                         status, disposition, employee_level, customer_level, verdict, summary, empathy_text,
                         assessments_json, response_json, prompt_version)
-                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v2')
+                    VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,'review-v3')
                     """, id, job.revision, attemptNo, key, fingerprint, employee.name(), customer.name(),
-                    Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.findings()),
+                    Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.displayFindings()),
                     write(new Judgment.Response(result.advice(), result.example())));
             long resultId = jdbc.queryForObject("SELECT id FROM analysis_result WHERE final_session_id=?", Long.class, id);
             int index = 0;

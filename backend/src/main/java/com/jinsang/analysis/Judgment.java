@@ -1,6 +1,13 @@
 package com.jinsang.analysis;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.jinsang.recording.RecordFailure;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -11,7 +18,48 @@ public record Judgment(String status, List<Finding> findings, String summary, St
             "반복 요구·운영 방해", "수칙 위반·타인 방해", "신체 위협·폭력");
     public enum Level { NONE, MILD, CAUTION, SEVERE }
     public record Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
-                          String impact, String alternative) {}
+                          String impact, String alternative,
+                          @JsonDeserialize(using = OptionalCode.class) String nicknameCode) {
+        public Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
+                       String impact, String alternative) {
+            this(role, level, type, evidenceIds, reason, impact, alternative, null);
+        }
+
+        public Finding {
+            if (level != Level.CAUTION || nicknameCode == null || !nicknameCode.matches("v2:[A-D]0[1-8]")
+                    || !List.of("보상·특혜 압박", "폭언·모욕", "반복 요구·운영 방해", "수칙 위반·타인 방해")
+                            .get(nicknameCode.charAt(3) - 'A').equals(type)) {
+                nicknameCode = null;
+            }
+        }
+    }
+
+    // 선택 필드의 형식 오류는 유효한 판정과 근거를 무효화하지 않는다.
+    public static final class OptionalCode extends JsonDeserializer<String> {
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            if (parser.hasToken(JsonToken.VALUE_STRING)) return parser.getText();
+            parser.skipChildren();
+            return null;
+        }
+    }
+
+    // validate()로 양쪽 근거를 확인한 뒤 저장할 표시용 코드만 선별한다.
+    List<Finding> displayFindings() {
+        boolean safety = findings.stream().anyMatch(f -> f.level == Level.SEVERE
+                || "성희롱·성적 접촉".equals(f.type) || "신체 위협·폭력".equals(f.type));
+        var seen = new HashSet<String>();
+        var result = new ArrayList<Finding>();
+        for (var f : findings) {
+            if (f.nicknameCode != null && (safety || !seen.add(f.role))) {
+                result.add(new Finding(f.role, f.level, f.type, f.evidenceIds, f.reason, f.impact, f.alternative));
+            } else {
+                result.add(f);
+            }
+        }
+        return List.copyOf(result);
+    }
+
     public record Response(String advice, String example) {}
     public record Missing(String reason, List<String> questions) {}
 
