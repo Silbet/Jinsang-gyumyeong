@@ -15,6 +15,11 @@ import com.jinsang.transcript.Speaker;
 import com.jinsang.transcript.stt.SttException.ErrorCode;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +32,8 @@ class AssemblyAiSttClientTest {
     private static final String BASE_URL = "https://api.assemblyai.test";
     private static final String TEST_API_KEY = "synthetic-test-key";
 
+    private JdbcTemplate jdbc;
+    private RestClient http;
     private AssemblyAiProperties properties;
     private RestClient.Builder builder;
     private MockRestServiceServer server;
@@ -45,7 +52,11 @@ class AssemblyAiSttClientTest {
 
         builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new AssemblyAiSttClient(builder.build(), properties, millis -> {});
+        var db = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        new ResourceDatabasePopulator(new ClassPathResource("db/mysql/V11__external_cleanup.sql")).execute(db);
+        jdbc = new JdbcTemplate(db);
+        http = builder.build();
+        client = new AssemblyAiSttClient(http, properties, millis -> {}, new ExternalCleanup(jdbc, http, properties));
     }
 
     @Test
@@ -96,6 +107,7 @@ class AssemblyAiSttClientTest {
 
         SttTranscription result = client.transcribe(syntheticAudio, "audio/webm");
         client.deleteExternalTranscript(result.externalTranscriptId());
+        assertThat(pending()).isZero();
 
         server.verify();
         assertThat(result.externalTranscriptId()).isEqualTo("tx-100");
@@ -218,6 +230,72 @@ class AssemblyAiSttClientTest {
 
         assertThatCode(() -> client.deleteExternalTranscript("tx-del"))
                 .doesNotThrowAnyException();
+        server.verify();
+    }
+
+    private int pending() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM external_cleanup", Integer.class);
+    }
+
+    private void restart() {
+        jdbc.update("UPDATE external_cleanup SET due_ms=0 WHERE due_ms IS NOT NULL");
+        new ExternalCleanup(jdbc, http, properties).recover();
+    }
+
+    @Test
+    void recoversExactUploadFromSecondPageWithoutFollowingLinks() {
+        server.expect(requestTo(BASE_URL + "/v2/upload"))
+                .andRespond(withSuccess("{\"upload_url\":\"https://cdn.test/private\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript")).andRespond(withServerError());
+        server.expect(requestTo(BASE_URL + "/v2/transcript?limit=100")).andRespond(withSuccess("""
+                {"page_details":{"prev_url":"https://other.invalid/"},
+                 "transcripts":[{"id":"other","audio_url":"https://cdn.test/private2"}]}
+                """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript?limit=100&before_id=other")).andRespond(withSuccess("""
+                {"transcripts":[{"id":"match","audio_url":"https://cdn.test/private"}]}
+                """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript/match")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess());
+        assertThatThrownBy(() -> client.transcribe(new byte[]{1}, "audio/webm")).isInstanceOf(SttException.class);
+        assertThat(jdbc.queryForMap("SELECT * FROM external_cleanup").toString()).doesNotContain("private", TEST_API_KEY);
+        restart();
+        assertThat(pending()).isOne();
+        restart();
+        assertThat(pending()).isZero();
+        server.verify();
+    }
+
+    @Test
+    void retainsUnknownUploadForReviewWithoutGuessing() {
+        server.expect(requestTo(BASE_URL + "/v2/upload")).andRespond(withServerError());
+        assertThatThrownBy(() -> client.transcribe(new byte[]{1}, "audio/webm")).isInstanceOf(SttException.class);
+        restart();
+        restart();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM external_cleanup WHERE due_ms IS NULL", Integer.class))
+                .isOne();
+        server.verify();
+    }
+
+    @Test
+    void retriesAcrossRestartsAndOnlyAcknowledgesCompletedDeletion() {
+        server.expect(requestTo(BASE_URL + "/v2/upload"))
+                .andRespond(withSuccess("{\"upload_url\":\"https://cdn.test/a\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v2/transcript"))
+                .andRespond(withSuccess("{\"id\":\"known\"}", MediaType.APPLICATION_JSON));
+        String url = BASE_URL + "/v2/transcript/known";
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.GET)).andRespond(withServerError());
+        for (int i = 0; i < 3; i++) {
+            server.expect(requestTo(url)).andExpect(method(HttpMethod.DELETE)).andRespond(withServerError());
+        }
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.DELETE)).andRespond(withSuccess());
+        assertThatThrownBy(() -> client.transcribe(new byte[]{1}, "audio/webm")).isInstanceOf(SttException.class);
+        assertThat(pending()).isOne();
+        restart();
+        assertThat(pending()).isOne();
+        new ExternalCleanup(jdbc, http, properties).recover();
+        assertThat(pending()).isOne();
+        restart();
+        assertThat(pending()).isZero();
         server.verify();
     }
 }
