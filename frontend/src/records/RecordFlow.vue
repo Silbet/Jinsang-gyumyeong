@@ -63,6 +63,7 @@ const tabs = { record: '녹음', history: '내 기록', account: '계정' }
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0, generation = 0
 const playbackError = ref('')
+const chatBusy = ref(false)
 const downloadError = ref('')
 const downloading = ref(false)
 let seek
@@ -203,6 +204,7 @@ function navigate(tab) {
   if (waiting.value || active.value) return
   if ((draft.value || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
+  if (chatBusy.value) return
   emit('navigate')
   qa?.reset()
   const fromDetail = screen.value === 'detail'
@@ -319,6 +321,7 @@ function remove() {
 }
 
 function leave() {
+  if (chatBusy.value) return false
   return !(active.value || draft.value || supplementing.value)
     || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
@@ -386,7 +389,7 @@ async function downloadAudio() {
 <template>
   <div class="records">
     <nav aria-label="나의 공간">
-      <button v-for="(name, tab) in tabs" :key="tab" :disabled="active || !!waiting"
+      <button v-for="(name, tab) in tabs" :key="tab" :disabled="active || !!waiting || chatBusy"
         :aria-current="(tab === screen || (screen === 'detail' && tab === 'history')) ? 'page' : undefined"
         @click="navigate(tab)">{{ name }}</button>
     </nav>
@@ -462,7 +465,8 @@ async function downloadAudio() {
         </template>
         <ResultActions v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result"
           :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
-        <RecordChat v-if="detail.status === 'COMPLETED' && detail.result" :key="id" :api="api" :path="path" />
+        <p v-if="chatBusy" role="status">답변을 저장한 뒤 화면 이동과 삭제가 가능해요.</p>
+        <RecordChat v-show="!removal" :blocked="!!removal" @sending="chatBusy = $event" v-if="detail.status === 'COMPLETED' && detail.result" :key="id" :api="api" :path="path" />
         <p class="metadata">{{ dateLabel(detail.recordedAt) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
         <template v-if="detail.hasAudio">
           <audio ref="player" @playing="measured && (measured.played = true)" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
@@ -486,7 +490,7 @@ async function downloadAudio() {
           <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', () => analyse(detail.transcript.version))">검토한 대본으로 분석하기</button>
           <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
             @click="perform('녹음을 대본으로 바꾸고 있어요', transcribe)">대본 변환 재시도</button>
-          <div v-if="!working && !draft" class="actions">
+          <div v-if="!working && !draft && !chatBusy" class="actions">
             <button v-if="confirmed && detail.hasAudio" class="text-action" @click="removal = 'audio'">녹음만 삭제</button>
             <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
           </div>
