@@ -1,5 +1,4 @@
 <script setup>
-import RecordChat from './RecordChat.vue'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
@@ -7,6 +6,7 @@ import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
+import RecordChat from './RecordChat.vue'
 import './records.css'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
