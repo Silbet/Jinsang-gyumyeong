@@ -844,6 +844,87 @@ class TranscriptApiH2Test {
                 .isEqualTo("TRANSCRIBING");
     }
 
+    @Test
+    void allowsDeletingNoiseSttTurnInsertingOpeningManualTurnAndBatchMaskingInInitialReview() throws Exception {
+        AuthenticatedSession owner = signUpAndLogin();
+        long recordId = createSession(owner.memberId(), "STORED", 0);
+
+        when(audioStorage.loadOriginalAudio(recordId))
+                .thenReturn(Optional.of(new StoredAudio(new byte[] {1, 2, 3}, "audio/webm")));
+        when(sttClient.transcribe(any(byte[].class), eq("audio/webm")))
+                .thenReturn(new SttTranscription("ext-tx-clean", List.of(
+                        new SttUtterance(Speaker.UNKNOWN, "옆 테이블 배경 잡음입니다.", 0, 400, new BigDecimal("0.4200")),
+                        new SttUtterance(Speaker.A, "김가상님 주문 확인해 드릴게요.", 500, 1400, new BigDecimal("0.9600")),
+                        new SttUtterance(Speaker.B, "네 김가상 맞아요, 확인 부탁해요.", 1500, 2500, new BigDecimal("0.9400")))));
+        doNothing().when(sttClient).deleteExternalTranscript("ext-tx-clean");
+
+        var initial = transcripts.transcribeAndStore(owner.memberId(), recordId).transcript().utterances();
+        long staffTurnId = initial.get(1).id();
+        long customerTurnId = initial.get(2).id();
+
+        String body = """
+                {
+                  "employeeSpeaker": "A",
+                  "userSpeaker": "A",
+                  "contextRedacted": "[가림] 고객 환불 문의 직전 상황",
+                  "turns": [
+                    {
+                      "sourceTurnId": null,
+                      "speaker": "B",
+                      "redactedText": "녹음 시작 전에 영수증을 먼저 건넸어요.",
+                      "origin": "MANUAL",
+                      "maskMode": "NONE",
+                      "startMs": null,
+                      "endMs": null,
+                      "confidence": null
+                    },
+                    {
+                      "sourceTurnId": %d,
+                      "speaker": "A",
+                      "redactedText": "[가림]님 주문 확인해 드릴게요.",
+                      "origin": "CORRECTED",
+                      "maskMode": "MANUAL",
+                      "startMs": 500,
+                      "endMs": 1400,
+                      "confidence": 0.96
+                    },
+                    {
+                      "sourceTurnId": %d,
+                      "speaker": "B",
+                      "redactedText": "네 [가림] 맞아요, 확인 부탁해요.",
+                      "origin": "CORRECTED",
+                      "maskMode": "MANUAL",
+                      "startMs": 1500,
+                      "endMs": 2500,
+                      "confidence": 0.94
+                    }
+                  ]
+                }
+                """.formatted(staffTurnId, customerTurnId);
+
+        mockMvc.perform(put("/api/v1/records/{id}/transcript/review", recordId)
+                        .header("X-Jinsang-Request", "1")
+                        .session(owner.session())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.maskState").value("REVIEWED"))
+                .andExpect(jsonPath("$.utterances.length()").value(3))
+                .andExpect(jsonPath("$.utterances[0].origin").value("MANUAL"))
+                .andExpect(jsonPath("$.utterances[0].startMs").isEmpty())
+                .andExpect(jsonPath("$.utterances[1].origin").value("CORRECTED"))
+                .andExpect(jsonPath("$.utterances[1].maskMode").value("MANUAL"))
+                .andExpect(jsonPath("$.utterances[2].origin").value("CORRECTED"))
+                .andExpect(jsonPath("$.utterances[2].maskMode").value("MANUAL"));
+
+        Integer leftover = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM utterance u
+                JOIN transcript_revision r ON u.revision_id = r.id
+                WHERE r.session_id = ? AND (u.redacted_text LIKE '%김가상%' OR u.redacted_text LIKE '%배경 잡음%')
+                """, Integer.class, recordId);
+        assertThat(leftover).isZero();
+    }
+
     private AuthenticatedSession signUpAndLogin() throws Exception {
         String email = "transcript-" + UUID.randomUUID() + "@example.invalid";
         String body = "{\"email\":\"" + email + "\",\"password\":\"TestPass123!\"}";

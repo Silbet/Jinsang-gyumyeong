@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { draftTurns, maskSelection, undoMask, separateSpeech, overlapsPrevious, mergeNext,
-  reviewBody } from '../src/records/review.js'
+import {
+  draftTurns, maskAllOccurrences, maskSelection, undoBatchMask, undoMask, separateSpeech,
+  overlapsPrevious, mergeNext, removeTurn, restoreTurn, reviewBody, reviewMetrics,
+} from '../src/records/review.js'
 import { nicknames } from '../src/records/nicknames.js'
 
 const sample = () => draftTurns([{ id: 1, speaker: 'A', redactedText: '앞 중간 뒤', origin: 'STT',
@@ -67,4 +69,77 @@ test('도감 32종, 양측 대표 1개, 버전·화자·안전 조건', () => {
   }
   result.findings = [f]
   assert.equal(nicknames({ ...detail, status: 'NEEDS_INFO' }).size, 0)
+})
+
+test('반복 개인정보 일괄 가리기와 되돌리기, 한도 보호 및 원문 미노출을 검증한다', () => {
+  const history = new Map()
+  const turns = draftTurns([
+    { id: 1, speaker: 'A', redactedText: '홍길동님, 홍길동 고객님 맞으시죠?', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 500 },
+    { id: 2, speaker: 'B', redactedText: '네 홍길동입니다. 확인해 주세요.', origin: 'STT', maskMode: 'NONE', startMs: 600, endMs: 1200 },
+    { id: 3, speaker: 'A', redactedText: '홍길동 메모 추가', origin: 'MANUAL', maskMode: 'NONE', startMs: null, endMs: null },
+  ])
+  assert.deepEqual(maskAllOccurrences(history, turns, '홍', ''), { ok: false, reason: 'SHORT' })
+  assert.deepEqual(maskAllOccurrences(history, turns, '[가림]', ''), { ok: false, reason: 'ALREADY_MASKED' })
+
+  const res = maskAllOccurrences(history, turns, '홍길동', '홍길동 고객 환불 문의')
+  assert.equal(res.ok, true)
+  assert.equal(res.affectedTurns, 3)
+  assert.equal(res.turnHits, 4)
+  assert.equal(res.contextHits, 1)
+  assert.equal(res.totalHits, 5)
+  assert.equal(turns[0].redactedText, '[가림]님, [가림] 고객님 맞으시죠?')
+  assert.equal(turns[0].origin, 'CORRECTED')
+  assert.equal(turns[0].maskMode, 'MANUAL')
+  assert.equal(turns[2].origin, 'MANUAL')
+  assert.equal(turns[2].maskMode, 'MANUAL')
+  assert.equal(res.nextContext, '[가림] 고객 환불 문의')
+  assert.doesNotMatch(JSON.stringify(reviewBody('A', 'B', res.nextContext, turns)), /홍길동/)
+
+  const undone = undoBatchMask(history, turns, res.batch, res.nextContext)
+  assert.equal(undone.restoredTurns, 3)
+  assert.equal(undone.restoredContext, true)
+  assert.equal(undone.nextContext, '홍길동 고객 환불 문의')
+  assert.equal(turns[0].redactedText, '홍길동님, 홍길동 고객님 맞으시죠?')
+  assert.equal(turns[0].origin, 'STT')
+  assert.equal(turns[0].maskMode, 'NONE')
+  assert.equal(history.size, 0)
+
+  // 일괄 가리기 후 2,000자 초과 시 어느 발언도 변경하지 않는다
+  const longTurns = draftTurns([
+    { id: 10, speaker: 'A', redactedText: '가나'.repeat(1000), origin: 'STT', maskMode: 'NONE' },
+    { id: 11, speaker: 'B', redactedText: '가나 확인', origin: 'STT', maskMode: 'NONE' },
+  ])
+  assert.deepEqual(maskAllOccurrences(new Map(), longTurns, '가나', ''), { ok: false, reason: 'TOO_LONG' })
+  assert.equal(longTurns[1].redactedText, '가나 확인')
+})
+
+test('실시간 글자 수·발언 수 카운터와 잡음 STT 발언 삭제·복원을 검증한다', () => {
+  const turns = draftTurns([
+    { id: 1, speaker: 'UNKNOWN', redactedText: '배경 잡음', origin: 'STT', maskMode: 'NONE', startMs: 0, endMs: 200 },
+    { id: 2, speaker: 'A', redactedText: '안내드립니다.', origin: 'STT', maskMode: 'NONE', startMs: 300, endMs: 800 },
+    { id: 3, speaker: 'B', redactedText: '알겠습니다.', origin: 'STT', maskMode: 'NONE', startMs: 900, endMs: 1400 },
+  ])
+  const m = reviewMetrics('상황', turns)
+  assert.equal(m.turnCount, 3)
+  assert.equal(m.contextChars, 2)
+  assert.equal(m.totalChars, 2 + '배경 잡음'.length + '안내드립니다.'.length + '알겠습니다.'.length)
+  assert.equal(m.nearLimit, false)
+  assert.equal(m.overLimit, false)
+
+  const deleted = removeTurn(turns, 0)
+  assert.ok(deleted)
+  assert.equal(deleted.index, 0)
+  assert.equal(turns.length, 2)
+  assert.ok(reviewBody('A', 'A', '', turns))
+
+  assert.equal(restoreTurn(turns, deleted), true)
+  assert.equal(turns.length, 3)
+  assert.equal(turns[0].sourceTurnId, 1)
+  assert.equal(turns[0].redactedText, '배경 잡음')
+
+  // 마지막 1개 발언은 삭제할 수 없다
+  assert.ok(removeTurn(turns, 0))
+  assert.ok(removeTurn(turns, 0))
+  assert.equal(removeTurn(turns, 0), null)
+  assert.equal(turns.length, 1)
 })

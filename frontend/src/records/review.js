@@ -1,6 +1,6 @@
 export const maxTurns = 1200
-const maxText = 2000
-const maxTotal = 30000
+export const maxText = 2000
+export const maxTotal = 30000
 
 export function draftTurns(utterances) {
   return utterances.map(({ id, turnId, speaker, redactedText, origin, maskMode, startMs, endMs, confidence }) => ({
@@ -97,6 +97,33 @@ export function lengthWarning(context, turns) {
   return ''
 }
 
+export function reviewMetrics(context, turns) {
+  const contextChars = (context ?? '').length
+  const totalChars = turns.reduce((size, t) => size + (t.redactedText ?? '').length, contextChars)
+  const turnCount = turns.length
+  const overLimit = turnCount > maxTurns || contextChars > maxText || totalChars > maxTotal
+    || turns.some(t => (t.redactedText ?? '').length > maxText)
+  const nearLimit = !overLimit && (
+    turnCount >= Math.floor(maxTurns * 0.85)
+    || totalChars >= Math.floor(maxTotal * 0.85)
+    || contextChars >= Math.floor(maxText * 0.85)
+  )
+  return { turnCount, maxTurns, totalChars, maxTotal, contextChars, maxText, nearLimit, overLimit }
+}
+
+export function removeTurn(turns, index) {
+  if (turns.length <= 1 || !Number.isInteger(index) || index < 0 || index >= turns.length) return null
+  const [turn] = turns.splice(index, 1)
+  return { index, turn }
+}
+
+export function restoreTurn(turns, deleted) {
+  if (!deleted?.turn || turns.length >= maxTurns) return false
+  const pos = Math.max(0, Math.min(deleted.index, turns.length))
+  turns.splice(pos, 0, deleted.turn)
+  return true
+}
+
 export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, context, turns, base) {
   if (base && unchanged(base, employeeSpeaker, userSpeaker, context, turns)) return null
   if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > 2) return null
@@ -132,6 +159,82 @@ export function undoMask(history, turn) {
   Object.assign(turn, stack.pop().before)
   if (!stack.length) history.delete(turn.id)
   return true
+}
+
+// 사용자가 직접 선택한 문구와 정확히 일치하는 부분만 전체 발언·상황 설명에서 일괄 가림 처리한다.
+export function maskAllOccurrences(history, turns, target, context = '') {
+  if (typeof target !== 'string' || target.trim().length < 2) return { ok: false, reason: 'SHORT' }
+  if (target.includes('[가림]')) return { ok: false, reason: 'ALREADY_MASKED' }
+  const safeContext = context ?? ''
+  const contextParts = safeContext.split(target)
+  const contextHits = contextParts.length - 1
+  const nextContext = contextHits > 0 ? contextParts.join('[가림]') : safeContext
+  if (nextContext.length > maxText) return { ok: false, reason: 'TOO_LONG' }
+
+  const planned = []
+  let turnHits = 0
+  let nextTotal = nextContext.length
+  for (const turn of turns) {
+    const parts = turn.redactedText.split(target)
+    const hits = parts.length - 1
+    if (hits > 0) {
+      const nextText = parts.join('[가림]')
+      if (nextText.length > maxText) return { ok: false, reason: 'TOO_LONG' }
+      planned.push({ turn, nextText, hits })
+      turnHits += hits
+      nextTotal += nextText.length
+    } else {
+      nextTotal += turn.redactedText.length
+    }
+  }
+  if (turnHits + contextHits === 0) return { ok: false, reason: 'NO_MATCH' }
+  if (nextTotal > maxTotal) return { ok: false, reason: 'TOO_LONG' }
+
+  const entries = []
+  for (const { turn, nextText } of planned) {
+    const before = { redactedText: turn.redactedText, origin: turn.origin, maskMode: turn.maskMode }
+    turn.redactedText = nextText
+    turn.maskMode = 'MANUAL'
+    if (turn.origin !== 'MANUAL') turn.origin = 'CORRECTED'
+    const stack = history.get(turn.id) ?? []
+    stack.push({ before, after: nextText })
+    history.set(turn.id, stack.slice(-30))
+    entries.push({ turnId: turn.id, before, after: nextText })
+  }
+  return {
+    ok: true,
+    totalHits: turnHits + contextHits,
+    turnHits,
+    affectedTurns: planned.length,
+    contextHits,
+    nextContext,
+    batch: {
+      entries,
+      contextBefore: contextHits > 0 ? safeContext : null,
+      contextAfter: contextHits > 0 ? nextContext : null,
+    },
+  }
+}
+
+export function undoBatchMask(history, turns, batch, currentContext = '') {
+  if (!batch) return { restoredTurns: 0, restoredContext: false, nextContext: currentContext }
+  const byId = new Map(turns.map(t => [t.id, t]))
+  let restoredTurns = 0
+  for (const entry of batch.entries ?? []) {
+    const turn = byId.get(entry.turnId)
+    if (!turn || turn.redactedText !== entry.after) continue
+    const stack = history.get(turn.id)
+    if (stack?.length && stack.at(-1).after === entry.after) {
+      Object.assign(turn, stack.pop().before)
+      if (!stack.length) history.delete(turn.id)
+    } else {
+      Object.assign(turn, entry.before)
+    }
+    restoredTurns++
+  }
+  const restoredContext = batch.contextAfter !== null && currentContext === batch.contextAfter
+  const nextContext = restoredContext ? batch.contextBefore : currentContext
+  return { restoredTurns, restoredContext, nextContext }
 }
 
 export function separateSpeech(turns, index, start, end) {
