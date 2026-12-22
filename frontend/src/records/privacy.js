@@ -16,3 +16,9 @@ export function privacyHints(text) {
   }
   return hints.sort((a, b) => a.start - b.start)
 }
+
+export function maskHint(text, hint) {
+  if (!privacyHints(text).some(h => h.kind === hint.kind && h.start === hint.start &&
+    h.end === hint.end && h.value === hint.value)) return text
+  return text.slice(0, hint.start) + '[가림]' + text.slice(hint.end)
+}
