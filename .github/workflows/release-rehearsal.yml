@@ -1,0 +1,18 @@
+name: Production rehearsal
+on:
+  pull_request:
+    branches: [main]
+    paths: ['deploy/**', '.github/workflows/release-rehearsal.yml', 'backend/src/main/**', 'frontend/src/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Rehearse image, HTTPS, MySQL, audio storage and restore without live credentials
+        run: bash deploy/rehearse.sh
