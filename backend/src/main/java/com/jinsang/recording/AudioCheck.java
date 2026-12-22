@@ -29,20 +29,20 @@ final class AudioCheck {
                 case "audio/ogg" -> "ogg";
                 default -> throw invalid();
             };
-            file = Files.createTempFile("record-", ".bin");
+            file = DecoderWorkspace.create();
             Files.write(file, bytes);
-            Process probe = start("ffprobe", "-v", "error", "-protocol_whitelist", "file",
+            var probe = start(20_000, "ffprobe", "-v", "error", "-protocol_whitelist", "file",
                     "-f", format, "-show_entries", "stream=codec_type", "-of", "csv=p=0", file.toString());
-            try (var in = probe.getInputStream()) {
+            try (var in = probe.child().getInputStream()) {
                 String tracks = new String(in.readNBytes(128), java.nio.charset.StandardCharsets.US_ASCII).strip();
-                if (!tracks.equals("audio") || probe.waitFor() != 0) throw invalid();
+                if (!tracks.equals("audio") || probe.child().waitFor() != 0) throw invalid();
             } finally {
-                probe.destroyForcibly();
+                probe.finish();
             }
-            Process decode = start("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+            var decode = start(20_000, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
                     "-threads", "1", "-f", format, "-i", file.toString(), "-map", "0:a:0", "-ac", "1",
                     "-ar", "8000", "-f", "s16le", "pipe:1");
-            try (var in = decode.getInputStream()) {
+            try (var in = decode.child().getInputStream()) {
                 byte[] chunk = new byte[16384];
                 int total = 0;
                 boolean signal = false;
@@ -51,9 +51,9 @@ final class AudioCheck {
                     if (total > byteLimit(mime)) throw new RecordFailure(415, "AUDIO_TOO_LONG");
                     for (int i = 0; !signal && i < n; i++) signal = chunk[i] != 0;
                 }
-                if (decode.waitFor() != 0 || !signal) throw invalid();
+                if (decode.child().waitFor() != 0 || !signal) throw invalid();
             } finally {
-                decode.destroyForcibly();
+                decode.finish();
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -64,7 +64,7 @@ final class AudioCheck {
             DECODERS.release();
             if (file != null) {
                 try { Files.deleteIfExists(file); }
-                catch (IOException ex) { file.toFile().deleteOnExit(); }
+                catch (IOException ex) { org.slf4j.LoggerFactory.getLogger(AudioCheck.class).warn("Decoder cleanup deferred"); }
             }
         }
     }
@@ -73,11 +73,32 @@ final class AudioCheck {
         return new RecordFailure(415, "UNSUPPORTED_AUDIO");
     }
 
-    private static Process start(String... command) throws IOException {
-        Process child = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        CompletableFuture.delayedExecutor(20, TimeUnit.SECONDS).execute(() -> {
+    static final class TimedProcess {
+        private final Process child;
+        private boolean timedOut;
+
+        TimedProcess(Process child, long timeoutMs) {
+            this.child = child;
+            CompletableFuture.delayedExecutor(timeoutMs, TimeUnit.MILLISECONDS).execute(this::expire);
+        }
+
+        Process child() { return child; }
+
+        private synchronized void expire() {
+            if (child.isAlive()) {
+                timedOut = true;
+                child.destroyForcibly();
+            }
+        }
+
+        synchronized void finish() {
             if (child.isAlive()) child.destroyForcibly();
-        });
-        return child;
+            if (timedOut) throw new RecordFailure(503, "AUDIO_CHECK_TIMEOUT");
+        }
+    }
+
+    static TimedProcess start(long timeoutMs, String... command) throws IOException {
+        Process child = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        return new TimedProcess(child, timeoutMs);
     }
 }
