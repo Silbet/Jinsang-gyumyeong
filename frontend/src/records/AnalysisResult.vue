@@ -33,13 +33,18 @@ function originLabel(origin) {
     <h2 v-if="detail.result.findings?.length">판단에 사용한 발언</h2>
     <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding">
       <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }} · {{ finding.type || '일반적인 대화' }}</strong>
-      <div v-if="badges.has(i)" class="behavior">
+      <div v-if="badges.has(i)" class="behavior" :data-group="badges.get(i).code[0]">
         <svg :viewBox="badges.get(i).box" width="76" height="76" aria-hidden="true" preserveAspectRatio="none" overflow="hidden">
           <image v-if="badges.get(i).sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
           <image v-else :href="secondSheet" width="1402" height="1122" />
         </svg>
-        <div><small>이 발언의 행동 별명</small><b>{{ badges.get(i).name }}</b></div>
+        <div>
+          <small>행동 별명 · {{ badges.get(i).code }}</small>
+          <b>{{ badges.get(i).name }}</b>
+          <span>유형 예시 · {{ badges.get(i).example }}</span>
+        </div>
       </div>
+      <small v-if="badges.has(i)">판단 근거 · 대본 속 발언</small>
       <blockquote v-for="id in finding.evidenceIds" :key="id">
         {{ quote(id)?.redactedText }}
         <small v-if="originLabel(quote(id)?.origin)">{{ originLabel(quote(id)?.origin) }}</small>
@@ -70,8 +75,21 @@ function originLabel(origin) {
 </template>
 
 <style scoped>
-.behavior { display: flex; gap: 14px; align-items: center; margin: 12px 0; padding: 10px 14px;
-  border-radius: 14px; background: #f2f7f4; color: #17483d; }
-.behavior svg { flex: none; background: white; border-radius: 12px; }
-.behavior b { display: block; font-size: 18px; }
+.behavior {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 16px;
+  padding: 12px;
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.behavior[data-group="A"] { background: #ffefcb; color: #814208; }
+.behavior[data-group="B"] { background: #ffe3e9; color: #932044; }
+.behavior[data-group="C"] { background: #d3f4ea; color: #07594c; }
+.behavior[data-group="D"] { background: #e9e5ff; color: #493985; }
+.behavior svg { flex: none; width: clamp(56px, 19vw, 76px); height: auto; aspect-ratio: 1; background: white; border-radius: 12px; }
+.behavior small { color: inherit; font-weight: 700; }
+.behavior b { display: block; font-size: 18px; color: #12352c; margin: 2px 0; }
 </style>
