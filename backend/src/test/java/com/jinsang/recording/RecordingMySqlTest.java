@@ -786,4 +786,41 @@ class RecordingMySqlTest {
         mvc.perform(delete(BASE + "/" + id).session(owner).header(HEADER,"1")).andExpect(status().isNoContent());
         assertThat(jdbc.queryForList("SELECT 1 FROM record_job WHERE job_id=?", key)).isEmpty();
     }
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("cleanupScheduler")
+    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler cleanupPool;
+
+    @Test
+    void acceptsAndFinishesSttWhileBothExternalCleanupThreadsAreBlocked() throws Exception {
+        var owner = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id + "/jobs";
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        try {
+            for (int i = 0; i < 2; i++) cleanupPool.execute(() -> {
+                entered.countDown();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            var response = mvc.perform(post(path).session(owner).header(HEADER, "1")
+                    .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                    .andExpect(status().isAccepted()).andReturn().getResponse();
+            var key = json.readTree(response.getContentAsString()).get("jobId").asText();
+            org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->
+                    mvc.perform(get(path + "/" + key).session(owner)).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.status").value("DONE")));
+            verify(stt).transcribe(any(), any());
+        } finally {
+            release.countDown();
+        }
+    }
 }
