@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -63,12 +64,28 @@ final class ExternalCleanup {
                 id, job) != 1) throw new IllegalStateException("Missing cleanup job");
     }
 
+    void trackOrDelete(String job, String id) {
+        try {
+            identified(job, id);
+        } catch (RuntimeException failure) {
+            deleteNow(job, id);
+            throw failure;
+        }
+    }
+
     void deleteNow(String id) {
+        deleteNow(null, id);
+    }
+
+    private void deleteNow(String job, String id) {
         if (!config.isConfigured() || !validId(id)) return;
         try {
             for (int n = 0; n <= config.getDeleteRetryCount(); n++) {
                 if (delete(id)) {
-                    jdbc.update("DELETE FROM external_cleanup WHERE endpoint_hash=? AND transcript_id=?", endpoint, id);
+                    jdbc.update("""
+                            DELETE FROM external_cleanup WHERE endpoint_hash=?
+                            AND (transcript_id=? OR (job_id=? AND transcript_id IS NULL))
+                            """, endpoint, id, job);
                     return;
                 }
             }
@@ -86,6 +103,8 @@ final class ExternalCleanup {
                     .header(HttpHeaders.AUTHORIZATION, config.getApiKey())
                     .retrieve().toBodilessEntity().getStatusCode().value();
             return status == 200 || status == 204;
+        } catch (HttpClientErrorException e) {
+            return e.getStatusCode().value() == 404;
         } catch (RestClientException e) {
             return false;
         }
@@ -130,6 +149,11 @@ final class ExternalCleanup {
                 log.warn("Unidentified external upload requires manual review");
                 return;
             }
+            // ID가 확인된 삭제 작업은 계속 재시도한다. 목록 탐색만 최대 100페이지로 제한한다.
+            if (job.attempts() >= 100) {
+                park(job);
+                return;
+            }
             id = find(job);
             if (id == null) return;
             identified(job.key(), id);
@@ -137,6 +161,11 @@ final class ExternalCleanup {
         if (validId(id) && delete(id)) {
             jdbc.update("DELETE FROM external_cleanup WHERE job_id=?", job.key());
         }
+    }
+
+    private void park(Job job) {
+        if (jdbc.update("UPDATE external_cleanup SET due_ms=NULL WHERE job_id=? AND transcript_id IS NULL",
+                job.key()) == 1) log.warn("External transcript lookup exhausted, manual review required");
     }
 
     // 공급자가 준 링크로 인증 헤더를 전달하지 않는다. 한 번에 한 페이지씩 확인한다.
@@ -153,10 +182,12 @@ final class ExternalCleanup {
         String cursor = !items.isEmpty() && page.details() != null && page.details().previous() != null
                 ? items.get(items.size() - 1).id() : null;
         if (validId(cursor) && !cursor.equals(job.cursor())) {
-            jdbc.update("UPDATE external_cleanup SET before_id=?,due_ms=? WHERE job_id=?",
+            jdbc.update("UPDATE external_cleanup SET before_id=?,due_ms=? WHERE job_id=? AND transcript_id IS NULL",
                     cursor, System.currentTimeMillis() + MINUTE, job.key());
+        } else if (job.attempts() >= 2) {
+            park(job);
         } else {
-            jdbc.update("UPDATE external_cleanup SET before_id=NULL WHERE job_id=?", job.key());
+            jdbc.update("UPDATE external_cleanup SET before_id=NULL WHERE job_id=? AND transcript_id IS NULL", job.key());
         }
         return null;
     }

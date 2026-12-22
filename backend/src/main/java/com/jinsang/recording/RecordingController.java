@@ -7,6 +7,7 @@ import com.jinsang.history.HistorySearchService.Filters;
 import com.jinsang.history.HistorySearchService.Status;
 import com.jinsang.history.HistorySearchService.Verdict;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -113,7 +114,7 @@ class RecordingController {
 
     @GetMapping("/{recordId}/audio")
     ResponseEntity<?> audio(@PathVariable String recordId, @RequestParam(defaultValue = "false") boolean download,
-                            HttpServletRequest request) {
+                            HttpServletRequest request, HttpServletResponse response) throws IOException {
         long memberId = owner(request);
         long id = RecordFailure.parseRecordId(recordId);
         var file = storage.forMember(memberId, id);
@@ -131,6 +132,9 @@ class RecordingController {
         long total = file.length();
         MediaType mediaType = MediaType.parseMediaType(file.contentType());
         String rangeHeader = download ? null : request.getHeader(HttpHeaders.RANGE);
+        long start = 0;
+        long end = total - 1;
+        boolean partial = false;
         if (rangeHeader != null && !rangeHeader.isBlank()) {
             List<HttpRange> ranges;
             try {
@@ -139,33 +143,34 @@ class RecordingController {
                 return unsatisfiableRange(total);
             }
             if (ranges.size() == 1) {
-                long start = ranges.get(0).getRangeStart(total);
-                long end = ranges.get(0).getRangeEnd(total);
-                if (start < 0 || start >= total || end < start) {
-                    return unsatisfiableRange(total);
-                }
-                byte[] slice = storage.read(memberId, id, file, start, end - start + 1);
-                return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
-                        .cacheControl(CacheControl.noStore())
-                        .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                        .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + total)
-                        .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                        .header("X-Content-Type-Options", "nosniff")
-                        .header("Cross-Origin-Resource-Policy", "same-origin")
-                        .contentLength(slice.length)
-                        .contentType(mediaType)
-                        .body(slice);
+                start = ranges.get(0).getRangeStart(total);
+                end = ranges.get(0).getRangeEnd(total);
+                if (start < 0 || start >= total || end < start) return unsatisfiableRange(total);
+                partial = true;
             }
         }
-        byte[] bytes = storage.read(memberId, id, file, 0, total);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                .header("X-Content-Type-Options", "nosniff")
-                .header("Cross-Origin-Resource-Policy", "same-origin")
-                .contentLength(bytes.length)
-                .contentType(mediaType)
-                .body(bytes);
+        // 매 조각마다 소유권을 다시 확인하고 느린 클라이언트 대기 중에는 DB 연결을 반납한다.
+        final int chunkSize = 1024 * 1024;
+        boolean head = "HEAD".equals(request.getMethod());
+        long length = end - start + 1;
+        byte[] first = head ? null : storage.read(memberId, id, file, start, Math.min(chunkSize, length));
+        response.setStatus(partial ? 206 : 200);
+        if (partial) response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + total);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader(HttpHeaders.ACCEPT_RANGES, "bytes");
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, disposition.toString());
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        response.setContentLengthLong(length);
+        response.setContentType(mediaType.toString());
+        if (!head) {
+            var out = response.getOutputStream();
+            out.write(first);
+            for (long pos = start + first.length; pos <= end; pos += chunkSize) {
+                out.write(storage.read(memberId, id, file, pos, Math.min(chunkSize, end - pos + 1)));
+            }
+        }
+        return null;
     }
 
     @DeleteMapping("/{recordId}/audio")

@@ -66,7 +66,7 @@ class SocialProviders implements ClientRegistrationRepository {
         return switch (provider) {
             case "google" -> builder.clientSettings(ClientRegistration.ClientSettings.builder().requireProofKey(true).build())
                     .authorizationUri("https://accounts.google.com/o/oauth2/v2/auth")
-                    .tokenUri("https://oauth2.googleapis.com/token").scope("openid", "email")
+                    .tokenUri("https://oauth2.googleapis.com/token").scope("openid")
                     .issuerUri("https://accounts.google.com").jwkSetUri("https://www.googleapis.com/oauth2/v3/certs")
                     .userNameAttributeName("sub").build();
             case "kakao" -> builder.authorizationUri("https://kauth.kakao.com/oauth/authorize")

@@ -42,4 +42,24 @@ class ImportedAudioTest {
         byte[] metadata = "ID3synthetic-invalid-size".getBytes(StandardCharsets.US_ASCII);
         assertThatThrownBy(() -> read("audio/mpeg", metadata)).hasMessage("UNSUPPORTED_AUDIO");
     }
+
+    @Test
+    void acceptsLateWaveFormatAndPaddedMp3WithoutScanningInsideMetadata() throws Exception {
+        var wav = java.nio.ByteBuffer.allocate(360).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        wav.put("RIFF0000WAVEJUNK".getBytes(StandardCharsets.US_ASCII)).putInt(301);
+        wav.position(100).put("fmt ".getBytes(StandardCharsets.US_ASCII));
+        assertThatThrownBy(() -> read("audio/x-wav", wav.array())).hasMessage("UNSUPPORTED_AUDIO");
+        wav.position(322).put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16);
+        assertThat(read("audio/x-wav", wav.array()).mime()).isEqualTo("audio/wav");
+        wav.putInt(16, -1);
+        assertThatThrownBy(() -> read("audio/wav", wav.array())).hasMessage("UNSUPPORTED_AUDIO");
+
+        var mp3 = java.nio.ByteBuffer.allocate(40);
+        mp3.put("ID3".getBytes(StandardCharsets.US_ASCII)).put((byte) 4);
+        assertThatThrownBy(() -> read("audio/mpeg", mp3.array())).hasMessage("UNSUPPORTED_AUDIO");
+        mp3.putInt(28, 0xfffb9000);
+        assertThat(read("audio/mpeg", mp3.array()).bytes()).isEqualTo(mp3.array());
+        var mp4 = java.nio.ByteBuffer.allocate(24).putInt(24).putInt(0x66747970);
+        assertThat(read("audio/x-m4a", mp4.array()).mime()).isEqualTo("audio/mp4");
+    }
 }

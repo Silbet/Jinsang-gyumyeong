@@ -1,5 +1,6 @@
 package com.jinsang.auth;
 
+import com.jinsang.recording.OriginalAudioStorage;
 import com.jinsang.recording.RecordFailure;
 import com.jinsang.work.RecordJobLease;
 import java.time.Duration;
@@ -61,7 +62,8 @@ class WithdrawalService {
         db.update("DELETE FROM utterance WHERE revision_id IN (" + revisions + ")", id);
         db.update("DELETE FROM transcript_revision WHERE session_id IN (" + records + ")", id);
         // V7 원본 BLOB과 V3·V4·V10의 연결 정보, 재설정 토큰, 업로드 키는 FK로 함께 삭제된다.
-        db.update("DELETE FROM audio_asset WHERE session_id IN (" + records + ")", id);
+        OriginalAudioStorage.audioQueries(db).batchUpdate("DELETE FROM audio_asset WHERE session_id=?",
+                jobs, 10, (ps, job) -> ps.setLong(1, job.id()));
         db.update("DELETE FROM analysis_session WHERE owner_id=?", id);
         db.update("DELETE FROM password_reset_token WHERE user_id=?", id);
         if (db.update("DELETE FROM app_user WHERE id=?", id) != 1) throw new RecordFailure(409, "AUTH_REQUIRED");

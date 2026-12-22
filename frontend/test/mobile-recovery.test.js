@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { captureFrom, clock, finalizeCapture, importAudio, singleOggAudio } from '../src/records/capture.js'
-import { maskSelection, separateSpeech, splitAt } from '../src/records/review.js'
+import { evidenceWarning, reviewBody, maskSelection, separateSpeech, splitAt } from '../src/records/review.js'
 import { message, recordApi } from '../src/records/api.js'
 import { measurement } from '../src/records/measurement.js'
 import { nicknames } from '../src/records/nicknames.js'
@@ -98,4 +98,13 @@ test('업무 오류를 네트워크 오류로 안내하지 않는다', () => {
     'INVALID_UTTERANCE', 'INVALID_SPEAKER', 'INVALID_ROLE_MAPPING', 'EMPTY_TRANSCRIPT', 'INVALID_MASK_MODE',
     'INVALID_UPLOAD', 'INVALID_REQUEST']) assert.notEqual(message({ code }), message({}))
   assert.match(authMessage({ status: 409, code: 'AUTH_REQUIRED' }), /로그인/)
+})
+
+test('한쪽이 직접 추가한 발언뿐이면 확정 전 안내하고 녹음 기반 보완은 허용한다', () => {
+  const turns = [{ speaker: 'A', origin: 'STT', redactedText: '직원' },
+    { speaker: 'B', origin: 'MANUAL', redactedText: '고객' }]
+  assert.match(evidenceWarning(turns), /녹음/)
+  assert.equal(reviewBody('A', 'B', '', turns), null)
+  turns.push({ speaker: 'B', origin: 'CORRECTED', redactedText: '문의' })
+  assert.ok(reviewBody('A', 'B', '', turns))
 })

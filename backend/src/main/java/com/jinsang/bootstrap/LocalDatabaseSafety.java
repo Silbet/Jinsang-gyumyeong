@@ -104,7 +104,7 @@ public final class LocalDatabaseSafety implements ApplicationContextInitializer<
         String jdbcUrl() {
             return "jdbc:mysql://127.0.0.1:" + port + "/" + DATABASE
                     + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
-                    + "&connectTimeout=3000&socketTimeout=5000";
+                    + "&connectTimeout=3000&socketTimeout=45000&rewriteBatchedStatements=true";
         }
 
         String password() {

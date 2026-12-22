@@ -71,7 +71,7 @@ class SocialRedirectTest {
         var query = UriComponentsBuilder.fromUri(location).build().getQueryParams();
         assertThat(query.getFirst("scope")).isNotBlank();
         assertThat(URLDecoder.decode(query.getFirst("scope"), StandardCharsets.UTF_8).split(" +"))
-                .containsExactlyInAnyOrder("openid", "email");
+                .containsExactly("openid");
         assertThat(providers.findByRegistrationId("google").getProviderDetails().getUserInfoEndpoint().getUri())
                 .isNullOrEmpty();
         assertThat(query.getFirst("response_type")).isEqualTo("code");

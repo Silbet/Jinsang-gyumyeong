@@ -29,6 +29,11 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
             }
             String mime = audio.getContentType() == null ? ""
                     : audio.getContentType().split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+            mime = switch (mime) {
+                case "audio/x-wav" -> "audio/wav";
+                case "audio/x-m4a" -> "audio/mp4";
+                default -> mime;
+            };
             byte[] bytes = audio.getBytes();
             if (!matchesContainer(mime, bytes)) throw new RecordFailure(415, "UNSUPPORTED_AUDIO");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -48,7 +53,7 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
         int first = ByteBuffer.wrap(bytes).getInt();
         return switch (mime) {
             case "audio/wav" -> head.startsWith("RIFF") && head.startsWith("WAVE", 8)
-                    && head.contains("fmt ");
+                    && hasWaveFormat(bytes);
             case "audio/mpeg" -> mp3Frame(bytes);
             case "audio/aac" -> adtsFrames(bytes);
             case "audio/mp4" -> head.startsWith("ftyp", 4) && first >= 16 && first <= bytes.length;
@@ -74,6 +79,18 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
         return true;
     }
 
+    private static boolean hasWaveFormat(byte[] data) {
+        ByteBuffer chunks = ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int pos = 12; pos <= data.length - 8;) {
+            if (chunks.getInt(pos) == 0x20746d66) return true; // "fmt "
+            long size = Integer.toUnsignedLong(chunks.getInt(pos + 4));
+            long next = pos + 8L + size + (size & 1);
+            if (next > data.length) return false;
+            pos = (int) next;
+        }
+        return false;
+    }
+
     // ID3v2 메타데이터가 있으면 건너뛰고 MPEG Layer III 프레임 헤더를 확인한다.
     private static boolean mp3Frame(byte[] data) {
         int offset = 0;
@@ -84,6 +101,7 @@ record RecordingUpload(String key, Instant started, String mime, byte[] bytes, S
             }
             offset += 10;
             if (data[3] == 4 && (data[5] & 0x10) != 0) offset += 10;
+            while (offset < data.length && data[offset] == 0) offset++;
         }
         if (offset > data.length - 4) return false;
         int header = ByteBuffer.wrap(data, offset, 4).getInt();
