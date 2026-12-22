@@ -136,9 +136,15 @@ export function supplementBody(baseVersion, employeeSpeaker, userSpeaker, contex
   return review ? { baseVersion, ...review } : null
 }
 
+export function evidenceWarning(turns) {
+  const missing = ['A', 'B'].some(speaker => turns.some(t => t.speaker === speaker)
+    && !turns.some(t => t.speaker === speaker && t.origin !== 'MANUAL'))
+  return missing ? '두 화자 모두 녹음에서 나온 발언이 한 개 이상 필요해요. 직접 추가한 발언은 근거로 쓸 수 없어요.' : ''
+}
+
 export function reviewBody(employeeSpeaker, userSpeaker, context, turns) {
   const valid = value => value === 'A' || value === 'B'
-  if (!valid(employeeSpeaker) || !valid(userSpeaker) || !turns.length || lengthWarning(context, turns)
+  if (!valid(employeeSpeaker) || !valid(userSpeaker) || !turns.length || evidenceWarning(turns) || lengthWarning(context, turns)
     || turns.some(line => !valid(line.speaker) || !line.redactedText.trim())
     || new Set(turns.map(line => line.speaker)).size !== 2) return null
   return { employeeSpeaker, userSpeaker, contextRedacted: context.trim() || null,

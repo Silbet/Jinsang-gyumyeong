@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -46,6 +47,7 @@ public class TranscriptService {
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final RecordJobLease leases;
+    private final JdbcTemplate jdbc;
 
     @Autowired
     public TranscriptService(AnalysisSessionRepository sessionRepository,
@@ -54,9 +56,9 @@ public class TranscriptService {
                              AudioStorage audioStorage,
                              SttClient sttClient,
                              PlatformTransactionManager transactionManager,
-                             RecordJobLease leases) {
+                             RecordJobLease leases, JdbcTemplate jdbc) {
         this(sessionRepository, revisionRepository, utteranceRepository,
-                audioStorage, sttClient, transactionManager, Clock.systemUTC(), leases);
+                audioStorage, sttClient, transactionManager, Clock.systemUTC(), leases, jdbc);
     }
 
     TranscriptService(AnalysisSessionRepository sessionRepository,
@@ -65,7 +67,7 @@ public class TranscriptService {
                       AudioStorage audioStorage,
                       SttClient sttClient,
                       PlatformTransactionManager transactionManager,
-                      Clock clock, RecordJobLease leases) {
+                      Clock clock, RecordJobLease leases, JdbcTemplate jdbc) {
         this.sessionRepository = Objects.requireNonNull(sessionRepository);
         this.revisionRepository = Objects.requireNonNull(revisionRepository);
         this.utteranceRepository = Objects.requireNonNull(utteranceRepository);
@@ -74,6 +76,7 @@ public class TranscriptService {
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.clock = Objects.requireNonNull(clock);
         this.leases = Objects.requireNonNull(leases);
+        this.jdbc = Objects.requireNonNull(jdbc);
     }
 
     public record TranscribeOutcome(boolean created, TranscriptResponse transcript) {}
@@ -189,7 +192,7 @@ public class TranscriptService {
         var updated = attribute(revision.getId(), saved, request.turns(), candidate);
         utteranceRepository.deleteByRevisionId(revision.getId());
         utteranceRepository.flush();
-        List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
+        List<Utterance> savedUtterances = saveReviewed(revision.getId(), updated);
         revision.confirmReview(
                 request.employeeSpeaker(),
                 request.userSpeaker(),
@@ -284,7 +287,7 @@ public class TranscriptService {
                 request.contextRedacted(),
                 now));
         var updated = attribute(revision.getId(), base, reviewRequest.turns(), validated);
-        List<Utterance> savedUtterances = utteranceRepository.saveAll(updated);
+        List<Utterance> savedUtterances = saveReviewed(revision.getId(), updated);
         session.markPendingReview(nextVersion);
         sessionRepository.save(session);
 
@@ -396,6 +399,25 @@ public class TranscriptService {
                     manual ? null : turn.getEndMs(), original ? source.getConfidence() : null));
         }
         return result;
+    }
+
+    private List<Utterance> saveReviewed(long revisionId, List<Utterance> turns) {
+        jdbc.batchUpdate("""
+                INSERT INTO utterance (revision_id,seq_no,speaker,redacted_text,origin,review_status,
+                    mask_mode,start_ms,end_ms,confidence) VALUES (?,?,?,?,?,?,?,?,?,?)
+                """, turns, 100, (ps, turn) -> {
+            ps.setLong(1, revisionId);
+            ps.setInt(2, turn.getSeqNo());
+            ps.setString(3, turn.getSpeaker().name());
+            ps.setString(4, turn.getRedactedText());
+            ps.setString(5, turn.getOrigin().name());
+            ps.setString(6, turn.getReviewStatus().name());
+            ps.setString(7, turn.getMaskMode().name());
+            ps.setObject(8, turn.getStartMs());
+            ps.setObject(9, turn.getEndMs());
+            ps.setBigDecimal(10, turn.getConfidence());
+        });
+        return utteranceRepository.findByRevisionIdOrderBySeqNoAsc(revisionId);
     }
 
     private static boolean sameInformation(TranscriptRevision revision, List<Utterance> saved,

@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.IntStream;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 class AnalysisService {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AnalysisService.class);
     private final AnalysisSessionRepository sessions;
     private final TranscriptRevisionRepository revisions;
     private final UtteranceRepository utterances;
@@ -64,12 +66,23 @@ class AnalysisService {
         // 모델 응답을 기다리는 동안 DB 연결과 잠금을 점유하지 않는다.
         try {
             if (!leases.canStartProvider(job.lease())) throw expired();
-            Judgment result = client.evaluate(job.input());
+            // 기존 확정본에도 직접 추가한 발언만 있는 화자가 있을 수 있다.
+            boolean bothRecorded = job.input().turns().stream().filter(line -> !"MANUAL".equals(line.origin()))
+                    .map(Line::role).distinct().count() == 2;
+            Judgment result = bothRecorded ? client.evaluate(job.input())
+                    : new Judgment("NEEDS_INFO", null, null, null, null, null,
+                            "한쪽 화자의 발언이 모두 직접 추가되어 녹음 근거가 부족해요.",
+                            List.of("녹음에서 두 사람의 발언을 확인하고, 섞인 발언은 다른 화자로 분리할 수 있나요?"));
             if (result == null) throw Judgment.invalid();
             result.validate(job.input());
             return tx.execute(status -> save(id, job, result));
         } catch (RuntimeException ex) {
             var failure = ex instanceof RecordFailure known ? known : new RecordFailure(503, "ANALYSIS_FAILED");
+            // 외부 응답과 예외 메시지에는 대본이나 인증 정보가 포함될 수 있다.
+            String code = failure.getMessage();
+            LOG.warn("Analysis failed: code={}, cause={}",
+                    code != null && code.matches("[A-Z_]{1,64}") ? code : "ANALYSIS_FAILED",
+                    ex.getClass().getSimpleName());
             try {
                 leases.fail(job.lease(), failure.getMessage());
             } catch (RuntimeException ignored) {

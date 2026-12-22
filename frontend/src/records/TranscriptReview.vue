@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import {
   canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
   maskAllOccurrences, maskSelection, overlapsMaskToken, undoBatchMask, undoMask, separateSpeech, overlapsPrevious,
-  removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
+  evidenceWarning, removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
 } from './review.js'
 import { clock } from './capture.js'
 
@@ -24,7 +24,7 @@ const checked = ref(false)
 const tip = ref('')
 const requestKey = ref(crypto.randomUUID())
 const metrics = computed(() => reviewMetrics(context.value, turns.value))
-const warning = computed(() => lengthWarning(context.value, turns.value))
+const warning = computed(() => lengthWarning(context.value, turns.value) || evidenceWarning(turns.value))
 const noChange = computed(() => isSupplement.value &&
   unchanged(props.transcript, employee.value, self.value, context.value, turns.value))
 const body = computed(() => isSupplement.value
