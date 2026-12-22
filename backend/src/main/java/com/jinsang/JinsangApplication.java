@@ -9,7 +9,11 @@ public class JinsangApplication {
 
     public static void main(String[] args) {
         SpringApplication application = new SpringApplication(JinsangApplication.class);
-        application.addInitializers(new LocalDatabaseSafety());
+        if (args.length == 1 && "--spring.profiles.active=prod".equals(args[0])) {
+            application.addInitializers(new com.jinsang.bootstrap.ProductionSafety());
+        } else {
+            application.addInitializers(new LocalDatabaseSafety());
+        }
         application.run(args);
     }
 }

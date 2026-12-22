@@ -1,0 +1,9 @@
+**
+!frontend/package*.json
+!frontend/src/**
+!frontend/index.html
+!frontend/vite.config.js
+!backend/.mvn/**
+!backend/mvnw
+!backend/pom.xml
+!backend/src/main/**
