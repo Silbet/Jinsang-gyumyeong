@@ -111,6 +111,20 @@ test('반복 개인정보 일괄 가리기와 되돌리기, 한도 보호 및 �
   ])
   assert.deepEqual(maskAllOccurrences(new Map(), longTurns, '가나', ''), { ok: false, reason: 'TOO_LONG' })
   assert.equal(longTurns[1].redactedText, '가나 확인')
+
+  // 이미 존재하는 [가림] 토큰 내부는 부분 일치 문구로 덮어쓰지 않는다
+  const maskedTurns = draftTurns([
+    { id: 20, speaker: 'A', redactedText: '[가림] 고객, 김가림님 확인', origin: 'CORRECTED', maskMode: 'MANUAL' },
+    { id: 21, speaker: 'B', redactedText: '[가림]입니다.', origin: 'CORRECTED', maskMode: 'MANUAL' },
+  ])
+  const safeMask = maskAllOccurrences(new Map(), maskedTurns, '가림', '[가림] 메모의 김가림')
+  assert.equal(safeMask.ok, true)
+  assert.equal(safeMask.affectedTurns, 1)
+  assert.equal(safeMask.turnHits, 1)
+  assert.equal(safeMask.contextHits, 1)
+  assert.equal(maskedTurns[0].redactedText, '[가림] 고객, 김[가림]님 확인')
+  assert.equal(maskedTurns[1].redactedText, '[가림]입니다.')
+  assert.equal(safeMask.nextContext, '[가림] 메모의 김[가림]')
 })
 
 test('실시간 글자 수·발언 수 카운터와 잡음 STT 발언 삭제·복원을 검증한다', () => {

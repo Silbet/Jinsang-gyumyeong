@@ -161,28 +161,37 @@ export function undoMask(history, turn) {
   return true
 }
 
-// 사용자가 직접 선택한 문구와 정확히 일치하는 부분만 전체 발언·상황 설명에서 일괄 가림 처리한다.
+function replaceOutsideMasks(text, target) {
+  const segments = text.split('[가림]')
+  let hits = 0
+  const next = segments.map(segment => {
+    const parts = segment.split(target)
+    hits += parts.length - 1
+    return parts.join('[가림]')
+  }).join('[가림]')
+  return { next, hits }
+}
+
+// 사용자가 직접 선택한 문구와 정확히 일치하는 부분만 기존 [가림] 토큰 밖에서 일괄 가림 처리한다.
 export function maskAllOccurrences(history, turns, target, context = '') {
   if (typeof target !== 'string' || target.trim().length < 2) return { ok: false, reason: 'SHORT' }
   if (target.includes('[가림]')) return { ok: false, reason: 'ALREADY_MASKED' }
   const safeContext = context ?? ''
-  const contextParts = safeContext.split(target)
-  const contextHits = contextParts.length - 1
-  const nextContext = contextHits > 0 ? contextParts.join('[가림]') : safeContext
+  const contextResult = replaceOutsideMasks(safeContext, target)
+  const contextHits = contextResult.hits
+  const nextContext = contextHits > 0 ? contextResult.next : safeContext
   if (nextContext.length > maxText) return { ok: false, reason: 'TOO_LONG' }
 
   const planned = []
   let turnHits = 0
   let nextTotal = nextContext.length
   for (const turn of turns) {
-    const parts = turn.redactedText.split(target)
-    const hits = parts.length - 1
-    if (hits > 0) {
-      const nextText = parts.join('[가림]')
-      if (nextText.length > maxText) return { ok: false, reason: 'TOO_LONG' }
-      planned.push({ turn, nextText, hits })
-      turnHits += hits
-      nextTotal += nextText.length
+    const result = replaceOutsideMasks(turn.redactedText, target)
+    if (result.hits > 0) {
+      if (result.next.length > maxText) return { ok: false, reason: 'TOO_LONG' }
+      planned.push({ turn, nextText: result.next, hits: result.hits })
+      turnHits += result.hits
+      nextTotal += result.next.length
     } else {
       nextTotal += turn.redactedText.length
     }
