@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  customerProfile, difficultyMeta, engineLabel, evaluateSimulator, fetchScenarios, filterScenarios,
-  moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage, tensionTone,
+  WORKPLACE_FILTERS, customerProfile, difficultyMeta, engineLabel, evaluateSimulator,
+  fetchScenarios, filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi,
+  simulatorMessage, tensionTone,
 } from '../src/records/simulator.js'
 
 test('filters scenarios by workplace and difficulty and maps status badges', () => {
@@ -33,6 +34,14 @@ test('filters scenarios by workplace and difficulty and maps status badges', () 
 
   assert.equal(difficultyMeta('EASY').label, '입문')
   assert.match(difficultyMeta('HARD').hint, /강성/)
+  assert.equal(WORKPLACE_FILTERS.length, 9)
+  assert.deepEqual(
+    filterScenarios([
+      { code: 'SIM-HOSPITAL-01', workplace: 'HOSPITAL', difficulty: 'EASY' },
+      { code: 'SIM-HOTEL-02', workplace: 'HOTEL', difficulty: 'HARD' },
+    ], 'HOTEL', 'HARD').map(s => s.code),
+    ['SIM-HOTEL-02'],
+  )
 })
 
 test('simulatorApi fetches scenarios, sends turns, evaluates, and validates client payloads', async () => {

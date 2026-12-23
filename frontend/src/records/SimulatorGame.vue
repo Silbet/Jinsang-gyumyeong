@@ -43,6 +43,13 @@ const chatEnd = ref(null)
 let copyTimer = null
 let sessionGen = 0
 
+const workplaceFilters = computed(() => {
+  const remote = catalog.value?.workplaces
+  if (Array.isArray(remote) && remote.length) {
+    return [{ code: 'ALL', label: '전체 직종' }, ...remote]
+  }
+  return WORKPLACE_FILTERS
+})
 const filteredScenarios = computed(() =>
   filterScenarios(catalog.value?.scenarios, workplace.value, difficulty.value),
 )
@@ -236,7 +243,7 @@ onBeforeUnmount(() => {
 
             <div class="filter-pills" role="group" aria-label="직종 필터">
               <button
-                v-for="w in WORKPLACE_FILTERS"
+                v-for="w in workplaceFilters"
                 :key="w.code"
                 type="button"
                 class="sim-pill"

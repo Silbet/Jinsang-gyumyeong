@@ -45,15 +45,15 @@ class SimulatorTest {
     }
 
     @Test
-    void lists8ScenariosAcross4WorkplacesAnd3DifficultiesAlignedWithRulesV1() throws Exception {
+    void lists16ScenariosAcross8WorkplacesAnd3DifficultiesAlignedWithRulesV1() throws Exception {
         var res = controller.scenarios(validReq);
         assertThat(res.getHeaders().getCacheControl()).isEqualTo("no-store");
         var body = res.getBody();
         assertThat(body).isNotNull();
         assertThat(body.engine()).isEqualTo("RULE_GUIDE");
-        assertThat(body.workplaces()).hasSize(4);
+        assertThat(body.workplaces()).hasSize(8);
         assertThat(body.difficulties()).hasSize(3);
-        assertThat(body.scenarios()).hasSize(8);
+        assertThat(body.scenarios()).hasSize(16);
         assertThat(body.disclaimer()).contains("100% 가상");
 
         JsonNode rulesRoot;
@@ -64,13 +64,25 @@ class SimulatorTest {
         for (JsonNode rule : rulesRoot.path("rules")) {
             validRules.add(rule.path("id").asText());
         }
+        var forbiddenInternalCode = java.util.regex.Pattern.compile(
+                "rules-v1|\\b(P[1-6]|CO[12]|RV[12]|PR[12]|V[12]|G[1-3]|D[12]|A0[1-8]|B0[1-8]|C0[1-8]|D0[1-8]|SEVERE)\\b");
+        Set<String> coveredWorkplaces = new HashSet<>();
         for (var sc : body.scenarios()) {
+            coveredWorkplaces.add(sc.workplace());
             assertThat(sc.personaCode()).matches("^[A-D]0[1-8]$");
             assertThat(sc.personaName()).isNotBlank();
             assertThat(sc.ruleIds()).isNotEmpty();
             assertThat(validRules).containsAll(sc.ruleIds());
             assertThat(sc.initialSuggestions()).hasSize(3);
+            for (String text : List.of(sc.title(), sc.personaName(), sc.summary(), sc.openingLine(), sc.goal())) {
+                assertThat(forbiddenInternalCode.matcher(text).find())
+                        .as("Scenario %s exposes internal code in: %s", sc.code(), text)
+                        .isFalse();
+            }
         }
+        assertThat(coveredWorkplaces).containsExactlyInAnyOrder(
+                "CAFE", "CONVENIENCE", "RESTAURANT", "CALL_CENTER",
+                "RETAIL", "HOSPITAL", "SALON", "HOTEL");
     }
 
     @Test
