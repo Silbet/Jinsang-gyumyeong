@@ -30,7 +30,8 @@ class SimulatorService {
                 .map(s -> new ScenarioSummary(
                         s.code(), s.workplace(), s.workplaceLabel(),
                         s.difficulty(), s.difficultyLabel(),
-                        s.title(), s.summary(), s.openingLine(), s.goal(),
+                        s.title(), s.personaCode(), s.personaName(),
+                        s.summary(), s.openingLine(), s.goal(),
                         s.ruleIds(), s.maxTurns(), s.initialTension(), s.safetyScenario(),
                         s.initialSuggestions()))
                 .toList();
@@ -155,7 +156,8 @@ class SimulatorService {
 
     public record ScenarioSummary(String code, String workplace, String workplaceLabel,
                                   String difficulty, String difficultyLabel,
-                                  String title, String summary, String openingLine, String goal,
+                                  String title, String personaCode, String personaName,
+                                  String summary, String openingLine, String goal,
                                   List<String> ruleIds, int maxTurns, int initialTension,
                                   boolean safetyScenario, List<String> initialSuggestions) {}
 

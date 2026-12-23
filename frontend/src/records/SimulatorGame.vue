@@ -3,9 +3,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft, Check, CheckCircle2, Copy, Gamepad2, RotateCcw, Send, ShieldAlert, Sparkles,
 } from 'lucide-vue-next'
+import firstSheet from './art/o.webp'
+import secondSheet from './art/n.webp'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, evaluateSimulator, fetchScenarios,
+  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, customerProfile, evaluateSimulator, fetchScenarios,
   filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage,
   tensionTone,
 } from './simulator.js'
@@ -44,6 +46,7 @@ let sessionGen = 0
 const filteredScenarios = computed(() =>
   filterScenarios(catalog.value?.scenarios, workplace.value, difficulty.value),
 )
+const activeProfile = computed(() => customerProfile(activeScenario.value))
 const hints = computed(() => privacyHints(draft.value))
 const trimmedLen = computed(() => draft.value.trim().length)
 const employeeTurnCount = computed(() => messages.value.filter(m => m.speaker === 'EMPLOYEE').length)
@@ -276,7 +279,26 @@ onBeforeUnmount(() => {
                   <span class="sc-chip" :class="`diff-${sc.difficulty.toLowerCase()}`">{{ sc.difficultyLabel }}</span>
                   <span class="sc-turns tabular-nums">최대 {{ sc.maxTurns }}턴</span>
                 </div>
-                <h2 class="sc-title">{{ sc.title }}</h2>
+                <div class="sc-persona-row">
+                  <div class="kakao-avatar is-sm" :class="{ 'is-safety': sc.safetyScenario }" aria-hidden="true">
+                    <svg
+                      v-if="customerProfile(sc).art"
+                      :viewBox="customerProfile(sc).art.box"
+                      width="32"
+                      height="32"
+                      preserveAspectRatio="xMidYMid meet"
+                      overflow="hidden"
+                    >
+                      <image v-if="customerProfile(sc).art.sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+                      <image v-else :href="secondSheet" width="1402" height="1122" />
+                    </svg>
+                    <ShieldAlert v-else :size="18" class="avatar-safety-icon" />
+                  </div>
+                  <div class="sc-persona-copy">
+                    <span class="sc-persona-name">{{ customerProfile(sc).name }}</span>
+                    <h2 class="sc-title">{{ sc.title }}</h2>
+                  </div>
+                </div>
                 <p class="sc-summary">{{ sc.summary }}</p>
                 <blockquote class="sc-opening">“{{ sc.openingLine }}”</blockquote>
                 <button type="button" class="btn-outline sc-start-btn" @click="startScenario(sc)">
@@ -333,22 +355,65 @@ onBeforeUnmount(() => {
           </p>
         </section>
 
-        <!-- 대화 로그 -->
+        <!-- 대화 로그 (카카오톡 스타일 손님 프로필) -->
         <section class="section-block chat-stage" aria-label="시뮬레이션 대화">
           <div v-for="(msg, idx) in messages" :key="idx" class="chat-turn" :class="msg.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'">
-            <div class="chat-meta">
-              <strong>{{ msg.speaker === 'EMPLOYEE' ? '나 (직원)' : '가상 손님' }}</strong>
-              <span v-if="msg.mood" class="mood-tag" :class="`tone-${moodBadge(msg.mood).tone}`">
-                {{ moodBadge(msg.mood).label }}
-              </span>
-            </div>
-            <div class="chat-bubble">{{ msg.text }}</div>
-            <p v-if="msg.coaching" class="turn-coaching">
-              <Sparkles :size="13" style="flex-shrink: 0; margin-top: 2px" aria-hidden="true" />
-              <span>{{ msg.coaching }}</span>
-            </p>
+            <template v-if="msg.speaker === 'CUSTOMER'">
+              <div class="kakao-avatar" :class="{ 'is-safety': activeProfile.isSafety }" aria-hidden="true">
+                <svg
+                  v-if="activeProfile.art"
+                  :viewBox="activeProfile.art.box"
+                  width="38"
+                  height="38"
+                  preserveAspectRatio="xMidYMid meet"
+                  overflow="hidden"
+                >
+                  <image v-if="activeProfile.art.sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+                  <image v-else :href="secondSheet" width="1402" height="1122" />
+                </svg>
+                <ShieldAlert v-else :size="20" class="avatar-safety-icon" />
+              </div>
+              <div class="chat-body-col">
+                <div class="chat-meta">
+                  <strong class="kakao-name">{{ activeProfile.name }}</strong>
+                  <span v-if="msg.mood" class="mood-tag" :class="`tone-${moodBadge(msg.mood).tone}`">
+                    {{ moodBadge(msg.mood).label }}
+                  </span>
+                </div>
+                <div class="chat-bubble is-kakao-cust">{{ msg.text }}</div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="chat-meta">
+                <strong>나 (직원)</strong>
+              </div>
+              <div class="chat-bubble is-kakao-emp">{{ msg.text }}</div>
+              <p v-if="msg.coaching" class="turn-coaching">
+                <Sparkles :size="13" style="flex-shrink: 0; margin-top: 2px" aria-hidden="true" />
+                <span>{{ msg.coaching }}</span>
+              </p>
+            </template>
           </div>
-          <p v-if="busy" class="page-desc" role="status">가상 손님이 반응을 생각하고 있어요…</p>
+          <div v-if="busy" class="chat-turn is-cust" role="status">
+            <div class="kakao-avatar" :class="{ 'is-safety': activeProfile.isSafety }" aria-hidden="true">
+              <svg
+                v-if="activeProfile.art"
+                :viewBox="activeProfile.art.box"
+                width="38"
+                height="38"
+                preserveAspectRatio="xMidYMid meet"
+                overflow="hidden"
+              >
+                <image v-if="activeProfile.art.sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+                <image v-else :href="secondSheet" width="1402" height="1122" />
+              </svg>
+              <ShieldAlert v-else :size="20" class="avatar-safety-icon" />
+            </div>
+            <div class="chat-body-col">
+              <div class="chat-meta"><strong class="kakao-name">{{ activeProfile.name }}</strong></div>
+              <div class="chat-bubble is-kakao-cust is-typing">답변을 생각하고 있어요…</div>
+            </div>
+          </div>
           <p v-if="evaluating" class="page-desc" role="status">응대 내용을 돌아보며 피드백을 정리하고 있어요…</p>
           <div ref="chatEnd"></div>
         </section>
@@ -530,7 +595,10 @@ onBeforeUnmount(() => {
 .sc-chip.diff-normal { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .sc-chip.diff-hard { background: var(--status-danger-bg); color: var(--status-danger-ink); }
 .sc-turns { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-muted); }
-.sc-title { margin: 2px 0 0; font-size: 16px; font-weight: 800; color: var(--ink-primary); line-height: 1.38; }
+.sc-persona-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.sc-persona-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sc-persona-name { font-size: 12px; font-weight: 700; color: var(--accent-coral); }
+.sc-title { margin: 0; font-size: 16px; font-weight: 800; color: var(--ink-primary); line-height: 1.38; }
 .sc-summary { margin: 0; font-size: 13px; color: var(--ink-secondary); line-height: 1.5; }
 .sc-opening {
   margin: 4px 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-subtle);
@@ -564,10 +632,23 @@ onBeforeUnmount(() => {
 }
 
 .chat-stage { display: flex; flex-direction: column; gap: 14px; }
-.chat-turn { display: flex; flex-direction: column; gap: 5px; max-width: 92%; }
-.chat-turn.is-cust { align-self: flex-start; }
-.chat-turn.is-emp { align-self: flex-end; align-items: flex-end; }
-.chat-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); }
+.chat-turn { display: flex; flex-direction: column; gap: 5px; max-width: 94%; }
+.chat-turn.is-cust { align-self: flex-start; flex-direction: row; align-items: flex-start; gap: 10px; }
+.chat-turn.is-emp { align-self: flex-end; align-items: flex-end; max-width: 88%; }
+.chat-body-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
+.kakao-avatar {
+  width: 44px; height: 44px; border-radius: 16px; flex-shrink: 0;
+  background: #FFF7ED; border: 1.5px solid rgba(234, 88, 12, 0.22);
+  box-shadow: 0 2px 8px rgba(20, 20, 22, 0.06);
+  display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.kakao-avatar.is-sm { width: 38px; height: 38px; border-radius: 14px; }
+.kakao-avatar.is-safety {
+  background: var(--status-danger-bg); border-color: rgba(185, 28, 28, 0.28);
+}
+.avatar-safety-icon { color: var(--status-danger-ink); }
+.kakao-name { color: var(--ink-primary); font-weight: 800; font-size: 12.5px; }
+.chat-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); }
 .mood-tag { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .mood-tag.tone-calm { background: #ECFDF5; color: #047857; }
 .mood-tag.tone-warn { background: var(--status-warn-bg); color: var(--status-warn-ink); }
@@ -576,7 +657,16 @@ onBeforeUnmount(() => {
   padding: 12px 15px; border-radius: 16px; font-size: 14px; font-weight: 600; line-height: 1.55;
   color: var(--ink-primary); background: var(--surface-subtle); overflow-wrap: anywhere;
 }
-.chat-turn.is-emp .chat-bubble { background: var(--ink-primary); color: #FFFFFF; }
+.chat-bubble.is-kakao-cust {
+  border-radius: 4px 16px 16px 16px;
+  background: #FFFFFF; border: 1px solid var(--hairline);
+  box-shadow: 0 2px 6px rgba(20, 20, 22, 0.04);
+}
+.chat-bubble.is-typing { color: var(--ink-muted); font-weight: 500; }
+.chat-turn.is-emp .chat-bubble {
+  border-radius: 16px 4px 16px 16px;
+  background: var(--ink-primary); color: #FFFFFF;
+}
 .turn-coaching {
   margin: 2px 0 0; padding: 7px 11px; border-radius: 11px; background: var(--status-warn-bg);
   color: var(--ink-primary); font-size: 12.5px; line-height: 1.48; display: flex; align-items: flex-start; gap: 6px;
