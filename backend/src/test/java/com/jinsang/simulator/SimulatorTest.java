@@ -270,4 +270,44 @@ class SimulatorTest {
         assertThat(calibratedRude.score()).isLessThanOrEqualTo(35);
         assertThat(calibratedRude.grade()).isEqualTo("D");
     }
+
+    @Test
+    void mixesGoodTrapAndBadChoicesAcrossAll16ScenariosWithVariedPositions() {
+        Set<Integer> goodIndices = new HashSet<>();
+        for (var sc : catalog.all()) {
+            for (var choices : List.of(sc.initialSuggestions(), sc.followUpSuggestions())) {
+                int goodIdx = -1;
+                boolean hasBad = false;
+                boolean hasCaving = false;
+                for (int i = 0; i < choices.size(); i++) {
+                    String compact = choices.get(i).replaceAll("\\s+", "");
+                    boolean esc = OpenAiSimulatorClient.isEscalationPhrase(compact);
+                    boolean cave = OpenAiSimulatorClient.isCavingPhrase(compact);
+                    if (esc) {
+                        hasBad = true;
+                        var badTurn = OpenAiSimulatorClient.ruleTurn(sc, choices.get(i), sc.initialTension(), 1);
+                        assertThat(badTurn.customerMood()).as("bad choice in %s", sc.code()).isEqualTo("ESCALATED");
+                        assertThat(badTurn.tensionDelta()).as("bad delta in %s", sc.code()).isPositive();
+                    } else if (cave) {
+                        hasCaving = true;
+                    } else {
+                        goodIdx = i;
+                        var goodTurn = OpenAiSimulatorClient.ruleTurn(sc, choices.get(i), sc.initialTension(), 1);
+                        assertThat(goodTurn.tensionDelta()).as("good delta in %s", sc.code()).isNegative();
+                    }
+                }
+                assertThat(goodIdx).as("scenario %s must have a good choice", sc.code()).isNotNegative();
+                assertThat(hasBad).as("scenario %s must include an escalation bad choice", sc.code()).isTrue();
+                assertThat(hasCaving).as("scenario %s must include a caving trap choice", sc.code()).isTrue();
+                if (choices == sc.initialSuggestions()) {
+                    goodIndices.add(goodIdx);
+                }
+            }
+            String recommended = OpenAiSimulatorClient.bestSuggestion(sc.initialSuggestions(), sc.followUpSuggestions());
+            String recCompact = recommended.replaceAll("\\s+", "");
+            assertThat(OpenAiSimulatorClient.isEscalationPhrase(recCompact)).isFalse();
+            assertThat(OpenAiSimulatorClient.isCavingPhrase(recCompact)).isFalse();
+        }
+        assertThat(goodIndices).containsExactlyInAnyOrder(0, 1, 2);
+    }
 }
