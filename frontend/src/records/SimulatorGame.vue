@@ -427,7 +427,7 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>
               <div class="chat-meta">
-                <strong>나 (직원)</strong>
+                <strong>나(직원)</strong>
               </div>
               <div class="chat-bubble is-kakao-emp">{{ msg.text }}</div>
               <p v-if="msg.coaching" class="turn-coaching">
@@ -643,10 +643,6 @@ onBeforeUnmount(() => {
 }
 .sim-pill.is-sub { min-height: 32px; font-size: 12px; }
 .sim-pill.is-active { background: var(--ink-primary); border-color: var(--ink-primary); color: #FFFFFF; }
-.engine-pill {
-  padding: 2px 9px; border-radius: 999px; background: var(--surface-subtle);
-  color: var(--ink-secondary); font-size: 11px; font-weight: 700;
-}
 .scenario-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 680px) { .scenario-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .scenario-card {
@@ -657,7 +653,6 @@ onBeforeUnmount(() => {
 .sc-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sc-chip { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .sc-chip.is-work { background: var(--surface-subtle); color: var(--ink-primary); }
-.sc-chip.is-rule { background: var(--surface-subtle); color: var(--ink-secondary); }
 .sc-chip.diff-easy { background: #ECFDF5; color: #047857; }
 .sc-chip.diff-normal { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .sc-chip.diff-hard { background: var(--status-danger-bg); color: var(--status-danger-ink); }

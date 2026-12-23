@@ -40,10 +40,9 @@ function isSevereForRole(role) {
 }
 
 const selfIsSevere = computed(() => isSevereForRole(userRole.value))
-const otherIsSevere = computed(() => {
-  if (!userRole.value) return safety.value
-  return isSevereForRole(userRole.value === 'EMPLOYEE' ? 'CUSTOMER' : 'EMPLOYEE')
-})
+const otherIsSevere = computed(() =>
+  isSevereForRole(userRole.value === 'EMPLOYEE' ? 'CUSTOMER' : 'EMPLOYEE'),
+)
 
 const safetyBannerText = computed(() => {
   if (selfIsSevere.value && otherIsSevere.value) {
@@ -75,14 +74,17 @@ const heroBadge = computed(() => {
   if (badges.value.size) {
     const [index, badge] = badges.value.entries().next().value
     const finding = props.detail.result?.findings?.[index]
-    return { ...badge, roleLabel: roleLabel(finding?.role, props.detail.transcript) }
+    const label = roleLabel(finding?.role, props.detail.transcript)
+    if (!label) return null
+    return { ...badge, roleLabel: label }
   }
   const findings = props.detail.result?.findings ?? []
   const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
   if (!hit) return null
   const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
-  if (!card) return null
-  return { ...card, roleLabel: roleLabel(hit.role, props.detail.transcript) }
+  const label = roleLabel(hit.role, props.detail.transcript)
+  if (!card || !label) return null
+  return { ...card, roleLabel: label }
 })
 
 const turns = computed(() => props.detail.transcript?.turns ?? [])

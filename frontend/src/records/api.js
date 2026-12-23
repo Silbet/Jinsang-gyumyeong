@@ -61,20 +61,26 @@ export const states = {
 export const verdicts = { NEITHER: '진상 없음', BOTH: '막상막하', EMPLOYEE: '직원 진상', CUSTOMER: '고객 진상' }
 export const levels = { NONE: '없음', MILD: '경미', CAUTION: '주의', SEVERE: '심각' }
 
+const isAssignedSpeaker = speaker => speaker === 'A' || speaker === 'B'
+
 export function resolveUserRole(transcript) {
-  if (!transcript?.employeeSpeaker || !transcript?.userSpeaker) return 'EMPLOYEE'
+  if (!isAssignedSpeaker(transcript?.employeeSpeaker) || !isAssignedSpeaker(transcript?.userSpeaker)) {
+    return 'EMPLOYEE'
+  }
   return transcript.userSpeaker === transcript.employeeSpeaker ? 'EMPLOYEE' : 'CUSTOMER'
 }
 
 export function roleLabel(role, transcript = null) {
+  if (role !== 'EMPLOYEE' && role !== 'CUSTOMER') return ''
   const selfRole = resolveUserRole(transcript)
   const base = role === 'EMPLOYEE' ? '직원' : '고객'
   return role === selfRole ? `${base}(나)` : base
 }
 
 export function turnSpeakerLabel(speaker, transcript) {
-  if (!speaker || !transcript?.employeeSpeaker) {
-    return speaker === 'A' ? '화자 A' : speaker === 'B' ? '화자 B' : '화자 선택'
+  if (!isAssignedSpeaker(speaker)) return '화자 선택'
+  if (!isAssignedSpeaker(transcript?.employeeSpeaker)) {
+    return speaker === 'A' ? '화자 A' : '화자 B'
   }
   const role = speaker === transcript.employeeSpeaker ? 'EMPLOYEE' : 'CUSTOMER'
   return roleLabel(role, transcript)

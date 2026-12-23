@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ShieldAlert } from 'lucide-vue-next'
 import { NICKNAME_CATALOG, nicknames, safetyFirst } from './nicknames.js'
-import { levels, roleLabel, verdicts } from './api.js'
+import { levels, resolveUserRole, roleLabel, verdicts } from './api.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 
@@ -14,6 +14,27 @@ const emit = defineEmits(['done'])
 
 const safety = computed(() => safetyFirst(props.detail.result))
 const badges = computed(() => nicknames(props.detail))
+const userRole = computed(() => resolveUserRole(props.detail.transcript))
+
+function isSevereForRole(role) {
+  const res = props.detail.result
+  if (!res || !role) return false
+  const sideLevel = role === 'EMPLOYEE' ? res.employeeLevel : res.customerLevel
+  if (sideLevel === 'SEVERE') return true
+  return !!res.findings?.some(f => f.role === role && (
+    f.level === 'SEVERE' ||
+    ['성희롱·성적 접촉', '신체 위협·폭력', '신체 위협·폭력·기물 파손'].includes(f.type)
+  ))
+}
+
+const safetyTagline = computed(() => {
+  const selfSevere = isSevereForRole(userRole.value)
+  const otherSevere = isSevereForRole(userRole.value === 'EMPLOYEE' ? 'CUSTOMER' : 'EMPLOYEE')
+  if (selfSevere && !otherSevere) {
+    return '심각한 표현이 확인됐어요. 지금 바로 대화를 멈추고 감정을 가라앉혀 주세요.'
+  }
+  return '안전이 먼저예요. 위험하다면 대화를 멈추고 도움을 요청하세요.'
+})
 
 const TYPE_FALLBACK_CODE = {
   '보상·특혜 압박': 'v2:A01',
@@ -29,14 +50,17 @@ const heroBadge = computed(() => {
   if (badges.value.size) {
     const [index, badge] = badges.value.entries().next().value
     const finding = props.detail.result?.findings?.[index]
-    return { ...badge, roleLabel: roleLabel(finding?.role, props.detail.transcript) }
+    const label = roleLabel(finding?.role, props.detail.transcript)
+    if (!label) return null
+    return { ...badge, roleLabel: label }
   }
   const findings = props.detail.result?.findings ?? []
   const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
   if (!hit) return null
   const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
-  if (!card) return null
-  return { ...card, roleLabel: roleLabel(hit.role, props.detail.transcript) }
+  const label = roleLabel(hit.role, props.detail.transcript)
+  if (!card || !label) return null
+  return { ...card, roleLabel: label }
 })
 
 let timer = null
@@ -107,7 +131,7 @@ onBeforeUnmount(() => {
         “{{ heroBadge.example }}”
       </p>
       <p v-else-if="safety" class="reveal-tagline is-safety">
-        안전이 먼저예요. 위험하다면 대화를 멈추고 도움을 요청하세요.
+        {{ safetyTagline }}
       </p>
 
       <div class="reveal-levels">

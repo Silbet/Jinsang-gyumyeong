@@ -21,9 +21,19 @@ const props = defineProps({
 const emit = defineEmits(['confirm', 'discard', 'cancel', 'listen', 'step-change'])
 const isSupplement = computed(() => props.mode === 'supplement')
 const turns = ref(draftTurns(props.transcript.utterances))
-const employee = ref(props.transcript.employeeSpeaker || '')
-// 진상규명 사용자는 항상 직원(나)이므로 선택한 화자를 직원·본인 화자로 함께 설정한다.
-const self = computed(() => employee.value)
+const isAssigned = speaker => speaker === 'A' || speaker === 'B'
+const employee = ref(isAssigned(props.transcript.employeeSpeaker) ? props.transcript.employeeSpeaker : '')
+const isLegacyCustomerSelf = computed(() =>
+  isSupplement.value
+  && isAssigned(props.transcript.employeeSpeaker)
+  && isAssigned(props.transcript.userSpeaker)
+  && props.transcript.userSpeaker !== props.transcript.employeeSpeaker,
+)
+// 진상규명 사용자는 기본적으로 직원(나)이며, 보완 모드에서 기존 고객 관점 레거시 기록만 예외적으로 보존한다.
+const self = computed(() => {
+  if (!employee.value) return ''
+  return isLegacyCustomerSelf.value ? customerSpeaker.value : employee.value
+})
 const step = ref(props.mode === 'supplement' || Boolean(employee.value) ? 2 : 1)
 watch(step, value => emit('step-change', value), { immediate: true })
 const context = ref(props.transcript.contextRedacted ?? '')
@@ -54,9 +64,10 @@ function selectMySpeaker(speaker) {
 }
 
 function speakerDisplay(speaker) {
-  if (!speaker) return '화자 선택'
+  if (!isAssigned(speaker)) return '화자 선택'
   if (employee.value) {
-    return speaker === employee.value ? '직원(나)' : '고객'
+    const base = speaker === employee.value ? '직원' : '고객'
+    return self.value === speaker ? `${base}(나)` : base
   }
   return speaker === 'A' ? '화자 A' : '화자 B'
 }
@@ -358,7 +369,12 @@ function edit(action, index) {
             <span>화자 다시 고르기</span>
           </button>
           <span class="rv-role-summary">
-            나(직원): 화자 {{ employee }} · 고객: 화자 {{ customerSpeaker }}
+            <template v-if="isLegacyCustomerSelf">
+              직원: 화자 {{ employee }} · 고객(나): 화자 {{ customerSpeaker }}
+            </template>
+            <template v-else>
+              나(직원): 화자 {{ employee }} · 고객: 화자 {{ customerSpeaker }}
+            </template>
           </span>
         </div>
 
