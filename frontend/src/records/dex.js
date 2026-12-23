@@ -1,13 +1,11 @@
 import { validId } from './api.js'
 
 export const DEX_CATEGORIES = [
-  { code: 'ALL', label: '전체 42종' },
+  { code: 'ALL', label: '전체 32종' },
   { code: 'A', label: '보상·특혜 압박' },
   { code: 'B', label: '폭언·모욕' },
   { code: 'C', label: '반복 요구·운영 방해' },
   { code: 'D', label: '수칙 위반·타인 방해' },
-  { code: 'E', label: '강요·사생활·권한 경계' },
-  { code: 'F', label: '안전 경보 · 심각 위험' },
 ]
 
 const SEVERITY_META = {
@@ -94,7 +92,7 @@ export async function fetchBehaviorDex(api) {
 }
 
 export async function submitDexQuiz(api, code, selectedIndex) {
-  if (!/^[A-F]0[1-8]$/.test(String(code ?? '')) || !Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex > 2) {
+  if (!/^[A-D]0[1-8]$/.test(String(code ?? '')) || !Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex > 2) {
     throw Object.assign(new Error('Invalid quiz submission'), { code: 'INVALID_DEX_REQUEST' })
   }
   const data = await api(`/${encodeURIComponent(code)}/quiz`, {
