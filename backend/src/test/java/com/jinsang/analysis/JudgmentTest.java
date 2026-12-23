@@ -115,6 +115,8 @@ class JudgmentTest {
         result.validate(input);
         assertThat(result.displayFindings()).extracting(Finding::nicknameCode)
                 .containsExactly("v2:B05", null, "v2:C03");
+        assertThat(new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안",
+                "V1", "B05").nicknameCode()).isEqualTo("v2:B05");
         for (String code : List.of("v2:B09", "v2:A03", "v3:B05", "N01")) {
             assertThat(new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안",
                     "V1", code).nicknameCode()).isNull();

@@ -57,12 +57,22 @@ public record Judgment(String status, List<Finding> findings, String summary, St
         }
 
         public Finding {
-            if (level != Level.CAUTION || nicknameCode == null || !nicknameCode.matches("v2:[A-D]0[1-8]")
-                    || !matchesNickname(type, nicknameCode)) {
+            String normalized = normalizeNicknameCode(nicknameCode);
+            if (level != Level.CAUTION || normalized == null || !matchesNickname(type, normalized)) {
                 nicknameCode = null;
+            } else {
+                nicknameCode = normalized;
             }
             primaryEvidence = primaryEvidence == null ? List.of() : List.copyOf(primaryEvidence);
             contextEvidenceIds = contextEvidenceIds == null ? List.of() : List.copyOf(contextEvidenceIds);
+        }
+
+        private static String normalizeNicknameCode(String raw) {
+            if (raw == null) return null;
+            String trimmed = raw.trim();
+            if (trimmed.matches("v2:[A-D]0[1-8]")) return trimmed;
+            if (trimmed.matches("[A-D]0[1-8]")) return "v2:" + trimmed;
+            return null;
         }
     }
 
