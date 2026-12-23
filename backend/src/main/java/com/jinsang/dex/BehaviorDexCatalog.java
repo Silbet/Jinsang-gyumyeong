@@ -48,7 +48,7 @@ class BehaviorDexCatalog {
         if (code == null || code.isBlank()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(byCode.get(code.trim().toUpperCase()));
+        return Optional.ofNullable(byCode.get(code));
     }
 
     private static List<BehaviorEntry> loadAndValidate(ObjectMapper json) {

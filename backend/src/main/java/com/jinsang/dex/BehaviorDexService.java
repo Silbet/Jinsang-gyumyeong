@@ -97,7 +97,7 @@ class BehaviorDexService {
                     false,
                     false,
                     alreadyUnlocked,
-                    entry.trickyCase().distinction(),
+                    "보기에서 실제로 확인된 행동과 그 전후 상황을 다시 살펴보세요.",
                     null,
                     null);
         }

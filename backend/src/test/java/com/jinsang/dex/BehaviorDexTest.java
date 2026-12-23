@@ -12,6 +12,7 @@ import com.jinsang.recording.RecordFailure;
 import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Optional;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -139,7 +140,9 @@ class BehaviorDexTest {
         assertThat(wrong).isNotNull();
         assertThat(wrong.correct()).isFalse();
         assertThat(wrong.unlocked()).isFalse();
-        assertThat(wrong.hint()).isNotBlank();
+        assertThat(wrong.hint()).isNotBlank().isNotEqualTo(entry.trickyCase().distinction());
+        assertThat(wrong.explanation()).isNull();
+        assertThat(wrong.dex()).isNull();
         assertThat(wrong.dex()).isNull();
 
         // Correct answer unlocks A01 and computes overall + category completion rates
@@ -191,6 +194,11 @@ class BehaviorDexTest {
         assertThatThrownBy(() -> controller.submitQuiz("A01",
                 new BehaviorDexService.QuizSubmitRequest(0), crossOriginReq))
                 .hasMessage("REQUEST_ORIGIN_REJECTED");
+        for (String code : List.of("a01", " A01", "E07", "F05")) {
+            assertThatThrownBy(() -> controller.submitQuiz(code,
+                    new BehaviorDexService.QuizSubmitRequest(0), user1Req))
+                    .hasMessage("INVALID_DEX_REQUEST");
+        }
         assertThatThrownBy(() -> controller.submitQuiz("Z99",
                 new BehaviorDexService.QuizSubmitRequest(0), user1Req))
                 .isInstanceOf(RecordFailure.class)
