@@ -738,13 +738,7 @@ class RecordingMySqlTest {
     @Test
     void streamsAcrossChunkBoundariesAndPreservesRangeOffsets() throws Exception {
         var owner = login();
-        // Exactly 25 MiB including the 44-byte header, 48 kHz mono PCM, about 273 seconds.
-        var pcm = java.nio.ByteBuffer.allocate(25 * 1024 * 1024).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        pcm.putInt(0x46464952).putInt(pcm.capacity() - 8).putInt(0x45564157).putInt(0x20746d66).putInt(16)
-                .putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000)
-                .putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(pcm.capacity() - 44);
-        while (pcm.hasRemaining()) pcm.putShort((short) (pcm.position() % 200 - 100));
-        byte[] large = pcm.array();
+        byte[] large = tone();
         var request = multipart(BASE).file(new MockMultipartFile("audio", "tone.wav", "audio/wav", large))
                 .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", "true")
                 .header(HEADER, "1").header("Idempotency-Key", UUID.randomUUID().toString()).secure(true);
@@ -879,6 +873,109 @@ class RecordingMySqlTest {
             verify(stt).transcribe(any(), any());
         } finally {
             release.countDown();
+        }
+    }
+
+    private static byte[] tone() {
+        // Exactly 25 MiB including the 44-byte header, 48 kHz mono PCM, about 273 seconds.
+        var pcm = java.nio.ByteBuffer.allocate(25 * 1024 * 1024).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        pcm.putInt(0x46464952).putInt(pcm.capacity() - 8).putInt(0x45564157).putInt(0x20746d66).putInt(16)
+                .putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000)
+                .putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(pcm.capacity() - 44);
+        while (pcm.hasRemaining()) pcm.putShort((short) (pcm.position() % 200 - 100));
+        return pcm.array();
+    }
+
+    private static long p95(List<Long> samples) {
+        return samples.stream().sorted().skip((samples.size() * 95L - 1) / 100).findFirst().orElseThrow() / 1000;
+    }
+
+    @Test
+    void measuresThreeConcurrentTranscriptionsWithPlaybackAndDownloads() throws Exception {
+        var large = tone();
+        var sessions = List.of(login(), login(), login());
+        var ids = new java.util.ArrayList<Long>();
+        for (var owner : sessions) {
+            var request = multipart(BASE).file(new MockMultipartFile("audio", "tone.wav", "audio/wav", large))
+                    .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", "true")
+                    .header(HEADER, "1").header("Idempotency-Key", UUID.randomUUID().toString()).secure(true);
+            var response = mvc.perform(request.session(owner)).andExpect(status().isCreated()).andReturn().getResponse();
+            ids.add(json.readTree(response.getContentAsString()).get("recordId").asLong());
+        }
+        var entered = new CountDownLatch(3);
+        var release = new CountDownLatch(1);
+        when(stt.transcribe(any(), any())).thenAnswer(call -> {
+            byte[] bytes = call.getArgument(0);
+            assertThat(java.util.Arrays.equals(bytes, large)).isTrue();
+            entered.countDown();
+            assertThat(release.await(60, TimeUnit.SECONDS)).isTrue();
+            return new SttTranscription(UUID.randomUUID().toString(), List.of(
+                    new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                    new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null)));
+        });
+        var memory = java.lang.management.ManagementFactory.getMemoryMXBean();
+        long initial = memory.getHeapMemoryUsage().getUsed();
+        var peak = new java.util.concurrent.atomic.AtomicLong(initial);
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var pool = Executors.newFixedThreadPool(6);
+        var queries = new java.util.ArrayList<Long>();
+        var ranges = new java.util.ArrayList<Long>();
+        var downloads = new java.util.ArrayList<Long>();
+        var work = new java.util.ArrayList<java.util.concurrent.Future<Long>>();
+        try {
+            timer.scheduleAtFixedRate(() -> peak.accumulateAndGet(memory.getHeapMemoryUsage().getUsed(), Math::max),
+                    0, 20, TimeUnit.MILLISECONDS);
+            for (int i = 0; i < 3; i++) {
+                int index = i;
+                work.add(pool.submit(() -> {
+                    long start = System.nanoTime();
+                    mvc.perform(post(BASE + "/" + ids.get(index) + "/stt").session(sessions.get(index))
+                            .header(HEADER, "1")).andExpect(status().isCreated());
+                    return (System.nanoTime() - start) / 1000000;
+                }));
+            }
+            assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+            var full = pool.submit(() -> {
+                for (int i = 0; i < 3; i++) {
+                    long start = System.nanoTime();
+                    mvc.perform(get(BASE + "/" + ids.get(i) + "/audio?download=true").session(sessions.get(i)))
+                            .andExpect(status().isOk()).andExpect(content().bytes(large));
+                    downloads.add(System.nanoTime() - start);
+                }
+                return true;
+            });
+            var partial = pool.submit(() -> {
+                for (int i = 0; i < 24; i++) {
+                    int offset = i * 1048576 + 39;
+                    long start = System.nanoTime();
+                    mvc.perform(get(BASE + "/" + ids.get(i % 3) + "/audio").session(sessions.get(i % 3))
+                            .header("Range", "bytes=" + offset + "-" + (offset + 1048575)))
+                            .andExpect(status().isPartialContent())
+                            .andExpect(content().bytes(java.util.Arrays.copyOfRange(large, offset, offset + 1048576)));
+                    ranges.add(System.nanoTime() - start);
+                }
+                return true;
+            });
+            for (int i = 0; i < 100; i++) {
+                long start = System.nanoTime();
+                jdbc.queryForObject("SELECT status FROM analysis_session WHERE id=?", String.class, ids.get(i % 3));
+                queries.add(System.nanoTime() - start);
+                Thread.sleep(5);
+            }
+            full.get(40, TimeUnit.SECONDS);
+            partial.get(10, TimeUnit.SECONDS);
+            release.countDown();
+            var durations = new java.util.ArrayList<Long>();
+            for (var task : work) durations.add(task.get(20, TimeUnit.SECONDS));
+            System.out.printf("LOAD_METRICS initialMiB=%d peakMiB=%d db100P95us=%d range24P95us=%d download3MaxUs=%d heldSttMs=%s%n",
+                    initial >> 20, peak.get() >> 20, p95(queries), p95(ranges), p95(downloads), durations);
+        } finally {
+            release.countDown();
+            timer.shutdownNow();
+            pool.shutdownNow();
+            for (int i = 0; i < 3; i++)
+                mvc.perform(delete(BASE + "/" + ids.get(i)).session(sessions.get(i)).header(HEADER, "1"))
+                        .andExpect(status().isNoContent());
         }
     }
 }
