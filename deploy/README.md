@@ -79,13 +79,7 @@ Pretendard 웹폰트(`https://cdn.jsdelivr.net`) 및 인라인 스타일 허용,
    공개 도메인을 생성해 8080에 연결하고 `RAILWAY_PUBLIC_DOMAIN` 자동 제공을 확인한다.
    앱은 이 도메인과 Railway의 HTTPS 전달 헤더를 확인한다. 직접 TCP 공개와 다른 프록시는 지원하지 않는다.
    헬스 체크는 `healthcheck.railway.app`의 GET `/api/v1/health`만 별도로 허용한다.
-   Dockerfile의 기본 명령은 prod이므로 배포 계획에서 시연용 시작 명령이 적용됐는지 확인한다.
-   CLI 업로드 시 설정 파일이 무시될 수 있다. 별도 업로드 폴더에 Dockerfile이 복사하는 소스와
-   빌드 파일만 넣고, 복사본에서만 EXPOSE를 8080으로 바꾸고 운영 TLS HEALTHCHECK를 제외한다.
-   복사본의 마지막 줄은 아래와 같이 지정한다. 환경 파일이나 인증 정보는 업로드하지 않는다.
-   ```dockerfile
-   ENTRYPOINT ["java","-Xmx384m","-XX:ActiveProcessorCount=2","-XX:+ExitOnOutOfMemoryError","-jar","/app/service.jar","--spring.profiles.active=railway-demo"]
-   ```
+   Railway에서 설정 파일이 무시되는 경우에도 전용 이미지를 선택하도록 앱 변수에 `RAILWAY_DOCKERFILE_PATH=deploy/Dockerfile.railway`를 지정한다. 운영 Dockerfile과 시연 Dockerfile의 빌드 단계와 허용 목록을 함께 관리한다. 환경 파일이나 인증 정보는 업로드하지 않는다.
 4. 자동 배포는 검증한 시연 브랜치에 연결한다. 팀에서 병합한 뒤 main 자동 배포를
    사용한다면 main의 GitHub Actions와 Wait for CI를 연결한다. PR 미리보기 복제는 사용하지 않는다.
    상태 API의 database UP, 모바일 HTTPS와 마이크, 세션 유지, 업로드·재생·삭제, 메모리와 잔액을 확인한다.

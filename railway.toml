@@ -1,6 +1,6 @@
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "deploy/Dockerfile"
+dockerfilePath = "deploy/Dockerfile.railway"
 
 [deploy]
 startCommand = "java -Xmx384m -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError -jar /app/service.jar --spring.profiles.active=railway-demo"
