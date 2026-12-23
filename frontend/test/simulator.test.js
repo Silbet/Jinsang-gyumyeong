@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
-  WORKPLACE_FILTERS, customerProfile, difficultyMeta, engineLabel, evaluateSimulator,
+  WORKPLACE_FILTERS, buildDisplayMessages, customerProfile, difficultyMeta, engineLabel, evaluateSimulator,
   fetchScenarios, filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi,
   simulatorMessage, tensionTone,
 } from '../src/records/simulator.js'
@@ -110,4 +111,24 @@ test('simulatorApi fetches scenarios, sends turns, evaluates, and validates clie
     err => err.code === 'INVALID_SIMULATOR_INPUT',
   )
   assert.match(simulatorMessage({ code: 'DAILY_LIMIT_REACHED' }), /오늘 이용 가능한 AI 횟수/)
+})
+
+test('buildDisplayMessages appends optimistic employee reply before customer typing indicator', () => {
+  const initial = [{ speaker: 'CUSTOMER', text: '전액 환불해 주세요.' }]
+  assert.deepEqual(buildDisplayMessages(initial, ''), initial)
+  assert.deepEqual(buildDisplayMessages(initial, '   '), initial)
+
+  const pending = buildDisplayMessages(initial, '  아 죄송합니다. 해결해드리겠습니다  ')
+  assert.equal(pending.length, 2)
+  assert.equal(initial.length, 1)
+  assert.deepEqual(pending[1], {
+    speaker: 'EMPLOYEE',
+    text: '아 죄송합니다. 해결해드리겠습니다',
+    pending: true,
+  })
+
+  const sfc = readFileSync(new URL('../src/records/SimulatorGame.vue', import.meta.url), 'utf8')
+  const displayIdx = sfc.indexOf('v-for="(msg, idx) in displayMessages"')
+  const typingIdx = sfc.indexOf('답변을 생각하고 있어요')
+  assert.ok(displayIdx > 0 && typingIdx > displayIdx, 'optimistic reply list must render above typing indicator')
 })

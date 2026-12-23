@@ -98,6 +98,13 @@ export function filterScenarios(scenarios, workplace = 'ALL', difficulty = 'ALL'
   })
 }
 
+export function buildDisplayMessages(messages, pendingReply = '') {
+  const base = Array.isArray(messages) ? messages : []
+  const clean = String(pendingReply ?? '').trim()
+  if (!clean) return base
+  return [...base, { speaker: 'EMPLOYEE', text: clean, pending: true }]
+}
+
 export function simulatorApi(memberId, signal, fetcher = fetch) {
   if (!validId(memberId)) throw new Error('Invalid member')
   return async (path, { method = 'GET', body, timeout = 35000 } = {}) => {
