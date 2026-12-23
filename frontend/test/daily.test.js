@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   buildTallyRows, canOpenStep2, dailyApi, dailyMessage, fetchDailyCase, formatCaseDate,
-  initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, verdictTone, voteDeltaLabel,
+  initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, verdictClass, verdictTone, voteDeltaLabel,
 } from '../src/records/daily.js'
 
 test('formats daily case dates, speaker labels, and verdict tones', () => {
@@ -20,6 +20,12 @@ test('formats daily case dates, speaker labels, and verdict tones', () => {
   assert.equal(verdictTone('BOTH'), 'both')
   assert.equal(verdictTone('NEITHER'), 'neither')
   assert.equal(verdictTone('UNKNOWN'), '')
+  assert.equal(verdictTone('toString'), '')
+  assert.equal(verdictTone(null), '')
+  assert.equal(verdictClass('tone', 'CUSTOMER'), 'tone-customer')
+  assert.equal(verdictClass('seg', 'NEITHER'), 'seg-neither')
+  assert.equal(verdictClass('tone', 'UNKNOWN'), '')
+  assert.equal(verdictClass('seg', undefined), '')
 })
 
 test('derives active step, step-2 unlock guard, and sorted compact tally rows with deltas', () => {

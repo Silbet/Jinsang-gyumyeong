@@ -33,7 +33,12 @@ const VERDICT_TONES = {
 }
 
 export function verdictTone(code) {
-  return VERDICT_TONES[code] ?? ''
+  return typeof code === 'string' && Object.hasOwn(VERDICT_TONES, code) ? VERDICT_TONES[code] : ''
+}
+
+export function verdictClass(prefix, code) {
+  const tone = verdictTone(code)
+  return tone ? `${prefix}-${tone}` : ''
 }
 
 export function initialActiveStep(caseView) {

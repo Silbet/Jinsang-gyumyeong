@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Lock } from 'lucide-vue-
 import { verdicts } from './api.js'
 import {
   VERDICT_CHOICES, buildTallyRows, canOpenStep2, dailyApi, dailyMessage, fetchDailyCase,
-  formatCaseDate, initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, verdictTone,
+  formatCaseDate, initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, verdictClass,
 } from './daily.js'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
@@ -21,6 +21,8 @@ const selectedDate = ref('')
 const activeStep = ref(1)
 const showRecap = ref(false)
 const stepAnchor = ref(null)
+const step1TabEl = ref(null)
+const step2TabEl = ref(null)
 let requestGen = 0
 
 const step2Unlocked = computed(() => canOpenStep2(item.value))
@@ -37,14 +39,35 @@ const stage1Rows = computed(() =>
 const stage2Rows = computed(() =>
   buildTallyRows(item.value?.stage2Reveal?.tally, item.value?.myStage2Verdict, item.value?.stage1Reveal?.tally)
 )
+const stage1Segments = computed(() => stage1Rows.value.filter(row => row.percent > 0))
+const stage2Segments = computed(() => stage2Rows.value.filter(row => row.percent > 0))
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+}
 
 function switchStep(step, scroll = false) {
   if (step === 2 && !step2Unlocked.value) return
   activeStep.value = step
   if (step === 1) showRecap.value = false
   if (scroll) {
-    nextTick(() => stepAnchor.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }))
+    nextTick(() => stepAnchor.value?.scrollIntoView?.({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'start',
+    }))
   }
+}
+
+function onTabKeydown(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (!step2Unlocked.value) return
+  event.preventDefault()
+  const nextStep = activeStep.value === 1 ? 2 : 1
+  switchStep(nextStep)
+  nextTick(() => {
+    const target = nextStep === 1 ? step1TabEl.value : step2TabEl.value
+    target?.focus?.()
+  })
 }
 
 async function load(date = '') {
@@ -71,7 +94,8 @@ async function load(date = '') {
 }
 
 async function castVote(stage, verdict) {
-  if (!item.value || submitting.value) return
+  if (!item.value || loading.value || submitting.value) return
+  const gen = ++requestGen
   submitting.value = true
   error.value = ''
   try {
@@ -81,18 +105,18 @@ async function castVote(stage, verdict) {
       stage,
       verdict,
     })
-    if (abort.signal.aborted) return
+    if (gen !== requestGen || abort.signal.aborted) return
     item.value = updated
     activeStep.value = stage
   } catch (err) {
-    if (abort.signal.aborted) return
+    if (gen !== requestGen || abort.signal.aborted) return
     if (err?.status === 401) {
       emit('expired')
       return
     }
     error.value = dailyMessage(err)
   } finally {
-    submitting.value = false
+    if (gen === requestGen) submitting.value = false
   }
 }
 
@@ -142,13 +166,17 @@ onBeforeUnmount(() => abort.abort())
           </div>
           <h2 class="case-title">{{ item.title }}</h2>
 
-          <nav class="step-docket" role="tablist" aria-label="판정 단계 전환">
+          <div class="step-docket" role="tablist" aria-label="판정 단계 전환" @keydown="onTabKeydown">
             <button
+              id="daily-tab-step1"
+              ref="step1TabEl"
               type="button"
               role="tab"
               class="step-tab"
               :class="{ 'is-active': activeStep === 1, 'is-done': Boolean(item.myStage1Verdict) }"
               :aria-selected="activeStep === 1"
+              aria-controls="daily-panel-step1"
+              :tabindex="activeStep === 1 ? 0 : -1"
               @click="switchStep(1)"
             >
               <span class="step-meta">
@@ -156,10 +184,10 @@ onBeforeUnmount(() => abort.abort())
                 <span class="step-name">1차 판정</span>
               </span>
               <span
-                v-if="item.myStage1Verdict"
+                v-if="item.myStage1Verdict && verdicts[item.myStage1Verdict]"
                 :key="`s1-${item.caseDate}-${item.myStage1Verdict}`"
                 class="verdict-stamp is-step1"
-                :class="`tone-${verdictTone(item.myStage1Verdict)}`"
+                :class="verdictClass('tone', item.myStage1Verdict)"
               >
                 {{ verdicts[item.myStage1Verdict] }}
               </span>
@@ -167,6 +195,8 @@ onBeforeUnmount(() => abort.abort())
             </button>
 
             <button
+              id="daily-tab-step2"
+              ref="step2TabEl"
               type="button"
               role="tab"
               class="step-tab"
@@ -176,6 +206,8 @@ onBeforeUnmount(() => abort.abort())
                 'is-locked': !step2Unlocked,
               }"
               :aria-selected="activeStep === 2"
+              aria-controls="daily-panel-step2"
+              :tabindex="activeStep === 2 ? 0 : -1"
               :disabled="!step2Unlocked"
               @click="switchStep(2)"
             >
@@ -187,21 +219,27 @@ onBeforeUnmount(() => abort.abort())
                 <span class="step-name">반전 재판정</span>
               </span>
               <span
-                v-if="item.myStage2Verdict"
+                v-if="item.myStage2Verdict && verdicts[item.myStage2Verdict]"
                 :key="`s2-${item.caseDate}-${item.myStage2Verdict}`"
                 class="verdict-stamp is-step2"
-                :class="`tone-${verdictTone(item.myStage2Verdict)}`"
+                :class="verdictClass('tone', item.myStage2Verdict)"
               >
                 {{ verdicts[item.myStage2Verdict] }}
               </span>
               <span v-else-if="!step2Unlocked" class="step-status">1차 후 공개</span>
               <span v-else class="step-status is-ready">열어보기</span>
             </button>
-          </nav>
+          </div>
         </header>
 
         <!-- ==================== STEP 1 ==================== -->
-        <section v-if="activeStep === 1" class="step-body animate-pop-in" role="tabpanel" aria-label="1차 판정">
+        <section
+          v-if="activeStep === 1"
+          id="daily-panel-step1"
+          class="step-body animate-pop-in"
+          role="tabpanel"
+          aria-labelledby="daily-tab-step1"
+        >
           <div class="scenario-block">
             <p class="case-scenario">{{ item.initialScenario }}</p>
             <div class="transcript-list">
@@ -229,7 +267,7 @@ onBeforeUnmount(() => abort.abort())
                 :key="choice.code"
                 type="button"
                 class="choice-btn"
-                :disabled="submitting"
+                :disabled="loading || submitting"
                 @click="castVote(1, choice.code)"
               >
                 <span class="choice-label">{{ choice.label }}</span>
@@ -245,18 +283,18 @@ onBeforeUnmount(() => abort.abort())
                 <span class="verdict-kicker">내 1차 판정</span>
                 <strong
                   class="verdict-value"
-                  :class="`tone-${verdictTone(item.myStage1Verdict)}`"
+                  :class="verdictClass('tone', item.myStage1Verdict)"
                 >
-                  {{ verdicts[item.myStage1Verdict] }}
+                  {{ verdicts[item.myStage1Verdict] ?? '' }}
                 </strong>
               </div>
               <div class="verdict-col">
                 <span class="verdict-kicker">AI 참고 판정</span>
                 <strong
                   class="verdict-value"
-                  :class="`tone-${verdictTone(item.stage1Reveal.judgment.verdict)}`"
+                  :class="verdictClass('tone', item.stage1Reveal.judgment?.verdict)"
                 >
-                  {{ verdicts[item.stage1Reveal.judgment.verdict] }}
+                  {{ verdicts[item.stage1Reveal.judgment?.verdict] ?? '' }}
                 </strong>
               </div>
             </div>
@@ -264,24 +302,24 @@ onBeforeUnmount(() => abort.abort())
             <div class="result-columns">
               <div class="insight-col">
                 <h3 class="col-heading">AI 판정 근거</h3>
-                <p class="insight-summary">{{ item.stage1Reveal.judgment.summary }}</p>
+                <p class="insight-summary">{{ item.stage1Reveal.judgment?.summary }}</p>
                 <ul class="reason-list">
-                  <li v-for="(reason, idx) in item.stage1Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
+                  <li v-for="(reason, idx) in item.stage1Reveal.judgment?.reasons ?? []" :key="idx">{{ reason }}</li>
                 </ul>
               </div>
 
               <div class="tally-col">
                 <div class="col-heading-row">
                   <h3 class="col-heading">1차 투표</h3>
-                  <span class="total-votes tabular-nums">{{ item.stage1Reveal.tally.totalVotes }}명 참여</span>
+                  <span class="total-votes tabular-nums">{{ item.stage1Reveal.tally?.totalVotes ?? 0 }}명 참여</span>
                 </div>
 
-                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage1Reveal.tally.totalVotes}명 1차 투표 분포`">
+                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage1Reveal.tally?.totalVotes ?? 0}명 1차 투표 분포`">
                   <div
-                    v-for="row in stage1Rows"
+                    v-for="row in stage1Segments"
                     :key="row.code"
                     class="stacked-seg"
-                    :class="`seg-${verdictTone(row.code)}`"
+                    :class="verdictClass('seg', row.code)"
                     :style="{ width: row.percent + '%' }"
                   ></div>
                 </div>
@@ -289,7 +327,7 @@ onBeforeUnmount(() => abort.abort())
                 <ul class="tally-list">
                   <li v-for="row in stage1Rows" :key="row.code" class="tally-row" :class="{ 'is-mine': row.isMine }">
                     <span class="tally-name">
-                      <span class="tally-swatch" :class="`seg-${verdictTone(row.code)}`" aria-hidden="true"></span>
+                      <span class="tally-swatch" :class="verdictClass('seg', row.code)" aria-hidden="true"></span>
                       <span>{{ row.label }}</span>
                       <span v-if="row.isMine" class="mine-marker">내 선택</span>
                     </span>
@@ -314,20 +352,27 @@ onBeforeUnmount(() => abort.abort())
         </section>
 
         <!-- ==================== STEP 2 ==================== -->
-        <section v-else-if="activeStep === 2 && item.extraContext" class="step-body animate-pop-in" role="tabpanel" aria-label="2차 반전 재판정">
+        <section
+          v-else-if="activeStep === 2 && item.extraContext"
+          id="daily-panel-step2"
+          class="step-body animate-pop-in"
+          role="tabpanel"
+          aria-labelledby="daily-tab-step2"
+        >
           <!-- 접이식 1차 상황 다시 보기 -->
           <div class="recap-section">
             <button
               type="button"
               class="recap-toggle"
               :aria-expanded="showRecap"
+              aria-controls="daily-recap-panel"
               @click="showRecap = !showRecap"
             >
               <span>1차 상황 다시 보기</span>
               <ChevronUp v-if="showRecap" :size="16" aria-hidden="true" />
               <ChevronDown v-else :size="16" aria-hidden="true" />
             </button>
-            <div v-if="showRecap" class="recap-body">
+            <div v-if="showRecap" id="daily-recap-panel" class="recap-body">
               <p class="case-scenario is-muted">{{ item.initialScenario }}</p>
               <div class="transcript-list">
                 <div
@@ -372,7 +417,7 @@ onBeforeUnmount(() => abort.abort())
                 type="button"
                 class="choice-btn"
                 :class="{ 'was-stage1': item.myStage1Verdict === choice.code }"
-                :disabled="submitting"
+                :disabled="loading || submitting"
                 @click="castVote(2, choice.code)"
               >
                 <span class="choice-label-row">
@@ -391,21 +436,21 @@ onBeforeUnmount(() => abort.abort())
                 <span class="verdict-kicker">내 판정 변화</span>
                 <div class="verdict-flow">
                   <template v-if="myVerdictChanged">
-                    <span class="verdict-prev">{{ verdicts[item.myStage1Verdict] }}</span>
+                    <span class="verdict-prev">{{ verdicts[item.myStage1Verdict] ?? '' }}</span>
                     <ArrowRight :size="15" class="inline-arrow" aria-hidden="true" />
                     <strong
                       class="verdict-value"
-                      :class="`tone-${verdictTone(item.myStage2Verdict)}`"
+                      :class="verdictClass('tone', item.myStage2Verdict)"
                     >
-                      {{ verdicts[item.myStage2Verdict] }}
+                      {{ verdicts[item.myStage2Verdict] ?? '' }}
                     </strong>
                   </template>
                   <template v-else>
                     <strong
                       class="verdict-value"
-                      :class="`tone-${verdictTone(item.myStage2Verdict)}`"
+                      :class="verdictClass('tone', item.myStage2Verdict)"
                     >
-                      {{ verdicts[item.myStage2Verdict] }}
+                      {{ verdicts[item.myStage2Verdict] ?? '' }}
                     </strong>
                     <span class="verdict-keep">판정 유지</span>
                   </template>
@@ -416,9 +461,9 @@ onBeforeUnmount(() => abort.abort())
                 <span class="verdict-kicker">AI 최종 판정</span>
                 <strong
                   class="verdict-value"
-                  :class="`tone-${verdictTone(item.stage2Reveal.judgment.verdict)}`"
+                  :class="verdictClass('tone', item.stage2Reveal.judgment?.verdict)"
                 >
-                  {{ verdicts[item.stage2Reveal.judgment.verdict] }}
+                  {{ verdicts[item.stage2Reveal.judgment?.verdict] ?? '' }}
                 </strong>
               </div>
             </div>
@@ -426,28 +471,28 @@ onBeforeUnmount(() => abort.abort())
             <div class="result-columns">
               <div class="insight-col">
                 <h3 class="col-heading">AI 최종 근거</h3>
-                <p class="insight-summary">{{ item.stage2Reveal.judgment.summary }}</p>
-                <div v-if="item.stage2Reveal.judgment.changeNote" class="change-note">
+                <p class="insight-summary">{{ item.stage2Reveal.judgment?.summary }}</p>
+                <div v-if="item.stage2Reveal.judgment?.changeNote" class="change-note">
                   <strong>판정이 바뀐 이유</strong>
                   <p>{{ item.stage2Reveal.judgment.changeNote }}</p>
                 </div>
                 <ul class="reason-list">
-                  <li v-for="(reason, idx) in item.stage2Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
+                  <li v-for="(reason, idx) in item.stage2Reveal.judgment?.reasons ?? []" :key="idx">{{ reason }}</li>
                 </ul>
               </div>
 
               <div class="tally-col">
                 <div class="col-heading-row">
                   <h3 class="col-heading">2차 최종 투표</h3>
-                  <span class="total-votes tabular-nums">{{ item.stage2Reveal.tally.totalVotes }}명 참여</span>
+                  <span class="total-votes tabular-nums">{{ item.stage2Reveal.tally?.totalVotes ?? 0 }}명 참여</span>
                 </div>
 
-                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage2Reveal.tally.totalVotes}명 2차 투표 분포`">
+                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage2Reveal.tally?.totalVotes ?? 0}명 2차 투표 분포`">
                   <div
-                    v-for="row in stage2Rows"
+                    v-for="row in stage2Segments"
                     :key="row.code"
                     class="stacked-seg"
-                    :class="`seg-${verdictTone(row.code)}`"
+                    :class="verdictClass('seg', row.code)"
                     :style="{ width: row.percent + '%' }"
                   ></div>
                 </div>
@@ -455,7 +500,7 @@ onBeforeUnmount(() => abort.abort())
                 <ul class="tally-list">
                   <li v-for="row in stage2Rows" :key="row.code" class="tally-row" :class="{ 'is-mine': row.isMine }">
                     <span class="tally-name">
-                      <span class="tally-swatch" :class="`seg-${verdictTone(row.code)}`" aria-hidden="true"></span>
+                      <span class="tally-swatch" :class="verdictClass('seg', row.code)" aria-hidden="true"></span>
                       <span>{{ row.label }}</span>
                       <span v-if="row.isMine" class="mine-marker">내 선택</span>
                     </span>
@@ -464,9 +509,12 @@ onBeforeUnmount(() => abort.abort())
                       <span
                         class="delta-text"
                         :class="row.diff > 0 ? 'is-up' : row.diff < 0 ? 'is-down' : 'is-flat'"
-                        :aria-label="row.deltaText"
                       >
-                        {{ row.diff === 0 ? '—' : row.deltaText }}
+                        <template v-if="row.diff === 0">
+                          <span aria-hidden="true">—</span>
+                          <span class="sr-only">{{ row.deltaText }}</span>
+                        </template>
+                        <template v-else>{{ row.deltaText }}</template>
                       </span>
                     </span>
                   </li>
@@ -491,6 +539,11 @@ onBeforeUnmount(() => abort.abort())
 
 <style scoped>
 .daily-root {
+  --tone-customer-ink: #C83228;
+  --tone-employee-ink: #1E4DB7;
+  --tone-both-ink: #6D3FC7;
+  --tone-neither-ink: #0E7C66;
+  --ink-subtle: #666670;
   position: relative;
   flex: 1;
 }
@@ -505,7 +558,7 @@ onBeforeUnmount(() => abort.abort())
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.02em;
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .daily-title {
@@ -519,16 +572,24 @@ onBeforeUnmount(() => abort.abort())
   color: var(--ink-secondary);
 }
 
-/* 평면 날짜 탭 스트립 */
+/* 평면 1줄 날짜 탭 스트립 (360px 모바일 가로 스크롤 허용으로 밑줄 유지) */
 .date-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
+  flex-wrap: nowrap;
+  gap: 18px;
   margin-bottom: 24px;
   border-bottom: 1px solid var(--hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.date-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .date-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 9px 2px 10px;
   margin-bottom: -1px;
   border: none;
@@ -537,7 +598,7 @@ onBeforeUnmount(() => abort.abort())
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease;
 }
@@ -585,7 +646,7 @@ onBeforeUnmount(() => abort.abort())
 .case-date {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .case-title {
@@ -606,7 +667,7 @@ onBeforeUnmount(() => abort.abort())
 /* 2단계 도장 스텝 바 */
 .step-docket {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   border-top: 2px solid var(--ink-primary);
   border-bottom: 1px solid rgba(20, 20, 22, 0.14);
 }
@@ -617,6 +678,7 @@ onBeforeUnmount(() => abort.abort())
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
   min-height: 68px;
   padding: 13px 16px;
   border: none;
@@ -631,6 +693,11 @@ onBeforeUnmount(() => abort.abort())
   border-right: 1px solid rgba(20, 20, 22, 0.1);
 }
 
+.step-tab:focus-visible {
+  z-index: 1;
+  outline-offset: -2px;
+}
+
 .step-tab:hover:not(:disabled):not(.is-active) {
   background: #F1F1F3;
 }
@@ -641,7 +708,7 @@ onBeforeUnmount(() => abort.abort())
 }
 
 .step-tab.is-locked {
-  opacity: 0.5;
+  opacity: 0.52;
   cursor: not-allowed;
 }
 
@@ -659,11 +726,11 @@ onBeforeUnmount(() => abort.abort())
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .step-tab.is-active .step-num {
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .step-name {
@@ -681,12 +748,12 @@ onBeforeUnmount(() => abort.abort())
 .step-status {
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
   white-space: nowrap;
 }
 
 .step-status.is-ready {
-  color: #C83228;
+  color: var(--tone-customer-ink);
   font-weight: 800;
 }
 
@@ -727,7 +794,7 @@ onBeforeUnmount(() => abort.abort())
 }
 
 .step-tab:not(.is-active) .verdict-stamp {
-  opacity: 0.78;
+  background: transparent;
 }
 
 @keyframes stampHit {
@@ -745,7 +812,13 @@ onBeforeUnmount(() => abort.abort())
   }
 }
 
-@media (max-width: 480px) {
+@media (prefers-reduced-motion: reduce) {
+  .verdict-stamp {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
   .step-tab {
     flex-direction: column;
     align-items: flex-start;
@@ -765,16 +838,16 @@ onBeforeUnmount(() => abort.abort())
   }
 }
 
-/* 판정 톤 컬러 (도장 · 판정 텍스트 · 투표 그래프 통일) */
-.tone-customer { color: #C83228; }
-.tone-employee { color: #1E4DB7; }
-.tone-both { color: #6D3FC7; }
-.tone-neither { color: #0E7C66; }
+/* 판정 톤 컬러 (도장 · 판정 텍스트 · 투표 그래프 100% 통일) */
+.tone-customer { color: var(--tone-customer-ink); }
+.tone-employee { color: var(--tone-employee-ink); }
+.tone-both { color: var(--tone-both-ink); }
+.tone-neither { color: var(--tone-neither-ink); }
 
-.seg-customer { background: #D94826; }
-.seg-employee { background: #1E50B5; }
-.seg-both { background: #6D4AC7; }
-.seg-neither { background: #0E7C66; }
+.seg-customer { background: var(--tone-customer-ink); }
+.seg-employee { background: var(--tone-employee-ink); }
+.seg-both { background: var(--tone-both-ink); }
+.seg-neither { background: var(--tone-neither-ink); }
 
 /* 스텝 본문 */
 .step-body {
@@ -829,7 +902,7 @@ onBeforeUnmount(() => abort.abort())
   margin-top: 22px;
   margin-bottom: 26px;
   padding: 2px 0 2px 18px;
-  border-left: 3px solid #C83228;
+  border-left: 3px solid var(--tone-customer-ink);
   gap: 14px;
 }
 
@@ -837,7 +910,7 @@ onBeforeUnmount(() => abort.abort())
   font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.01em;
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .case-scenario {
@@ -883,7 +956,7 @@ onBeforeUnmount(() => abort.abort())
 }
 
 .transcript-line.is-cust .speaker-label {
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .speech-text {
@@ -926,7 +999,7 @@ onBeforeUnmount(() => abort.abort())
 .vote-head span {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .choice-grid {
@@ -987,14 +1060,14 @@ onBeforeUnmount(() => abort.abort())
 .prev-marker {
   font-size: 11.5px;
   font-weight: 800;
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .choice-hint {
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.45;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 /* 결과 섹션 */
@@ -1038,7 +1111,7 @@ onBeforeUnmount(() => abort.abort())
 .verdict-kicker {
   font-size: 12px;
   font-weight: 700;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .verdict-flow {
@@ -1064,12 +1137,12 @@ onBeforeUnmount(() => abort.abort())
 .verdict-keep {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
   margin-left: 4px;
 }
 
 .inline-arrow {
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
   flex-shrink: 0;
 }
 
@@ -1124,13 +1197,13 @@ onBeforeUnmount(() => abort.abort())
   font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.01em;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .total-votes {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 
 .insight-summary {
@@ -1143,7 +1216,7 @@ onBeforeUnmount(() => abort.abort())
 
 .change-note {
   padding-left: 13px;
-  border-left: 2px solid #C83228;
+  border-left: 2px solid var(--tone-customer-ink);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1152,7 +1225,7 @@ onBeforeUnmount(() => abort.abort())
 .change-note strong {
   font-size: 12px;
   font-weight: 800;
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .change-note p {
@@ -1251,7 +1324,7 @@ onBeforeUnmount(() => abort.abort())
 .mine-marker {
   font-size: 11.5px;
   font-weight: 800;
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .tally-stat {
@@ -1276,15 +1349,15 @@ onBeforeUnmount(() => abort.abort())
 }
 
 .delta-text.is-up {
-  color: #C83228;
+  color: var(--tone-customer-ink);
 }
 
 .delta-text.is-down {
-  color: #1E4DB7;
+  color: var(--tone-employee-ink);
 }
 
 .delta-text.is-flat {
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
   font-weight: 500;
 }
 
@@ -1361,6 +1434,6 @@ onBeforeUnmount(() => abort.abort())
   border-top: 1px solid var(--hairline);
   font-size: 12px;
   line-height: 1.55;
-  color: var(--ink-muted);
+  color: var(--ink-subtle);
 }
 </style>
