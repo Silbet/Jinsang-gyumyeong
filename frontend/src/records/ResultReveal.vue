@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ShieldAlert } from 'lucide-vue-next'
-import { nicknames, safetyFirst } from './nicknames.js'
+import { NICKNAME_CATALOG, nicknames, safetyFirst } from './nicknames.js'
 import { levels, verdicts } from './api.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
@@ -15,11 +15,28 @@ const emit = defineEmits(['done'])
 const safety = computed(() => safetyFirst(props.detail.result))
 const badges = computed(() => nicknames(props.detail))
 
+const TYPE_FALLBACK_CODE = {
+  '보상·특혜 압박': 'v2:A01',
+  '비신체적 강요·보복 압박': 'v2:A06',
+  '폭언·모욕': 'v2:B02',
+  '반복 요구·운영 방해': 'v2:C01',
+  '수칙 위반·타인 방해': 'v2:D01',
+  '사생활 침해': 'v2:D05',
+}
+
 const heroBadge = computed(() => {
-  if (safety.value || !badges.value.size) return null
-  const [index, badge] = badges.value.entries().next().value
-  const finding = props.detail.result?.findings?.[index]
-  return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+  if (safety.value) return null
+  if (badges.value.size) {
+    const [index, badge] = badges.value.entries().next().value
+    const finding = props.detail.result?.findings?.[index]
+    return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+  }
+  const findings = props.detail.result?.findings ?? []
+  const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
+  if (!hit) return null
+  const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
+  if (!card) return null
+  return { ...card, roleLabel: hit.role === 'EMPLOYEE' ? '직원' : '고객' }
 })
 
 let timer = null
