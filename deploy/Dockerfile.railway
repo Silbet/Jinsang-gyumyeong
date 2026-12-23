@@ -24,5 +24,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-
 WORKDIR /app
 COPY --from=build /app/target/*.jar /app/service.jar
 USER 10001:10001
+# Railway routes HTTPS traffic to the demo profile's HTTP port.
 EXPOSE 8080
 ENTRYPOINT ["java","-Xmx384m","-XX:ActiveProcessorCount=2","-XX:+ExitOnOutOfMemoryError","-jar","/app/service.jar","--spring.profiles.active=railway-demo"]
