@@ -33,6 +33,7 @@ const suggestions = ref([])
 const safetyMode = ref(false)
 const safetyNotice = ref('')
 const finished = ref(false)
+const oneTurnClear = ref(false)
 const draft = ref('')
 const confirmed = ref(true)
 const busy = ref(false)
@@ -94,6 +95,7 @@ function startScenario(scenario) {
     ? '심각 단계 위협이 포함된 도전 시나리오예요. 설득보다 명확한 중단 고지와 보호 기준을 연습해 보세요.'
     : ''
   finished.value = false
+  oneTurnClear.value = false
   draft.value = ''
   confirmed.value = true
   evaluation.value = null
@@ -129,6 +131,7 @@ async function submitReply(text, isQuickChoice = false) {
       userMessage: clean,
       currentTension: tension.value,
       confirmed: true,
+      customInput: !isQuickChoice,
     })
     if (gen !== sessionGen || abort.signal.aborted) return
     messages.value.push({ speaker: 'EMPLOYEE', text: clean, coaching: res.turnCoaching })
@@ -142,6 +145,7 @@ async function submitReply(text, isQuickChoice = false) {
     turnNumber.value = res.turnNumber
     suggestions.value = res.suggestedReplies ?? []
     finished.value = Boolean(res.finished)
+    if (res.oneTurnClear) oneTurnClear.value = true
     if (res.safetyMode) {
       safetyMode.value = true
       if (res.safetyNotice) safetyNotice.value = res.safetyNotice
@@ -520,6 +524,7 @@ onBeforeUnmount(() => {
         <section v-if="evaluation" class="section-block eval-panel animate-pop-in" aria-label="시뮬레이션 대응 피드백">
           <div class="section-kicker">
             <span>대응 결과 리포트</span>
+            <span v-if="oneTurnClear" class="one-turn-pill">완벽한 직접 대응 · 1턴 종결!</span>
           </div>
 
           <div class="score-hero">
@@ -743,6 +748,10 @@ onBeforeUnmount(() => {
 .action-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .eval-panel { display: flex; flex-direction: column; gap: 16px; }
+.one-turn-pill {
+  padding: 3px 10px; border-radius: 999px; background: #ECFDF5; color: #047857;
+  font-size: 11.5px; font-weight: 800;
+}
 .score-hero { display: flex; align-items: center; gap: 14px; }
 .grade-circle {
   width: 64px; height: 64px; border-radius: 20px; display: flex; align-items: center; justify-content: center;

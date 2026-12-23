@@ -8,7 +8,7 @@ interface SimulatorClient {
     String engineMode();
 
     TurnOutput respondTurn(SimulatorCatalog.Scenario scenario, List<TurnMessage> history,
-                           String userMessage, int currentTension, int nextTurnNumber);
+                           String userMessage, int currentTension, int nextTurnNumber, boolean customInput);
 
     EvaluationOutput evaluateSession(SimulatorCatalog.Scenario scenario, List<TurnMessage> fullHistory,
                                      int finalTension);

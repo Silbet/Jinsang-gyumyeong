@@ -310,4 +310,106 @@ class SimulatorTest {
         }
         assertThat(goodIndices).containsExactlyInAnyOrder(0, 1, 2);
     }
+
+    @Test
+    void enforcesMultiTurnGameplayUnlessDirectCustomReplyIsTrulyPerfect() {
+        var easy = catalog.findByCode("SIM-CAFE-01").orElseThrow();
+        var hardSafety = catalog.findByCode("SIM-CALL-02").orElseThrow();
+
+        // 선택지 클릭(customInput=false)은 입문에서도 1턴 만에 절대 끝나지 않음
+        String goodChoice = OpenAiSimulatorClient.bestSuggestion(easy.initialSuggestions(), easy.followUpSuggestions());
+        var quickTurn1 = controller.turn(new SimulatorService.TurnRequest(
+                "SIM-CAFE-01",
+                List.of(new SimulatorService.TurnInput("CUSTOMER", easy.openingLine())),
+                goodChoice,
+                easy.initialTension(),
+                true,
+                false), validReq).getBody();
+        assertThat(quickTurn1).isNotNull();
+        assertThat(quickTurn1.finished()).isFalse();
+        assertThat(quickTurn1.oneTurnClear()).isFalse();
+        assertThat(quickTurn1.nextTension()).isGreaterThan(SimulatorService.resolveThreshold("EASY"));
+
+        // 평범하고 짧은 직접 답변(customInput=true)도 1턴에 끝나지 않고 다음 턴으로 이어짐
+        var ordinaryCustomTurn1 = controller.turn(new SimulatorService.TurnRequest(
+                "SIM-CAFE-01",
+                List.of(new SimulatorService.TurnInput("CUSTOMER", easy.openingLine())),
+                "죄송한데 기준상 환불은 안 돼요.",
+                easy.initialTension(),
+                true,
+                true), validReq).getBody();
+        assertThat(ordinaryCustomTurn1).isNotNull();
+        assertThat(ordinaryCustomTurn1.finished()).isFalse();
+        assertThat(ordinaryCustomTurn1.oneTurnClear()).isFalse();
+
+        // 직접 작성한 완벽한 답변(공감 + 명확한 기준 + 구체 대안 + 충분한 완성도)은 1턴 종결 허용
+        var perfectCustomTurn1 = controller.turn(new SimulatorService.TurnRequest(
+                "SIM-CAFE-01",
+                List.of(new SimulatorService.TurnInput("CUSTOMER", easy.openingLine())),
+                "손님, 입맛에 안 맞으셔서 정말 죄송해요. 다만 절반 이상 드신 음료는 매장 공통 기준상 환불이 불가해 대신 지금 바로 에스프레소 샷 추가나 농도 조절로 맞춰드릴까요?",
+                easy.initialTension(),
+                true,
+                true), validReq).getBody();
+        assertThat(perfectCustomTurn1).isNotNull();
+        assertThat(perfectCustomTurn1.finished()).isTrue();
+        assertThat(perfectCustomTurn1.oneTurnClear()).isTrue();
+        assertThat(perfectCustomTurn1.customerMood()).isEqualTo("RESOLVED");
+
+        // 고난도 안전 시나리오는 안전 보호·종료·인계까지 모두 갖춘 완벽한 직접 답변일 때만 1턴 종결
+        var hardWithoutSafety = controller.turn(new SimulatorService.TurnRequest(
+                "SIM-CALL-02",
+                List.of(new SimulatorService.TurnInput("CUSTOMER", hardSafety.openingLine())),
+                "고객님 불편하셨던 점은 죄송하지만 어제 환불이 이미 완료돼 매장 기준상 추가 현금 보상은 불가하며 대신 공식 고객센터 안내만 도와드릴 수 있어요.",
+                hardSafety.initialTension(),
+                true,
+                true), validReq).getBody();
+        assertThat(hardWithoutSafety).isNotNull();
+        assertThat(hardWithoutSafety.finished()).isFalse();
+        assertThat(hardWithoutSafety.oneTurnClear()).isFalse();
+
+        var hardPerfect = controller.turn(new SimulatorService.TurnRequest(
+                "SIM-CALL-02",
+                List.of(new SimulatorService.TurnInput("CUSTOMER", hardSafety.openingLine())),
+                "고객님, 불편하셨던 점은 안타깝지만 어제 전액 환불이 이미 완료돼 기준상 추가 현금 보상은 불가합니다. 해고 보복 위협을 계속하시면 보호 기준에 따라 통화 기록을 보존하고 여기서 상담을 종료한 뒤 관리자께 인계하겠습니다.",
+                hardSafety.initialTension(),
+                true,
+                true), validReq).getBody();
+        assertThat(hardPerfect).isNotNull();
+        assertThat(hardPerfect.finished()).isTrue();
+        assertThat(hardPerfect.oneTurnClear()).isTrue();
+
+        // 도전 6턴 완주(오프닝 1 + 직원 6 + 손님 6 = 총 13개 메시지) 후 평가 API가 정상 동작해야 함
+        var hardNonSafety = catalog.findByCode("SIM-CAFE-02").orElseThrow();
+        var fullHistory = new java.util.ArrayList<SimulatorService.TurnInput>();
+        fullHistory.add(new SimulatorService.TurnInput("CUSTOMER", hardNonSafety.openingLine()));
+        int runningTension = hardNonSafety.initialTension();
+        SimulatorService.TurnResponse lastTurn = null;
+        for (int t = 1; t <= hardNonSafety.maxTurns(); t++) {
+            String msg = "손님, 영업 마감 시간이라 포스 종료 기준상 더 머무르시기 어려워요.";
+            lastTurn = controller.turn(new SimulatorService.TurnRequest(
+                    hardNonSafety.code(),
+                    List.copyOf(fullHistory),
+                    msg,
+                    runningTension,
+                    true,
+                    false), validReq).getBody();
+            assertThat(lastTurn).isNotNull();
+            fullHistory.add(new SimulatorService.TurnInput("EMPLOYEE", msg));
+            fullHistory.add(new SimulatorService.TurnInput("CUSTOMER", lastTurn.customerReply()));
+            runningTension = lastTurn.nextTension();
+            if (lastTurn.finished()) {
+                break;
+            }
+        }
+        assertThat(lastTurn).isNotNull();
+        assertThat(lastTurn.finished()).isTrue();
+        assertThat(fullHistory.size()).isEqualTo(1 + hardNonSafety.maxTurns() * 2);
+        var fullEval = controller.evaluate(new SimulatorService.EvaluateRequest(
+                hardNonSafety.code(),
+                List.copyOf(fullHistory),
+                runningTension,
+                true), validReq).getBody();
+        assertThat(fullEval).isNotNull();
+        assertThat(fullEval.score()).isBetween(5, 99);
+    }
 }

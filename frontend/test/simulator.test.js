@@ -82,11 +82,13 @@ test('simulatorApi fetches scenarios, sends turns, evaluates, and validates clie
     scenarioCode: 'SIM-CAFE-01',
     history: [{ speaker: 'CUSTOMER', text: '환불해 줘요' }],
     userMessage: '죄송한데 환불은 어렵고 샷 추가는 해드릴게요.',
-    currentTension: 55,
+    currentTension: 58,
     confirmed: true,
+    customInput: true,
   })
   assert.equal(turn.nextTension, 32)
   assert.equal(calls[1].init.headers['X-Jinsang-Request'], '1')
+  assert.equal(JSON.parse(calls[1].init.body).customInput, true)
 
   const evalRes = await evaluateSimulator(api, {
     scenarioCode: 'SIM-CAFE-01',
