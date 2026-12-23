@@ -444,8 +444,8 @@ onBeforeUnmount(() => {
         <section v-if="!finished && !evaluation" class="section-block sim-controls">
           <div v-if="suggestions.length" class="quick-wrap">
             <div class="section-kicker">
-              <span>바로 눌러서 응대하기</span>
-              <span>현장 추천 선택지</span>
+              <span>상황별 선택지로 응대하기</span>
+              <span>좋은 답·함정·나쁜 답이 섞여 있어요</span>
             </div>
             <div class="quick-list">
               <button
