@@ -829,6 +829,7 @@ async function downloadAudio() {
                   <button
                     type="button"
                     class="rv-audio-dl"
+                    aria-label="원본 다운로드"
                     :disabled="downloading"
                     @click="downloadAudio"
                   >
