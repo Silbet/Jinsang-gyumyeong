@@ -181,14 +181,14 @@
   min-height: 100dvh;
 }
 
-/* 모바일 하단 미니멀 3탭바 */
+/* 모바일 하단 미니멀 탭바 */
 .mobile-bottom-nav {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
   height: calc(74px + env(safe-area-inset-bottom, 0px));
-  padding: 8px 24px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px calc(14px + env(safe-area-inset-bottom, 0px));
   display: flex;
   align-items: center;
   justify-content: space-around;
@@ -207,8 +207,9 @@
 .mobile-tab-btn {
   border: none;
   background: transparent;
-  min-width: 64px;
+  min-width: 58px;
   min-height: 44px;
+  padding: 0 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -217,6 +218,7 @@
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
   color: var(--ink-muted);
   cursor: pointer;
   transition: color 0.2s ease;
