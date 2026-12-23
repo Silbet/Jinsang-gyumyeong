@@ -72,7 +72,7 @@ function compare(event) {
 </template>
 
 <style scoped>
-.qa { margin: 20px auto; max-width: 100%; padding: 12px; overflow: auto }
+.qa { margin: 20px auto 112px; max-width: 100%; padding: 12px; overflow: auto }
 .qa label { display: grid; margin-bottom: 12px }
 .qa input, .qa select { width: 100%; min-width: 0 }
 .qa pre { white-space: pre-wrap; overflow-wrap: anywhere }
