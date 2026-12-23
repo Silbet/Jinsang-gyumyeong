@@ -137,7 +137,7 @@ class HistorySearchMySqlTest {
         var filter = new Filters(Instant.parse("2026-12-16T12:00:00.123Z"),
                 Instant.parse("2026-12-17T12:00:00.123Z"), Status.COMPLETED, Verdict.CUSTOMER);
         assertThat(history.search(owner(a), filter, null, 20).items())
-                .containsExactly(new Item(completed, T, Status.COMPLETED, Verdict.CUSTOMER, false));
+                .containsExactly(new Item(completed, T, Status.COMPLETED, Verdict.CUSTOMER, false, "fixture"));
         assertThat(history.search(owner(a), new Filters(null, null, Status.NEEDS_INFO, null), null, 20).items())
                 .containsExactly(new Item(limit, T, Status.NEEDS_INFO, null, false),
                         new Item(defer, T, Status.NEEDS_INFO, null, false));
@@ -193,6 +193,21 @@ class HistorySearchMySqlTest {
         assertThatIllegalArgumentException().isThrownBy(() -> new Filters(Instant.EPOCH, Instant.EPOCH, null, null));
         assertThatIllegalArgumentException().isThrownBy(() -> new Filters(Instant.EPOCH.plusNanos(1), null, null, null));
         assertThatIllegalArgumentException().isThrownBy(() -> new Filters(Instant.MIN, null, null, null));
+    }
+
+    @Test
+    void summarizesTitleToSingleLineAndPrefersCompletedSummaryOverReviewedContext() {
+        assertThat(HistorySearchService.summarizeTitle(
+                "고객이 절반 이상 마신 음료의 전액 환불을 요구했어요. 직원은 기준을 차분히 안내했어요.",
+                "카페 카운터 상황"))
+                .isEqualTo("고객이 절반 이상 마신 음료의 전액 환불을 요구했어요");
+        assertThat(HistorySearchService.summarizeTitle(null, "  카페 마감 시간  \n  재요구 상황  "))
+                .isEqualTo("카페 마감 시간 재요구 상황");
+        assertThat(HistorySearchService.summarizeTitle("   ", "   ")).isNull();
+        String longTitle = HistorySearchService.summarizeTitle(
+                "매장 영업 종료 후에도 자리를 비우지 않고 별점 1점을 남기겠다고 반복 압박하며 무료 추가 서비스를 요구한 갈등 상황이에요",
+                null);
+        assertThat(longTitle).endsWith("…").hasSizeLessThanOrEqualTo(46);
     }
 
     private long member(String state) {

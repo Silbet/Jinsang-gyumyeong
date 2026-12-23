@@ -54,9 +54,12 @@ class HistoryFilterH2Test {
         jdbc.execute("CREATE TABLE IF NOT EXISTS recorded_audio_blob (audio_asset_id BIGINT PRIMARY KEY, "
                 + "stt_consent_at DATETIME(3))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_result (id BIGINT PRIMARY KEY, final_session_id BIGINT UNIQUE, "
-                + "verdict VARCHAR(8))");
+                + "verdict VARCHAR(8), summary VARCHAR(500))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS transcript_revision (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+                + "session_id BIGINT, version_no INT, mask_state VARCHAR(16), confirmed_at DATETIME(3), "
+                + "context_redacted TEXT)");
         for (String table : new String[] {
-                "analysis_result", "recorded_audio_blob", "audio_asset", "analysis_session", "app_user"
+                "analysis_result", "transcript_revision", "recorded_audio_blob", "audio_asset", "analysis_session", "app_user"
         }) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -79,11 +82,16 @@ class HistoryFilterH2Test {
                   (20, ?, 'COMPLETED', 1, '2026-12-15 01:00:00', '2026-12-15 01:05:00')
                 """, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId, otherId);
         jdbc.update("""
-                INSERT INTO analysis_result (id, final_session_id, verdict) VALUES
-                  (100, 10, 'NEITHER'),
-                  (101, 11, 'CUSTOMER'),
-                  (102, 15, 'CUSTOMER'),
-                  (103, 20, 'CUSTOMER')
+                INSERT INTO analysis_result (id, final_session_id, verdict, summary) VALUES
+                  (100, 10, 'NEITHER', '양측 모두 차분하게 환불 규정을 확인했어요. 특이 사항은 없었어요.'),
+                  (101, 11, 'CUSTOMER', '고객이 절반 이상 마신 라떼의 전액 환불을 반복 요구했어요. 직원은 대안을 안내했어요.'),
+                  (102, 15, 'CUSTOMER', '마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황이에요.'),
+                  (103, 20, 'CUSTOMER', '다른 사용자 기록 요약')
+                """);
+        jdbc.update("""
+                INSERT INTO transcript_revision (session_id, version_no, mask_state, confirmed_at, context_redacted) VALUES
+                  (12, 1, 'REVIEWED', '2026-12-16 01:02:00', '편의점 신분증 확인 요청 중 언쟁 상황'),
+                  (13, 3, 'DRAFT', NULL, '미검토 원문은 노출되면 안 됨')
                 """);
     }
 
@@ -95,13 +103,17 @@ class HistoryFilterH2Test {
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(13))
                 .andExpect(jsonPath("$.items[0].status").value("NEEDS_INFO"))
-                .andExpect(jsonPath("$.items[1].id").value(12));
+                .andExpect(jsonPath("$.items[0].title").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[1].id").value(12))
+                .andExpect(jsonPath("$.items[1].title").value("편의점 신분증 확인 요청 중 언쟁 상황"));
 
         mvc.perform(get(BASE).param("verdict", "CUSTOMER").session(owner))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(15))
-                .andExpect(jsonPath("$.items[1].id").value(11));
+                .andExpect(jsonPath("$.items[0].title").value("마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황이에요"))
+                .andExpect(jsonPath("$.items[1].id").value(11))
+                .andExpect(jsonPath("$.items[1].title").value("고객이 절반 이상 마신 라떼의 전액 환불을 반복 요구했어요"));
 
         mvc.perform(get(BASE)
                         .param("from", "2026-12-15T00:00:00.000Z")

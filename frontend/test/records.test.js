@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyQuery, message, recordApi, uploadRecording } from '../src/records/api.js'
+import { historyQuery, historyTitle, message, recordApi, uploadRecording } from '../src/records/api.js'
 import {
   acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
 } from '../src/records/capture.js'
@@ -243,4 +243,27 @@ test('내 기록 필터 쿼리를 UTC 이상/미만 경계와 상태·판정 조
   assert.equal(message({ code: 'INVALID_FILTER' }), '조회 조건을 확인해 주세요. 시작일은 종료일과 같거나 이전이어야 해요.')
   assert.match(message({ code: 'RATE_LIMITED' }), /잠시 후/)
   assert.match(message({ code: 'DAILY_LIMIT_REACHED' }), /오늘 이용 가능한 횟수/)
+})
+
+test('내 기록 목록 제목은 한 줄 요약이 있으면 우선 표시하고 없으면 상태별 기본 문구를 사용한다', () => {
+  assert.equal(
+    historyTitle({ status: 'COMPLETED', finalVerdict: 'CUSTOMER', title: '  라떼 환불 반복 요구 상황  ' }),
+    '라떼 환불 반복 요구 상황',
+  )
+  assert.equal(
+    historyTitle({ status: 'NEEDS_INFO', title: null }),
+    '상황 보완이 필요한 대화',
+  )
+  assert.equal(
+    historyTitle({ status: 'PENDING_REVIEW', title: '' }),
+    '대본 검토 대기 중인 대화',
+  )
+  assert.equal(
+    historyTitle({ status: 'PROCESSING', title: null }, { label: '분석 중' }),
+    '분석 중인 대화',
+  )
+  assert.equal(
+    historyTitle({ status: 'COMPLETED', finalVerdict: 'NEITHER', title: null }),
+    '진상 없음 분석 완료 대화',
+  )
 })

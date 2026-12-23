@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class HistorySearchService {
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_TITLE_LENGTH = 46;
     private static final Instant MIN_TIME = Instant.parse("1000-01-01T00:00:00Z");
     private static final Instant EXCLUSIVE_MAX_TIME = Instant.parse("+10000-01-01T00:00:00Z");
     private final HistoryReadMapper mapper;
@@ -34,7 +35,16 @@ public class HistorySearchService {
         List<Item> rows = mapper.search(
                 owner.memberId(), utc(filters.savedFromInclusive()), utc(filters.savedUntilExclusive()),
                 filters.status(), filters.finalVerdict(), after == null ? null : after.savedAt,
-                after == null ? null : after.id, pageSize + 1);
+                after == null ? null : after.id, pageSize + 1)
+                .stream()
+                .map(row -> new Item(
+                        row.id(),
+                        row.savedAtUtc(),
+                        row.status(),
+                        row.finalVerdict(),
+                        row.hasAudio(),
+                        summarizeTitle(row.resultSummary(), row.reviewedContext())))
+                .toList();
         if (rows.size() <= pageSize) {
             return new Page(rows, null);
         }
@@ -102,10 +112,77 @@ public class HistorySearchService {
 
     public enum Verdict { NEITHER, EMPLOYEE, CUSTOMER, BOTH }
 
-    // UTC DATETIME(3). 제목, 원문, 가림 대본, 파일 경로, 오류 코드 등은 내보내지 않는다.
+    // UTC DATETIME(3). 미검토 원문, 파일 경로, 오류 코드는 내보내지 않고 완료 요약·검토 완료 상황만 한 줄 제목으로 정제한다.
     public record Item(long id,
                        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
-                       LocalDateTime savedAtUtc, Status status, Verdict finalVerdict, boolean hasAudio) {}
+                       LocalDateTime savedAtUtc, Status status, Verdict finalVerdict, boolean hasAudio,
+                       String title) {
+        public Item(long id, LocalDateTime savedAtUtc, Status status, Verdict finalVerdict, boolean hasAudio) {
+            this(id, savedAtUtc, status, finalVerdict, hasAudio, null);
+        }
+    }
+
+    static String summarizeTitle(String resultSummary, String reviewedContext) {
+        String source = firstNonBlank(resultSummary, reviewedContext);
+        if (source == null) {
+            return null;
+        }
+        String normalized = source.replaceAll("\\s+", " ").strip();
+        normalized = stripOuterQuotes(normalized);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        String firstSentence = extractFirstSentence(normalized);
+        if (firstSentence.length() <= MAX_TITLE_LENGTH) {
+            return firstSentence;
+        }
+        int cut = firstSentence.lastIndexOf(' ', MAX_TITLE_LENGTH - 1);
+        if (cut < 24) {
+            cut = MAX_TITLE_LENGTH - 1;
+        }
+        return firstSentence.substring(0, cut).stripTrailing() + "…";
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback;
+        }
+        return null;
+    }
+
+    private static String stripOuterQuotes(String text) {
+        if (text.length() >= 2) {
+            char first = text.charAt(0);
+            char last = text.charAt(text.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')
+                    || (first == '“' && last == '”')) {
+                return text.substring(1, text.length() - 1).strip();
+            }
+        }
+        return text;
+    }
+
+    private static String extractFirstSentence(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '!' || c == '?') {
+                return text.substring(0, i + 1).strip();
+            }
+            if (c == '.') {
+                boolean decimal = i > 0 && i + 1 < text.length()
+                        && Character.isDigit(text.charAt(i - 1))
+                        && Character.isDigit(text.charAt(i + 1));
+                boolean ellipsis = i + 1 < text.length() && text.charAt(i + 1) == '.';
+                if (!decimal && !ellipsis && (i + 1 == text.length() || text.charAt(i + 1) == ' ')) {
+                    return text.substring(0, i).strip();
+                }
+            }
+        }
+        return text;
+    }
 
     public record Page(List<Item> items, Cursor nextCursor) {
         public Page {

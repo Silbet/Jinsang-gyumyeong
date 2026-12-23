@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Mic, Scale, Trophy, Gamepad2, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
-import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
+import { recordApi, states, verdicts, message, validId, historyQuery, historyTitle } from './api.js'
 import { safetyFirst } from './nicknames.js'
 import { unlockFromDetail } from './dexQuiz.js'
 import { clock } from './capture.js'
@@ -732,10 +732,14 @@ async function downloadAudio() {
               @click="open(item.id)"
             >
               <div class="history-meta">
-                <span class="history-date">{{ dateLabel(item.savedAtUtc, true) }}</span>
-                <span class="history-sub">{{ item.hasAudio ? '원본 보관 중' : '녹음 원본 삭제됨' }}</span>
+                <strong class="history-title">{{ historyTitle(item, jobs.get(item.id)) }}</strong>
+                <div class="history-sub-row">
+                  <span class="history-date">{{ dateLabel(item.savedAtUtc, true) }}</span>
+                  <span aria-hidden="true">·</span>
+                  <span class="history-sub">{{ item.hasAudio ? '원본 보관 중' : '녹음 원본 삭제됨' }}</span>
+                </div>
               </div>
-              <div style="display: flex; align-items: center; gap: 8px">
+              <div class="history-trailing">
                 <span class="status-chip">{{ jobs.get(item.id)?.label || verdicts[item.finalVerdict] || states[item.status] }}</span>
                 <ChevronRight :size="16" style="color: var(--ink-muted)" aria-hidden="true" />
               </div>
