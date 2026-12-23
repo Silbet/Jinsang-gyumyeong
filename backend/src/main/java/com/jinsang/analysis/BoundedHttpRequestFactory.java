@@ -31,7 +31,7 @@ import org.springframework.http.client.ClientHttpResponse;
  * Spring AI OpenAiApi RestClient가 본문 수신 시간(60초)과 응답 크기(512KiB) 제한을
  * 엄격히 지키도록 감싸는 JDK HttpClient 기반 요청 팩터리.
  */
-final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
+public final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
     static final int MAX_RESPONSE_BYTES = 512 * 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
@@ -45,7 +45,7 @@ final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
         this.maxResponseBytes = maxResponseBytes;
     }
 
-    static HttpClient newSharedHttpClient() {
+    public static HttpClient newSharedHttpClient() {
         return HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -58,7 +58,7 @@ final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
     }
 
     // JDK 17/21의 요청 제한 시간만으로는 헤더 수신 이후 지연까지 제한되지 않는다.
-    static RawResponse receive(HttpClient client, HttpRequest request, int maxBytes)
+    public static RawResponse receive(HttpClient client, HttpRequest request, int maxBytes)
             throws IOException, InterruptedException {
         long budget = request.timeout().orElse(Duration.ofSeconds(60)).toNanos();
         long start = System.nanoTime();
@@ -84,7 +84,7 @@ final class BoundedHttpRequestFactory implements ClientHttpRequestFactory {
         }
     }
 
-    record RawResponse(int statusCode, Map<String, List<String>> headers, byte[] body) {}
+    public record RawResponse(int statusCode, Map<String, List<String>> headers, byte[] body) {}
 
     private final class BoundedClientHttpRequest implements ClientHttpRequest {
         private final URI uri;
