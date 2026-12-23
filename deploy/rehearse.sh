@@ -87,9 +87,20 @@ cmp "$d/part" <(dd if="$d/out" bs=1 skip=40 count=40 status=none)
 key=$(sql jinsang_prod -e 'SELECT object_key FROM private_audio_object WHERE asset_id IS NOT NULL')
 [[ -n "$key" ]]
 echo 'PASS authenticated audio upload, download and range'
-signed() { curl --aws-sigv4 'aws:amz:us-east-1:s3' --user synthetic:synthetic "$@"; }
-[[ $(curl -sS -o /dev/null -w '%{http_code}' "$store/audio/$key") == 403 ]]
-signed -fsS "$store/audio/$key" > "$d/remote"
+signed() {
+  curl --noproxy '*' --max-time 20 --aws-sigv4 'aws:amz:us-east-1:s3' --user synthetic:synthetic \
+    -H 'x-amz-content-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' "$@"
+}
+anon_status=$(curl --noproxy '*' --max-time 20 -sS -o /dev/null -w '%{http_code}' "$store/audio/$key")
+if [[ "$anon_status" != 403 ]]; then
+  echo "Unexpected anonymous S3 status: $anon_status" >&2
+  exit 1
+fi
+signed_status=$(signed -sS -o "$d/remote" -w '%{http_code}' "$store/audio/$key")
+if [[ "$signed_status" != 200 ]]; then
+  echo "Unexpected signed S3 status: $signed_status" >&2
+  exit 1
+fi
 cmp "$d/remote" "$d/out"
 api -X DELETE "$rec" >/dev/null
 [[ $(api -o /dev/null -w '%{http_code}' "$rec/audio" 2>/dev/null || true) == 404 ]]
@@ -98,14 +109,27 @@ for i in {1..45}; do
   sleep 2
 done
 [[ $(sql jinsang_prod -e 'SELECT COUNT(*) FROM private_audio_object') == 0 ]]
-[[ $(signed -sS -o /dev/null -w '%{http_code}' "$store/audio/$key") == 404 ]]
+deleted_status=$(signed -sS -o /dev/null -w '%{http_code}' "$store/audio/$key")
+if [[ "$deleted_status" != 404 ]]; then
+  echo "Unexpected post-delete S3 status: $deleted_status" >&2
+  exit 1
+fi
 echo 'PASS login, FFmpeg, emulated S3, Range, download and deferred deletion'
+restore_start=$(date +%s%3N)
 docker exec -e MYSQL_PWD="$pass" "$tag-db" mysqldump -uroot --single-transaction --no-tablespaces jinsang_prod > "$d/backup.sql"
 sql -e 'CREATE DATABASE rehearsal_restore'
 sql rehearsal_restore < "$d/backup.sql"
-sql rehearsal_restore < deploy/audit.sql
+restore_ms=$(( $(date +%s%3N) - restore_start ))
+audit_out=$(sql rehearsal_restore < deploy/audit.sql)
+printf '%s\n' "$audit_out"
+# Every alert and post-deletion count in audit.sql must be zero.
+while IFS= read -r line; do
+  for cell in $line; do
+    [[ "$cell" == 0 ]] || { echo "Non-zero audit metric: $line" >&2; exit 1; }
+  done
+done <<< "$audit_out"
 for table in analysis_session audio_asset recorded_audio_blob private_audio_object; do
   [[ $(sql rehearsal_restore -e "SELECT COUNT(*) FROM $table") == 0 ]]
 done
 [[ $(sql rehearsal_restore -e 'SELECT COUNT(*) FROM app_user') == 1 ]]
-echo 'PASS restore to separate schema from post-deletion backup'
+echo "PASS restore to separate schema from post-deletion backup (restoreMs=$restore_ms)"

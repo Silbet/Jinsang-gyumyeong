@@ -14,5 +14,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+      - name: Verify deployment health monitor unit tests
+        run: python3 -m unittest discover -s deploy -v
       - name: Rehearse image, HTTPS, MySQL, audio storage and restore without live credentials
         run: bash deploy/rehearse.sh
