@@ -25,6 +25,17 @@ export function speakerLabel(speaker) {
   return speaker === 'EMPLOYEE' ? '직원' : '고객'
 }
 
+const VERDICT_TONES = {
+  CUSTOMER: 'customer',
+  EMPLOYEE: 'employee',
+  BOTH: 'both',
+  NEITHER: 'neither',
+}
+
+export function verdictTone(code) {
+  return VERDICT_TONES[code] ?? ''
+}
+
 export function initialActiveStep(caseView) {
   return caseView?.myStage2Verdict && caseView?.extraContext ? 2 : 1
 }
