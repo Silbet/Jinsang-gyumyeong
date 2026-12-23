@@ -95,6 +95,11 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 - 과제 필수는 Spring Boot REST와 Vue입니다. 이 프로젝트는 쓰기·엔티티에 Spring Data JPA를, 내부 「내 분석 기록 검색」 한 건에 MyBatis 3.0.5를 사용합니다. 연결 점검은 기존 Spring JDBC를 유지합니다. MySQL 운영 선정·인증·배포를 확정한 것은 아닙니다.
 - 기본 local 프로필은 개발용입니다. 운영은 별도 prod 컨테이너에서만 시작하세요. 로컬 HTTP 환경에 실사용 음성·대화·개인정보를 넣거나 포트를 외부로 공개하지 마세요.
 
+### 진상 도감 API
+
+로그인 후 `GET /api/v1/behavior-dex`로 6개 분류 42종과 달성률을 조회한다. 각 항목의 `ruleIds`, `severityLevel`, `safetyAlert`는 공개하며 안전 경보에는 캐릭터를 표시하지 않는다.
+`POST /api/v1/behavior-dex/{code}/quiz`에 `{"selectedIndex": 0}`처럼 0~2의 보기 번호를 보낸다. 코드는 A01~D08, E01~E06, F01~F04를 사용한다. 정답을 맞힌 회원에게만 판단 근거와 경계 사례, 대응법, 해설을 공개한다.
+
 ## JPA + MyBatis의 경계
 
 - [FR-029·030](docs/planning/history-chat.md#fr-029)과 [NFR-003](docs/planning/quality.md#nfr-003)에 따라 세션의 활성 회원으로 기록을 조회합니다. 목록은 MyBatis, 대본·화자 검토는 JPA, 원본과 분석 결과의 원자적 저장은 Spring JDBC로 구현합니다.

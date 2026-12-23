@@ -59,7 +59,7 @@ class BehaviorDexMySqlTest {
 
         mvc.perform(get("/api/v1/behavior-dex").session(user.session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalCount").value(32))
+                .andExpect(jsonPath("$.totalCount").value(42))
                 .andExpect(jsonPath("$.unlockedCount").value(0));
 
         // Same-origin header required
@@ -80,7 +80,7 @@ class BehaviorDexMySqlTest {
                 .andExpect(jsonPath("$.code").value("INVALID_DEX_REQUEST"));
 
         int a01Answer = catalog.findByCode("A01").orElseThrow().quiz().correctIndex();
-        int b01Answer = catalog.findByCode("B01").orElseThrow().quiz().correctIndex();
+        int f01Answer = catalog.findByCode("F01").orElseThrow().quiz().correctIndex();
 
         mvc.perform(post("/api/v1/behavior-dex/A01/quiz")
                         .session(user.session)
@@ -92,11 +92,11 @@ class BehaviorDexMySqlTest {
                 .andExpect(jsonPath("$.newlyUnlocked").value(true))
                 .andExpect(jsonPath("$.dex.unlockedCount").value(1));
 
-        mvc.perform(post("/api/v1/behavior-dex/B01/quiz")
+        mvc.perform(post("/api/v1/behavior-dex/F01/quiz")
                         .session(user.session)
                         .header(HEADER, "1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("selectedIndex", b01Answer))))
+                        .content(json.writeValueAsString(Map.of("selectedIndex", f01Answer))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.correct").value(true))
                 .andExpect(jsonPath("$.dex.unlockedCount").value(2));

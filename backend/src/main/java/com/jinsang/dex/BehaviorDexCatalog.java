@@ -14,13 +14,18 @@ import org.springframework.stereotype.Component;
 
 @Component
 class BehaviorDexCatalog {
-    static final int EXPECTED_TOTAL = 32;
+    static final int EXPECTED_TOTAL = 42;
     static final List<CategoryMeta> CATEGORIES = List.of(
-            new CategoryMeta("A", "보상·특혜 압박"),
-            new CategoryMeta("B", "폭언·모욕"),
-            new CategoryMeta("C", "반복 요구·운영 방해"),
-            new CategoryMeta("D", "수칙 위반·타인 방해"));
-    private static final Set<String> CATEGORY_CODES = Set.of("A", "B", "C", "D");
+            new CategoryMeta("A", "보상·특혜 압박", 8),
+            new CategoryMeta("B", "폭언·모욕", 8),
+            new CategoryMeta("C", "반복 요구·운영 방해", 8),
+            new CategoryMeta("D", "수칙 위반·타인 방해", 8),
+            new CategoryMeta("E", "강요·사생활·권한 경계", 6),
+            new CategoryMeta("F", "안전 경보 · 심각 위험", 4));
+    private static final Set<String> SEVERITY_LEVELS = Set.of("CAUTION", "CAUTION_TO_SEVERE", "SEVERE");
+    private static final Set<String> ICON_KEYS = Set.of(
+            "sprite", "scale", "eye-off", "ban", "user-x", "hammer",
+            "shield-stop", "shield-alert", "shield-ban", "shield-off", "shield-lock");
 
     private final List<BehaviorEntry> entries;
     private final Map<String, BehaviorEntry> byCode;
@@ -43,7 +48,7 @@ class BehaviorDexCatalog {
         if (code == null || code.isBlank()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(byCode.get(code.trim().toUpperCase()));
+        return Optional.ofNullable(byCode.get(code));
     }
 
     private static List<BehaviorEntry> loadAndValidate(ObjectMapper json) {
@@ -55,18 +60,39 @@ class BehaviorDexCatalog {
             throw new IllegalStateException("Failed to load dex/behaviors-v2.json", ex);
         }
         if (loaded == null || loaded.size() != EXPECTED_TOTAL) {
-            throw new IllegalStateException("dex/behaviors-v2.json must contain exactly 32 entries");
+            throw new IllegalStateException("dex/behaviors-v2.json must contain exactly " + EXPECTED_TOTAL + " entries");
+        }
+        Map<String, CategoryMeta> categoryByCode = new LinkedHashMap<>();
+        for (CategoryMeta meta : CATEGORIES) {
+            categoryByCode.put(meta.code(), meta);
         }
         Map<String, Integer> perCategory = new LinkedHashMap<>();
         Map<String, BehaviorEntry> seen = new LinkedHashMap<>();
         for (BehaviorEntry entry : loaded) {
-            if (entry.code() == null || !entry.code().matches("^[A-D]0[1-8]$") || seen.containsKey(entry.code())) {
+            if (entry.code() == null || !entry.code().matches("^[A-F]0[1-8]$") || seen.containsKey(entry.code())) {
                 throw new IllegalStateException("Invalid or duplicate dex code: " + entry.code());
             }
-            if (!CATEGORY_CODES.contains(entry.categoryCode())
+            CategoryMeta meta = categoryByCode.get(entry.categoryCode());
+            if (meta == null
                     || !entry.code().startsWith(entry.categoryCode())
-                    || blank(entry.category()) || blank(entry.name()) || blank(entry.tagline())) {
+                    || !meta.label().equals(entry.category())
+                    || blank(entry.name()) || blank(entry.tagline())
+                    || blank(entry.appliesTo()) || blank(entry.ruleBasis())) {
                 throw new IllegalStateException("Incomplete dex metadata: " + entry.code());
+            }
+            if (!SEVERITY_LEVELS.contains(entry.severityLevel()) || !ICON_KEYS.contains(entry.iconKey())) {
+                throw new IllegalStateException("Invalid severity or iconKey in dex entry: " + entry.code());
+            }
+            if ("SEVERE".equals(entry.severityLevel()) && (!entry.safetyAlert() || "sprite".equals(entry.iconKey()))) {
+                throw new IllegalStateException("SEVERE dex entry must use safetyAlert without playful sprite: "
+                        + entry.code());
+            }
+            if ("F".equals(entry.categoryCode()) && !entry.safetyAlert()) {
+                throw new IllegalStateException("Category F dex entry must set safetyAlert=true: " + entry.code());
+            }
+            if (entry.ruleIds() == null || entry.ruleIds().isEmpty()
+                    || entry.ruleIds().stream().anyMatch(BehaviorDexCatalog::blank)) {
+                throw new IllegalStateException("Missing ruleIds in dex entry: " + entry.code());
             }
             if (entry.traits() == null || entry.traits().size() < 2
                     || entry.traits().stream().anyMatch(BehaviorDexCatalog::blank)) {
@@ -95,9 +121,10 @@ class BehaviorDexCatalog {
             seen.put(entry.code(), entry);
             perCategory.merge(entry.categoryCode(), 1, Integer::sum);
         }
-        for (String cat : CATEGORY_CODES) {
-            if (perCategory.getOrDefault(cat, 0) != 8) {
-                throw new IllegalStateException("Each dex category must contain 8 entries: " + cat);
+        for (CategoryMeta meta : CATEGORIES) {
+            if (perCategory.getOrDefault(meta.code(), 0) != meta.expectedCount()) {
+                throw new IllegalStateException("Dex category " + meta.code()
+                        + " must contain " + meta.expectedCount() + " entries");
             }
         }
         return List.copyOf(loaded);
@@ -107,7 +134,7 @@ class BehaviorDexCatalog {
         return value == null || value.isBlank();
     }
 
-    public record CategoryMeta(String code, String label) {}
+    public record CategoryMeta(String code, String label, int expectedCount) {}
 
     public record TrickyCase(String context, String legitimateExample, String problemExample, String distinction) {}
 
@@ -115,6 +142,8 @@ class BehaviorDexCatalog {
 
     public record Quiz(String question, List<String> options, int correctIndex, String explanation) {}
 
-    public record BehaviorEntry(String code, String categoryCode, String category, String name, String tagline,
+    public record BehaviorEntry(String code, String categoryCode, String category, String secondaryCategory,
+                                String name, String tagline, String severityLevel, boolean safetyAlert,
+                                String iconKey, List<String> ruleIds, String appliesTo, String ruleBasis,
                                 List<String> traits, TrickyCase trickyCase, ResponseGuide responseGuide, Quiz quiz) {}
 }
