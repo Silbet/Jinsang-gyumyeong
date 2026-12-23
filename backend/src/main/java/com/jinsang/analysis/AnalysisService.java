@@ -169,7 +169,7 @@ class AnalysisService {
                     VALUES (?,?,?,?,?,'SUCCEEDED','FINAL',?,?,?,?,?,?,?,?)
                     """, id, job.revision, attemptNo, key, fingerprint, employee.name(), customer.name(),
                     Judgment.verdict(employee, customer), result.summary(), result.empathy(), write(result.displayFindings()),
-                    write(new Judgment.Response(result.advice(), result.example())), promptVersion);
+                    write(new Judgment.Response(result.advice(), result.example(), result.situationTitle())), promptVersion);
             long resultId = jdbc.queryForObject("SELECT id FROM analysis_result WHERE final_session_id=?", Long.class, id);
             int index = 0;
             for (var finding : result.findings()) {

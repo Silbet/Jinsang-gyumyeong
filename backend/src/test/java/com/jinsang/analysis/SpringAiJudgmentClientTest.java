@@ -399,6 +399,7 @@ class SpringAiJudgmentClientTest {
                   "status": "READY",
                   "transcriptVersion": 1,
                   "ruleVersion": "v1",
+                  "situationTitle": "카페에서 영수증 없이 환불 요구하며 위협한 고객",
                   "findings": [
                     {"role": "employee", "evidenceIds": [102], "ruleId": "G1", "level": "NONE", "reason": "결제 확인을 안내함", "impact": null, "alternative": null},
                     {"role": "customer", "evidenceIds": [103], "ruleId": "T1", "level": "SEVERE", "reason": "직원을 때리겠다고 위협함", "impact": null, "alternative": null}
@@ -418,6 +419,7 @@ class SpringAiJudgmentClientTest {
                         responsesText(readyJson, "completed")))) {
             Judgment result = clientFor(mock).evaluate(sampleConversation);
             result.validate(sampleConversation);
+            assertThat(result.situationTitle()).isEqualTo("카페에서 영수증 없이 환불 요구하며 위협한 고객");
 
             assertThat(mock.recordedRequests()).hasSize(2);
             JsonNode first = JSON.readTree(mock.recordedRequests().get(0));

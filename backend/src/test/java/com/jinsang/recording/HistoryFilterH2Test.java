@@ -54,7 +54,7 @@ class HistoryFilterH2Test {
         jdbc.execute("CREATE TABLE IF NOT EXISTS recorded_audio_blob (audio_asset_id BIGINT PRIMARY KEY, "
                 + "stt_consent_at DATETIME(3))");
         jdbc.execute("CREATE TABLE IF NOT EXISTS analysis_result (id BIGINT PRIMARY KEY, final_session_id BIGINT UNIQUE, "
-                + "verdict VARCHAR(8), summary VARCHAR(500))");
+                + "verdict VARCHAR(8), summary VARCHAR(500), response_json TEXT, assessments_json TEXT)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS transcript_revision (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
                 + "session_id BIGINT, version_no INT, mask_state VARCHAR(16), confirmed_at DATETIME(3), "
                 + "context_redacted TEXT)");
@@ -82,11 +82,15 @@ class HistoryFilterH2Test {
                   (20, ?, 'COMPLETED', 1, '2026-12-15 01:00:00', '2026-12-15 01:05:00')
                 """, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId, otherId);
         jdbc.update("""
-                INSERT INTO analysis_result (id, final_session_id, verdict, summary) VALUES
-                  (100, 10, 'NEITHER', '양측 모두 차분하게 환불 규정을 확인했어요. 특이 사항은 없었어요.'),
-                  (101, 11, 'CUSTOMER', '고객이 절반 이상 마신 라떼의 전액 환불을 반복 요구했어요. 직원은 대안을 안내했어요.'),
-                  (102, 15, 'CUSTOMER', '마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황이에요.'),
-                  (103, 20, 'CUSTOMER', '다른 사용자 기록 요약')
+                INSERT INTO analysis_result (id, final_session_id, verdict, summary, response_json, assessments_json) VALUES
+                  (100, 10, 'NEITHER', '양측 모두 차분하게 환불 규정을 확인했어요. 특이 사항은 없었어요.', NULL, '[]'),
+                  (101, 11, 'CUSTOMER', '양측 발언을 살펴보니 고객 측 주의 단계로 판단됐어요.',
+                   '{"advice":"기준을 안내하세요.","example":"영수증 확인이 필요해요.","situationTitle":"카페에서 영수증 없이 환불 요구하던 고객"}',
+                   '[{"role":"CUSTOMER","level":"CAUTION","reason":"영수증 없이 전액 환불을 반복 요구했어요."}]'),
+                  (102, 15, 'CUSTOMER', '양측 발언을 살펴보니 고객 측 주의 단계로 판단됐어요.',
+                   '{"advice":"기준을 유지하세요.","example":"영업 마감 시간입니다."}',
+                   '[{"role":"CUSTOMER","level":"CAUTION","reason":"마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황이에요."}]'),
+                  (103, 20, 'CUSTOMER', '다른 사용자 기록 요약', NULL, '[]')
                 """);
         jdbc.update("""
                 INSERT INTO transcript_revision (session_id, version_no, mask_state, confirmed_at, context_redacted) VALUES
@@ -111,9 +115,9 @@ class HistoryFilterH2Test {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(15))
-                .andExpect(jsonPath("$.items[0].title").value("마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황이에요"))
+                .andExpect(jsonPath("$.items[0].title").value("마감 시간 이후 별점 1점을 예고하며 매장 체류를 고집한 상황"))
                 .andExpect(jsonPath("$.items[1].id").value(11))
-                .andExpect(jsonPath("$.items[1].title").value("고객이 절반 이상 마신 라떼의 전액 환불을 반복 요구했어요"));
+                .andExpect(jsonPath("$.items[1].title").value("카페에서 영수증 없이 환불 요구하던 고객"));
 
         mvc.perform(get(BASE)
                         .param("from", "2026-12-15T00:00:00.000Z")

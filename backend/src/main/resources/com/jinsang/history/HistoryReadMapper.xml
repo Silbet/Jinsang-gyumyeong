@@ -9,6 +9,8 @@
             <arg column="verdict" javaType="com.jinsang.history.HistorySearchService$Verdict"/>
             <arg column="has_audio" javaType="_boolean"/>
             <arg column="result_summary" javaType="java.lang.String"/>
+            <arg column="response_json" javaType="java.lang.String"/>
+            <arg column="assessments_json" javaType="java.lang.String"/>
             <arg column="reviewed_context" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
@@ -28,6 +30,8 @@
                            JOIN recorded_audio_blob b ON b.audio_asset_id = a.id AND b.stt_consent_at IS NOT NULL
                           WHERE a.session_id = s.id AND a.status = 'ACTIVE') AS has_audio,
                r.summary AS result_summary,
+               r.response_json AS response_json,
+               r.assessments_json AS assessments_json,
                t.context_redacted AS reviewed_context
           FROM analysis_session s
           JOIN app_user u ON u.id = s.owner_id AND u.status = 'ACTIVE'
