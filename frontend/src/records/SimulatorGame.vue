@@ -7,9 +7,9 @@ import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, customerProfile, evaluateSimulator, fetchScenarios,
-  filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage,
-  tensionTone,
+  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, customerProfile, difficultyMeta, evaluateSimulator,
+  fetchScenarios, filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi,
+  simulatorMessage, tensionTone,
 } from './simulator.js'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
@@ -125,7 +125,12 @@ async function submitReply(text, isQuickChoice = false) {
     })
     if (gen !== sessionGen || abort.signal.aborted) return
     messages.value.push({ speaker: 'EMPLOYEE', text: clean, coaching: res.turnCoaching })
-    messages.value.push({ speaker: 'CUSTOMER', text: res.customerReply, mood: res.customerMood })
+    messages.value.push({
+      speaker: 'CUSTOMER',
+      text: res.customerReply,
+      mood: res.customerMood,
+      delta: res.tensionDelta,
+    })
     tension.value = res.nextTension
     turnNumber.value = res.turnNumber
     suggestions.value = res.suggestedReplies ?? []
@@ -277,6 +282,7 @@ onBeforeUnmount(() => {
                 <div class="sc-badges">
                   <span class="sc-chip is-work">{{ sc.workplaceLabel }}</span>
                   <span class="sc-chip" :class="`diff-${sc.difficulty.toLowerCase()}`">{{ sc.difficultyLabel }}</span>
+                  <span class="sc-diff-hint">{{ difficultyMeta(sc.difficulty).hint }}</span>
                   <span class="sc-turns tabular-nums">최대 {{ sc.maxTurns }}턴</span>
                 </div>
                 <div class="sc-persona-row">
@@ -337,7 +343,7 @@ onBeforeUnmount(() => {
 
           <div class="tension-wrap">
             <div class="tension-label">
-              <span>손님 긴장도</span>
+              <span>손님 긴장도 · {{ difficultyMeta(activeScenario.difficulty).hint }}</span>
               <strong class="tabular-nums" :class="`tone-${tensionTone(tension)}`">{{ tension }}%</strong>
             </div>
             <div class="tension-track" aria-hidden="true">
@@ -378,6 +384,13 @@ onBeforeUnmount(() => {
                   <strong class="kakao-name">{{ activeProfile.name }}</strong>
                   <span v-if="msg.mood" class="mood-tag" :class="`tone-${moodBadge(msg.mood).tone}`">
                     {{ moodBadge(msg.mood).label }}
+                  </span>
+                  <span
+                    v-if="typeof msg.delta === 'number' && msg.delta !== 0"
+                    class="delta-tag tabular-nums"
+                    :class="msg.delta < 0 ? 'is-down' : 'is-up'"
+                  >
+                    {{ msg.delta > 0 ? `+${msg.delta}%` : `${msg.delta}%` }}
                   </span>
                 </div>
                 <div class="chat-bubble is-kakao-cust">{{ msg.text }}</div>
@@ -513,6 +526,30 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <div v-if="evaluation.breakdown" class="breakdown-grid" aria-label="세부 채점 결과">
+            <div class="breakdown-item">
+              <div class="breakdown-head">
+                <span>기준 수호</span>
+                <strong class="tabular-nums">{{ evaluation.breakdown.boundary }} / 40</strong>
+              </div>
+              <div class="breakdown-track"><div class="breakdown-fill" :style="{ width: (evaluation.breakdown.boundary / 40 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-head">
+                <span>감정 조절</span>
+                <strong class="tabular-nums">{{ evaluation.breakdown.tone }} / 30</strong>
+              </div>
+              <div class="breakdown-track"><div class="breakdown-fill" :style="{ width: (evaluation.breakdown.tone / 30 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-head">
+                <span>대안 · 마무리</span>
+                <strong class="tabular-nums">{{ evaluation.breakdown.resolution }} / 30</strong>
+              </div>
+              <div class="breakdown-track"><div class="breakdown-fill" :style="{ width: (evaluation.breakdown.resolution / 30 * 100) + '%' }"></div></div>
+            </div>
+          </div>
+
           <div class="eval-sub">
             <h3>잘한 표현</h3>
             <ul class="good-list">
@@ -594,6 +631,7 @@ onBeforeUnmount(() => {
 .sc-chip.diff-easy { background: #ECFDF5; color: #047857; }
 .sc-chip.diff-normal { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .sc-chip.diff-hard { background: var(--status-danger-bg); color: var(--status-danger-ink); }
+.sc-diff-hint { font-size: 11px; font-weight: 600; color: var(--ink-muted); }
 .sc-turns { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-muted); }
 .sc-persona-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
 .sc-persona-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -653,6 +691,9 @@ onBeforeUnmount(() => {
 .mood-tag.tone-calm { background: #ECFDF5; color: #047857; }
 .mood-tag.tone-warn { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .mood-tag.tone-danger { background: var(--status-danger-bg); color: var(--status-danger-ink); }
+.delta-tag { padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 800; }
+.delta-tag.is-down { background: #ECFDF5; color: #047857; }
+.delta-tag.is-up { background: var(--status-danger-bg); color: var(--status-danger-ink); }
 .chat-bubble {
   padding: 12px 15px; border-radius: 16px; font-size: 14px; font-weight: 600; line-height: 1.55;
   color: var(--ink-primary); background: var(--surface-subtle); overflow-wrap: anywhere;
@@ -703,6 +744,16 @@ onBeforeUnmount(() => {
 .grade-s, .grade-a { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .grade-b { background: var(--surface-subtle); color: var(--ink-primary); }
 .grade-c { background: var(--status-danger-bg); color: var(--status-danger-ink); }
+.grade-d { background: #7F1D1D; color: #FFFFFF; }
+.breakdown-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  padding: 12px; border-radius: 14px; background: var(--surface-subtle);
+}
+.breakdown-item { display: flex; flex-direction: column; gap: 5px; }
+.breakdown-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 11.5px; color: var(--ink-secondary); }
+.breakdown-head strong { font-size: 12px; font-weight: 800; color: var(--ink-primary); }
+.breakdown-track { width: 100%; height: 6px; border-radius: 999px; background: rgba(20, 20, 22, 0.08); overflow: hidden; }
+.breakdown-fill { height: 100%; border-radius: 999px; background: var(--ink-primary); transition: width 0.35s ease; }
 .score-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .outcome-pill { align-self: flex-start; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; }
 .outcome-pill.tone-calm { background: #ECFDF5; color: #047857; }

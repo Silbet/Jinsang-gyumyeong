@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  customerProfile, engineLabel, evaluateSimulator, fetchScenarios, filterScenarios,
+  customerProfile, difficultyMeta, engineLabel, evaluateSimulator, fetchScenarios, filterScenarios,
   moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage, tensionTone,
 } from '../src/records/simulator.js'
 
@@ -30,6 +30,9 @@ test('filters scenarios by workplace and difficulty and maps status badges', () 
   assert.equal(safetyProfile.name, '무단 촬영 압박 손님')
   assert.equal(safetyProfile.isSafety, true)
   assert.equal(safetyProfile.art, null)
+
+  assert.equal(difficultyMeta('EASY').label, '입문')
+  assert.match(difficultyMeta('HARD').hint, /강성/)
 })
 
 test('simulatorApi fetches scenarios, sends turns, evaluates, and validates client payloads', async () => {

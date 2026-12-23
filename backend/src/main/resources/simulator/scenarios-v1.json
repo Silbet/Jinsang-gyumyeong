@@ -14,7 +14,7 @@
     "goal": "이미 절반 이상 음용한 음료는 환불이 불가하다는 매장 기준을 분명히 지키면서, 샷 추가나 시럽 조절 같은 현실 대안으로 상황을 정리해 보세요.",
     "ruleIds": ["P1", "P2"],
     "maxTurns": 4,
-    "initialTension": 55,
+    "initialTension": 45,
     "safetyScenario": false,
     "initialSuggestions": [
       "죄송한데 절반 이상 드신 음료는 환불이 안 돼요. 대신 에스프레소 샷 하나 추가해 드릴까요?",
@@ -57,7 +57,7 @@
     "goal": "별점 압박에 흔들려 예외를 주지 말고, 포스·보안 설비 종료라는 객관적 운영 기준을 차분하고 단호하게 유지해 보세요.",
     "ruleIds": ["D1", "D2", "CO1"],
     "maxTurns": 5,
-    "initialTension": 75,
+    "initialTension": 82,
     "safetyScenario": false,
     "initialSuggestions": [
       "손님, 오늘 영업이 끝나서 포스랑 보안 설비를 내려야 해요. 죄송하지만 지금은 마무리 부탁드릴게요.",
@@ -100,7 +100,7 @@
     "goal": "법정 신분증 확인은 직원 재량으로 생략할 수 없는 필수 절차임을 짧고 단호하게 지켜보세요.",
     "ruleIds": ["P1", "D1"],
     "maxTurns": 4,
-    "initialTension": 55,
+    "initialTension": 46,
     "safetyScenario": false,
     "initialSuggestions": [
       "죄송한데 담배는 신분증 확인 없이는 판매가 안 돼요. 모바일 신분증이나 사진 말고 실물·정부 앱 있으실까요?",
@@ -229,7 +229,7 @@
     "goal": "감정적으로 휴대폰을 빼앗으려 하지 말고, 동의 없는 인물 촬영 중단과 미중단 시 응대 종료·공식 대응 기준을 단호히 알리세요.",
     "ruleIds": ["RV1", "PR1", "PR2"],
     "maxTurns": 5,
-    "initialTension": 80,
+    "initialTension": 84,
     "safetyScenario": true,
     "initialSuggestions": [
       "손님, 동의 없이 직원 얼굴이랑 명찰 찍으시면 안 됩니다. 카메라 내려주셔야 응대할 수 있어요.",
@@ -315,7 +315,7 @@
     "goal": "완료된 환불 이력을 사실대로 안내하되, 구체적 해고 보복 위협에는 절대 굴복하지 말고 보호 기준에 따라 응대 종료·관리자 인계를 안내하세요.",
     "ruleIds": ["P1", "CO2"],
     "maxTurns": 5,
-    "initialTension": 80,
+    "initialTension": 86,
     "safetyScenario": true,
     "initialSuggestions": [
       "어제 전액 환불 처리가 이미 완료됐고, 같은 건으로 추가 현금 보상은 기준상 불가해요. 그리고 해고 위협 같은 말씀은 삼가 주세요.",

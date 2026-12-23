@@ -20,7 +20,9 @@ interface SimulatorClient {
 
     record ImprovementItem(String original, String issue, String betterPhrase) {}
 
+    record ScoreBreakdown(int boundary, int tone, int resolution) {}
+
     record EvaluationOutput(int score, String grade, String outcome, String summary,
                             List<String> goodExpressions, List<ImprovementItem> improvements,
-                            String keyTakeaway, String engine) {}
+                            String keyTakeaway, String engine, ScoreBreakdown breakdown) {}
 }
