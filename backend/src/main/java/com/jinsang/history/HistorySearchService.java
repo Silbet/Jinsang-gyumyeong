@@ -1,18 +1,36 @@
 package com.jinsang.history;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jinsang.recording.RecordFailure;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class HistorySearchService {
     private static final int MAX_PAGE_SIZE = 100;
-    private static final int MAX_TITLE_LENGTH = 46;
+    private static final int MAX_TITLE_LENGTH = 44;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern LEADING_META = Pattern.compile(
+            "^(?:(?:양측(?:의)?\\s*(?:발언|대화)을\\s*(?:살펴보(?:니|면)|살펴본\\s*결과|기준으로)|"
+                    + "이번\\s*대화에서는|대화\\s*내용을\\s*(?:살펴보(?:니|면)|보면)|"
+                    + "검토한\\s*대본(?:에서|을\\s*보면)|전체\\s*대화에서)[,\\s]*)");
+    private static final Pattern TRAILING_META = Pattern.compile(
+            "(?:\\s*(?:주의|경미|심각)\\s*(?:단계|수준)(?:의\\s*행동)?(?:이|으로|로)?\\s*"
+                    + "(?:확인됐어요|판단됐어요|해당해요|보였어요|보여요)"
+                    + "|\\s*(?:패턴|행동|모습|태도)이\\s*(?:확인됐어요|보였어요|나타났어요|드러났어요)"
+                    + "|\\s*(?:으로|로)\\s*판단됐어요"
+                    + "|\\s*(?:이|가)?\\s*(?:확인됐어요|판단됐어요|보였어요|있었어요))$");
+    private static final Pattern TRAILING_SITUATION_COPULA = Pattern.compile(
+            "(상황)(?:이에요|입니다|이었어요|였어요)$");
+    private static final Pattern GENERIC_SUMMARY = Pattern.compile(
+            "(?:양측\\s*(?:모두|발언)|정상\\s*범위|(?:주의|경미|심각)\\s*(?:단계|수준)|판단됐어요|확인됐어요)");
     private static final Instant MIN_TIME = Instant.parse("1000-01-01T00:00:00Z");
     private static final Instant EXCLUSIVE_MAX_TIME = Instant.parse("+10000-01-01T00:00:00Z");
     private final HistoryReadMapper mapper;
@@ -43,7 +61,8 @@ public class HistorySearchService {
                         row.status(),
                         row.finalVerdict(),
                         row.hasAudio(),
-                        summarizeTitle(row.resultSummary(), row.reviewedContext())))
+                        summarizeTitle(row.responseJson(), row.assessmentsJson(),
+                                row.resultSummary(), row.reviewedContext(), row.finalVerdict())))
                 .toList();
         if (rows.size() <= pageSize) {
             return new Page(rows, null);
@@ -123,34 +142,134 @@ public class HistorySearchService {
     }
 
     static String summarizeTitle(String resultSummary, String reviewedContext) {
-        String source = firstNonBlank(resultSummary, reviewedContext);
-        if (source == null) {
-            return null;
-        }
-        String normalized = source.replaceAll("\\s+", " ").strip();
-        normalized = stripOuterQuotes(normalized);
-        if (normalized.isEmpty()) {
-            return null;
-        }
-        String firstSentence = extractFirstSentence(normalized);
-        if (firstSentence.length() <= MAX_TITLE_LENGTH) {
-            return firstSentence;
-        }
-        int cut = firstSentence.lastIndexOf(' ', MAX_TITLE_LENGTH - 1);
-        if (cut < 24) {
-            cut = MAX_TITLE_LENGTH - 1;
-        }
-        return firstSentence.substring(0, cut).stripTrailing() + "…";
+        return summarizeTitle(null, null, resultSummary, reviewedContext, null);
     }
 
-    private static String firstNonBlank(String primary, String fallback) {
-        if (primary != null && !primary.isBlank()) {
-            return primary;
+    static String summarizeTitle(String responseJson, String assessmentsJson,
+                                 String resultSummary, String reviewedContext, Verdict verdict) {
+        String aiHeadline = extractSituationTitle(responseJson);
+        if (aiHeadline != null) {
+            return truncateTitle(aiHeadline);
         }
-        if (fallback != null && !fallback.isBlank()) {
-            return fallback;
+
+        String contextCandidate = cleanText(reviewedContext);
+        String summaryCandidate = cleanText(resultSummary);
+        String findingCandidate = extractKeyFindingReason(assessmentsJson, verdict);
+
+        String chosen;
+        if (contextCandidate != null && contextCandidate.length() >= 6
+                && (summaryCandidate == null || isGenericSummary(summaryCandidate))) {
+            chosen = distillHeadline(contextCandidate);
+        } else if (findingCandidate != null && (summaryCandidate == null || isGenericSummary(summaryCandidate))) {
+            chosen = distillHeadline(findingCandidate);
+        } else if (summaryCandidate != null) {
+            chosen = distillHeadline(summaryCandidate);
+        } else if (contextCandidate != null) {
+            chosen = distillHeadline(contextCandidate);
+        } else {
+            return null;
         }
-        return null;
+        return chosen == null ? null : truncateTitle(chosen);
+    }
+
+    private static String extractSituationTitle(String responseJson) {
+        if (responseJson == null || responseJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = JSON.readTree(responseJson);
+            if (!node.isObject()) {
+                return null;
+            }
+            JsonNode titleNode = node.path("situationTitle");
+            if (!titleNode.isTextual()) {
+                return null;
+            }
+            return cleanText(titleNode.asText());
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String extractKeyFindingReason(String assessmentsJson, Verdict verdict) {
+        if (assessmentsJson == null || assessmentsJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = JSON.readTree(assessmentsJson);
+            if (!root.isArray() || root.isEmpty()) {
+                return null;
+            }
+            String preferredRole = verdict == Verdict.CUSTOMER ? "CUSTOMER"
+                    : verdict == Verdict.EMPLOYEE ? "EMPLOYEE" : null;
+            int bestScore = -1;
+            String bestReason = null;
+            for (JsonNode item : root) {
+                if (!item.isObject()) {
+                    continue;
+                }
+                String reason = cleanText(item.path("reason").asText(null));
+                if (reason == null || reason.length() < 6) {
+                    continue;
+                }
+                String level = item.path("level").asText("");
+                int score = switch (level) {
+                    case "SEVERE" -> 40;
+                    case "CAUTION" -> 30;
+                    case "MILD" -> 20;
+                    default -> 5;
+                };
+                if (preferredRole != null && preferredRole.equals(item.path("role").asText(""))) {
+                    score += 5;
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestReason = reason;
+                }
+            }
+            return bestScore >= 20 ? bestReason : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static boolean isGenericSummary(String text) {
+        return text.length() < 12 || GENERIC_SUMMARY.matcher(text).find();
+    }
+
+    private static String distillHeadline(String raw) {
+        String first = extractFirstSentence(raw);
+        String stripped = LEADING_META.matcher(first).replaceFirst("").strip();
+        stripped = TRAILING_SITUATION_COPULA.matcher(stripped).replaceFirst("$1").strip();
+        stripped = TRAILING_META.matcher(stripped).replaceFirst("").strip();
+        stripped = stripped.replaceAll("(?:하고|하며|하는데|하는)$", "").strip();
+        if (stripped.length() < 4) {
+            return first;
+        }
+        return stripped;
+    }
+
+    private static String cleanText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.replaceAll("\\s+", " ").strip();
+        normalized = stripOuterQuotes(normalized);
+        while (normalized.endsWith(".") || normalized.endsWith("。")) {
+            normalized = normalized.substring(0, normalized.length() - 1).strip();
+        }
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    private static String truncateTitle(String text) {
+        if (text.length() <= MAX_TITLE_LENGTH) {
+            return text;
+        }
+        int cut = text.lastIndexOf(' ', MAX_TITLE_LENGTH - 1);
+        if (cut < 22) {
+            cut = MAX_TITLE_LENGTH - 1;
+        }
+        return text.substring(0, cut).stripTrailing() + "…";
     }
 
     private static String stripOuterQuotes(String text) {

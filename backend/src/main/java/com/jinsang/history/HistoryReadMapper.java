@@ -10,7 +10,8 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface HistoryReadMapper {
     record HistoryRow(long id, LocalDateTime savedAtUtc, Status status, Verdict finalVerdict,
-                      boolean hasAudio, String resultSummary, String reviewedContext) {}
+                      boolean hasAudio, String resultSummary, String responseJson,
+                      String assessmentsJson, String reviewedContext) {}
 
     @org.apache.ibatis.annotations.Select("""
             SELECT saved_at FROM analysis_session WHERE id=#{id} AND owner_id=#{ownerId}

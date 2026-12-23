@@ -196,18 +196,32 @@ class HistorySearchMySqlTest {
     }
 
     @Test
-    void summarizesTitleToSingleLineAndPrefersCompletedSummaryOverReviewedContext() {
+    void summarizesTitleToSingleLineAndPrefersAiSituationTitleOrConcreteContext() {
+        assertThat(HistorySearchService.summarizeTitle(
+                "{\"advice\":\"안내\",\"example\":\"예시\",\"situationTitle\":\"카페에서 영수증 없이 환불 요구하던 고객\"}",
+                "[]",
+                "양측 발언을 살펴보니 고객 측 주의 단계로 판단됐어요.",
+                "카페 상황",
+                Verdict.CUSTOMER))
+                .isEqualTo("카페에서 영수증 없이 환불 요구하던 고객");
+        assertThat(HistorySearchService.summarizeTitle(
+                "[]",
+                "[{\"role\":\"CUSTOMER\",\"level\":\"CAUTION\",\"reason\":\"영수증 없이 전액 환불을 반복 요구하는 행동이 확인됐어요.\"}]",
+                "양측 발언을 살펴보니 고객 측 주의 단계로 판단됐어요.",
+                null,
+                Verdict.CUSTOMER))
+                .isEqualTo("영수증 없이 전액 환불을 반복 요구");
         assertThat(HistorySearchService.summarizeTitle(
                 "고객이 절반 이상 마신 음료의 전액 환불을 요구했어요. 직원은 기준을 차분히 안내했어요.",
                 "카페 카운터 상황"))
                 .isEqualTo("고객이 절반 이상 마신 음료의 전액 환불을 요구했어요");
-        assertThat(HistorySearchService.summarizeTitle(null, "  카페 마감 시간  \n  재요구 상황  "))
+        assertThat(HistorySearchService.summarizeTitle(null, "  카페 마감 시간  \n  재요구 상황이에요.  "))
                 .isEqualTo("카페 마감 시간 재요구 상황");
         assertThat(HistorySearchService.summarizeTitle("   ", "   ")).isNull();
         String longTitle = HistorySearchService.summarizeTitle(
                 "매장 영업 종료 후에도 자리를 비우지 않고 별점 1점을 남기겠다고 반복 압박하며 무료 추가 서비스를 요구한 갈등 상황이에요",
                 null);
-        assertThat(longTitle).endsWith("…").hasSizeLessThanOrEqualTo(46);
+        assertThat(longTitle).endsWith("…").hasSizeLessThanOrEqualTo(44);
     }
 
     private long member(String state) {

@@ -1,5 +1,7 @@
 package com.jinsang.analysis;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -14,7 +16,8 @@ import java.util.Set;
 
 public record Judgment(String status, List<Finding> findings, String summary, String empathy,
                        String advice, String example, String reason, List<String> questions,
-                       String ruleVersion) {
+                       String ruleVersion, String situationTitle) {
+    static final int MAX_SITUATION_TITLE_LENGTH = 60;
     static final List<String> TYPES = List.of(
             "보상·특혜 압박",
             "폭언·모욕",
@@ -29,7 +32,38 @@ public record Judgment(String status, List<Finding> findings, String summary, St
 
     public Judgment(String status, List<Finding> findings, String summary, String empathy,
                     String advice, String example, String reason, List<String> questions) {
-        this(status, findings, summary, empathy, advice, example, reason, questions, null);
+        this(status, findings, summary, empathy, advice, example, reason, questions, null, null);
+    }
+
+    public Judgment(String status, List<Finding> findings, String summary, String empathy,
+                    String advice, String example, String reason, List<String> questions,
+                    String ruleVersion) {
+        this(status, findings, summary, empathy, advice, example, reason, questions, ruleVersion, null);
+    }
+
+    public static String sanitizeSituationTitle(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String clean = raw.replaceAll("\\s+", " ").strip();
+        if (clean.length() >= 2) {
+            char first = clean.charAt(0);
+            char last = clean.charAt(clean.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')
+                    || (first == '“' && last == '”')) {
+                clean = clean.substring(1, clean.length() - 1).strip();
+            }
+        }
+        while (clean.endsWith(".") || clean.endsWith("。")) {
+            clean = clean.substring(0, clean.length() - 1).strip();
+        }
+        if (clean.length() < 3) {
+            return null;
+        }
+        if (clean.length() > MAX_SITUATION_TITLE_LENGTH) {
+            clean = clean.substring(0, MAX_SITUATION_TITLE_LENGTH - 1).stripTrailing() + "…";
+        }
+        return clean;
     }
 
     public enum Level { NONE, MILD, CAUTION, SEVERE }
@@ -113,7 +147,13 @@ public record Judgment(String status, List<Finding> findings, String summary, St
         return List.copyOf(result);
     }
 
-    public record Response(String advice, String example) {}
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Response(String advice, String example, String situationTitle) {
+        public Response(String advice, String example) {
+            this(advice, example, null);
+        }
+    }
     public record Missing(String reason, List<String> questions) {}
 
     static RecordFailure invalid() {

@@ -355,7 +355,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 raw.example(),
                 null,
                 null,
-                ruleSet.ruleVersion());
+                ruleSet.ruleVersion(),
+                Judgment.sanitizeSituationTitle(raw.situationTitle()));
         ready.validate(conversation);
         return ready;
     }
@@ -473,9 +474,9 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 3. 조회 이후 추가 도구 호출 없이 한국어 JSON 객체 1개만 반환한다. 조회된 규칙의 조건과 예외를 확인하고, 후보라는 이유로 문제 행동을 붙이지 않는다.
                 4. 음량, 의도, 손해액, 화면 밖 행동을 추정하지 않는다. origin이 MANUAL인 발언과 contextRedacted는 보완 설명이며 녹취 근거(evidenceIds)로 인용하지 않는다. CORRECTED는 수정된 발언이다.
                 5. 결론을 바꿀 핵심 사실이 빠졌다면 {"status":"NEEDS_INFO","reason":"부족한 사실(1000자 이내)","questions":["중립적인 확인 질문(각 500자 이내)"]}만 반환하며 questions는 1~4개로 제한한다. 기술 오류를 정보 부족으로 돌리지 않는다.
-                6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"primaryEvidence":[],"contextEvidenceIds":[],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null,"nicknameCode":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
+                6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","situationTitle":"장소·상황·핵심 행동이 바로 떠오르는 직관적 한 줄 제목(12~34자 명사형/관형형, 예: 카페에서 영수증 없이 환불 요구하던 고객)","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"primaryEvidence":[],"contextEvidenceIds":[],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null,"nicknameCode":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
                 7. findings는 EMPLOYEE와 CUSTOMER를 모두 포함해 전체 2~16개 이내로 작성한다. 각 항목의 evidenceIds는 해당 화자의 STT/CORRECTED 발언 id만 중복 없이 1~12개 넣으며, 각 행동 유형을 설명하는 데 꼭 필요한 대표 발언부터 고른다. 한 발언으로 충분하면 단순 인사나 무관한 절차 안내를 근거 수를 채우기 위해 넣지 않고, 반복되거나 같은 성격의 발언만 대표 근거로 묶어 한 평가에 담는다. 한 화자에게 MILD·CAUTION·SEVERE 항목이 이미 있으면 그 화자의 별도 NONE 항목을 중복으로 추가하지 않는다. MILD·CAUTION·SEVERE 항목에는 판단을 가장 잘 보여주는 핵심 발언 1~2개를 primaryEvidence([{"turnId":id,"quote":"원문 연속 문구"}])로 지정한다. quote는 제공된 대본에 실제로 존재하는 연속 문구여야 하며 부정·조건·인용 표현을 잘라 의미를 바꾸지 않는다. 상대방의 거절이나 사전 안내처럼 전후 맥락이 판단에 필요하면 contextEvidenceIds(최대 6개, STT/CORRECTED만, evidenceIds와 중복 금지)에 분리해 넣는다. NONE은 primaryEvidence와 contextEvidenceIds를 빈 배열([])로 둔다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 한다.
-                8. NONE은 impact·alternative를 null로 두고 정상 이유만 적는다. MILD는 impact와 alternative를 반드시 적는다. CAUTION·SEVERE는 문제가 된 선이나 안전 안내를 적는다. 모든 사용자 노출 문구(summary·empathy·advice·example·reason·impact·alternative)에는 EMPLOYEE·CUSTOMER 같은 영문 코드나 '입력된 역할 표기' 같은 시스템 표현을 쓰지 말고 '직원'·'고객'과 자연스러운 한국어 해요체(~했어요, ~해 보세요)로 쓴다. alternative에는 지시문(~을 질문한다)이 아니라 그 상황에서 실제로 입으로 말할 수 있는 자연스러운 대체 문장 1개를 적는다. 최종 판정·점수·추가 필드·마크다운은 반환하지 않는다.
+                8. NONE은 impact·alternative를 null로 두고 정상 이유만 적는다. MILD는 impact와 alternative를 반드시 적는다. CAUTION·SEVERE는 문제가 된 선이나 안전 안내를 적는다. situationTitle은 내 기록 목록에서 어떤 사건이었는지 한눈에 알아볼 수 있게 장소·맥락·핵심 행동을 구체적으로 압축한 짧은 제목(예: '카페에서 영수증 없이 환불 요구하던 고객', '마감 후 별점 협박하며 자리 고집한 손님', '지연 문의에 반말로 언성 높인 직원')으로 적고, '양측 발언 분석'·'고객 진상 판정' 같은 추상적 판정 문구나 개인정보는 넣지 않는다. 모든 사용자 노출 문구(situationTitle·summary·empathy·advice·example·reason·impact·alternative)에는 EMPLOYEE·CUSTOMER 같은 영문 코드나 '입력된 역할 표기' 같은 시스템 표현을 쓰지 말고 '직원'·'고객'과 자연스러운 한국어 해요체(~했어요, ~해 보세요)로 쓴다(단 situationTitle은 짧은 명사/관형형 제목). alternative에는 지시문(~을 질문한다)이 아니라 그 상황에서 실제로 입으로 말할 수 있는 자연스러운 대체 문장 1개를 적는다. 최종 판정·점수·추가 필드·마크다운은 반환하지 않는다.
                 9. overlapsPrevious=true는 직전 화자와 녹취 구간이 겹친다는 뜻이며 수정된 구간은 근사치다. 말이 겹치거나 대본이 분리된 사실만으로 방해를 추정하지 않고 발언 귀속이 불확실하면 유보한다.
                 10. 어느 쪽이든 SEVERE, 성적 침해, 신체 위협 또는 폭력이 있으면 모든 nicknameCode를 null로 둔다. 그 외에 level이 CAUTION이고 해당 finding의 유형이 아래 목록(보상·특혜 압박=v2:A01~A08, 폭언·모욕=v2:B01~B08, 반복 요구·운영 방해=v2:C01~C08, 수칙 위반·타인 방해=v2:D01~D08, 비신체적 강요·보복 압박=v2:A06·v2:A07, 사생활 침해=v2:D05)에 해당하면, 역할별 대표 CAUTION finding 하나에 발언의 실제 맥락과 가장 잘 어울리는 코드 1개를 반드시 "v2:A01" 형식으로 선택해 넣는다(해당 유형과 같은 알파벳 그룹 안에서 선택). 같은 유형 안에서도 구체적인 말투·행동 특징에 맞춰 가장 가까운 세부 코드를 고르고, level이 NONE·MILD이거나 목록 밖 유형이면 null로 둔다.
                 보상·특혜 압박: v2:A01 나한테만 규정 빼 줘(개인 예외 강요), v2:A02 없는 사은품도 내놔(무료·덤 요구), v2:A03 쓴 기록도 지워 줘(사용·이력 무효 요구), v2:A04 확인 절차는 건너뛰어(절차 생략·즉시 처리 압박), v2:A05 보상은 열 배로 불려 줘(과다 보상 요구), v2:A06 공짜로 주면 별 다섯(후기·별점 조건부 압박), v2:A07 사장님이랑 아는 사이야(인맥·지위 과시), v2:A08 받은 보상을 한 장 더(중복 보상 요구)
@@ -573,6 +574,7 @@ class SpringAiJudgmentClient implements JudgmentClient {
             String status,
             Integer transcriptVersion,
             String ruleVersion,
+            String situationTitle,
             List<RawFinding> findings,
             String summary,
             String empathy,
