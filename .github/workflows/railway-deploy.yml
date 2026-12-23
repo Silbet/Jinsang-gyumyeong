@@ -5,7 +5,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: railway-demo-deploy
@@ -15,7 +16,7 @@ jobs:
   deploy:
     name: Deploy jinsang to Railway
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Verify RAILWAY_TOKEN secret
         env:
@@ -26,14 +27,18 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
 
       - name: Install Railway CLI
-        run: npm install -g @railway/cli
+        run: npm install -g @railway/cli@5.91.2
 
-      - name: Trigger Railway redeploy from latest main
+      - name: Deploy latest main to Railway
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: railway redeploy --from-source -s jinsang -y
+        run: railway up --service jinsang --ci
