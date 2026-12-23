@@ -39,6 +39,11 @@ const additionalTypes = {
   'v2:D05': '사생활 침해',
 }
 
+export function nicknameArt(code) {
+  const key = String(code ?? '').startsWith('v2:') ? code : `v2:${code}`
+  return Object.hasOwn(catalog, key) ? catalog[key] : null
+}
+
 export function safetyFirst(result) {
   return [result?.employeeLevel, result?.customerLevel].includes('SEVERE') ||
     !!result?.findings?.some(f => f.level === 'SEVERE' ||

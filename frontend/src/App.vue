@@ -201,7 +201,8 @@ function resetSocialLink() {
 }
 
 async function returnToLogin(message) {
-  if (location.hash.startsWith('#history') || location.hash === '#account' || location.hash === '#daily') {
+  if (location.hash.startsWith('#history')
+      || ['#account', '#daily', '#dex'].includes(location.hash)) {
     history.replaceState(null, '', '#record')
   }
   member.value = null
