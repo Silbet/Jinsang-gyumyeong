@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   authRequest,
   authMessage,
@@ -136,4 +137,12 @@ test('비밀번호 변경은 현재 계정 경로에 PATCH로 요청하고 204�
     assert.equal(request.headers['X-Jinsang-Request'], '1')
     return new Response(null, { status: 204 })
   }), null)
+})
+
+test('계정 관리 페이지(.account-page)는 모바일과 데스크톱 모두 가운데 정렬을 유지한다', () => {
+  const css = readFileSync(new URL('../src/shell.css', import.meta.url), 'utf8')
+  const desktopBlock = css.match(/@media\s*\(min-width:\s*1024px\)\s*\{\s*\.account-page\s*\{[^}]*\}\s*\}/)
+  assert.ok(desktopBlock, '데스크톱 .account-page 미디어 쿼리가 존재해야 합니다')
+  assert.match(desktopBlock[0], /margin:\s*0\s+auto\s*;/)
+  assert.doesNotMatch(desktopBlock[0], /margin:\s*0\s*;/)
 })
