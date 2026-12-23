@@ -12,6 +12,7 @@ import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import ResultActions from './ResultActions.vue'
+import IncidentReport from './IncidentReport.vue'
 import RecordChat from './RecordChat.vue'
 import './records.css'
 
@@ -668,6 +669,20 @@ async function downloadAudio() {
               <!-- 근거 원음 바로 듣기 & 대응 문장 복사 (#80) -->
               <div v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result" class="section-block">
                 <ResultActions :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
+              </div>
+
+              <!-- 고객 응대 사건 보고서 생성 및 PDF 다운로드 (#98) -->
+              <div
+                v-if="!waiting && !removal && !supplementDraft && !draft && ((detail.status === 'COMPLETED' && detail.result) || detail.status === 'NEEDS_INFO')"
+                class="section-block"
+              >
+                <IncidentReport
+                  :key="`report-${id}-${detail.status}-${detail.hasAudio}-${detail.transcript?.version ?? 0}`"
+                  :api="api"
+                  :path="path"
+                  :disabled="chatBusy"
+                  @expired="emit('expired')"
+                />
               </div>
 
               <!-- 완료 기록 AI 추가 질문 (#58, #79, #87) -->

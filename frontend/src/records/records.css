@@ -1155,3 +1155,21 @@
     margin: 0 48px 40px;
   }
 }
+
+@media print {
+  .pc-sidebar,
+  .mobile-top-bar,
+  .mobile-bottom-nav,
+  .aura-backdrop,
+  .qa {
+    display: none !important;
+  }
+  .app-shell,
+  .main-stage,
+  .page-wrap {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+}
