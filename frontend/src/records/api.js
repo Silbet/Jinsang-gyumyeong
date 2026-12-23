@@ -1,6 +1,5 @@
 const errors = {
   RECORD_RESULT_UNAVAILABLE: '분석 결과를 아직 볼 수 없어요. 기록 상태를 다시 확인해 주세요.',
-  REPORT_NOT_READY: '대본 검토와 분석을 마친 기록에서만 사건 보고서를 만들 수 있어요.',
   AUDIO_NOT_FOUND: '보관 중인 원본 녹음이 없어요.',
   TRANSCRIPT_NOT_FOUND: '대본을 찾을 수 없어요. 기록을 다시 열어 주세요.',
   INVALID_RECORD_STATE: '기록 상태가 바뀌었어요. 기록을 다시 열어 주세요.',
