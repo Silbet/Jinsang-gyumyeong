@@ -110,6 +110,10 @@ class AuthController {
 
     static LoginSession currentLogin(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
+        return sessionLogin(session);
+    }
+
+    static LoginSession sessionLogin(HttpSession session) {
         return session != null && session.getAttribute(OWNER) instanceof LoginSession login ? login : null;
     }
 

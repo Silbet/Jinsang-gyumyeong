@@ -56,21 +56,25 @@ async function submit() {
 <template>
   <section class="shell-card">
     <h1 ref="heading" tabindex="-1">{{ token ? '새 비밀번호 설정' : '비밀번호 재설정' }}</h1>
-    <p v-if="sent" role="status">요청을 받았어요. 가입한 주소라면 메일함에서 링크를 확인해 주세요.</p>
-    <p v-if="error" ref="alert" role="alert" tabindex="-1">{{ error }}</p>
+    <p v-if="sent" class="notice" role="status">요청을 받았어요. 가입한 주소라면 메일함에서 링크를 확인해 주세요.</p>
+    <p v-if="error" class="alert" id="reset-error" ref="alert" role="alert" tabindex="-1">{{ error }}</p>
     <form v-if="!sent" class="auth-form" :aria-busy="busy" @submit.prevent="submit">
       <template v-if="token">
         <label for="reset-new">새 비밀번호</label>
-        <PasswordField id="reset-new" v-model="replacement" :revision="revision"
+        <small id="reset-rule">8~128자, 영문과 숫자 각 1개 이상</small>
+        <PasswordField id="reset-new" :invalid="!!error && !validPassword(replacement)"
+          :describedby="error ? 'reset-rule reset-error' : 'reset-rule'" @edit="error = ''" v-model="replacement" :revision="revision"
           toggle-label="새 비밀번호 표시" autocomplete="new-password" :disabled="busy" />
         <label for="reset-confirmation">새 비밀번호 확인</label>
-        <PasswordField id="reset-confirmation" v-model="confirmation" :revision="revision"
+        <PasswordField id="reset-confirmation" :invalid="!!error && replacement !== confirmation"
+          :describedby="error ? 'reset-error' : undefined" @edit="error = ''" v-model="confirmation" :revision="revision"
           toggle-label="새 비밀번호 확인 표시" autocomplete="new-password" :disabled="busy" />
       </template>
       <template v-else>
         <label for="reset-email">가입한 이메일</label>
         <input id="reset-email" v-model="email" type="email" autocomplete="email"
-          maxlength="254" required :disabled="busy" />
+          maxlength="254" :aria-invalid="error && !email.includes('@') ? 'true' : undefined"
+          :aria-describedby="error ? 'reset-error' : undefined" @input="error = ''" required :disabled="busy" />
       </template>
       <button class="primary" type="submit" :disabled="busy">{{ token ? '저장하기' : '링크 요청하기' }}</button>
     </form>

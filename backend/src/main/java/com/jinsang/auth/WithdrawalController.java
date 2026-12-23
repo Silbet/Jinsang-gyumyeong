@@ -22,11 +22,19 @@ class WithdrawalController {
     @DeleteMapping(path = "/api/v1/members/me", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<Void> withdraw(HttpServletRequest request, @RequestBody Confirmation body) {
         if (!AuthController.sameOriginMutation(request)) throw new RecordFailure(403, "REQUEST_ORIGIN_REJECTED");
-        var login = AuthController.currentLogin(request);
+        var session = request.getSession(false);
+        if (session == null) throw new RecordFailure(401, "AUTH_REQUIRED");
+        AuthController.LoginSession login;
+        long created;
+        try {
+            login = AuthController.sessionLogin(session);
+            created = session.getCreationTime();
+        } catch (IllegalStateException expired) {
+            throw new RecordFailure(401, "AUTH_REQUIRED");
+        }
         if (login == null || login.memberId() != body.memberId()) throw new RecordFailure(401, "AUTH_REQUIRED");
         if (!"회원 탈퇴".equals(body.confirmation())) throw new RecordFailure(400, "CONFIRM_WITHDRAWAL");
-        var session = request.getSession(false);
-        service.withdraw(login, body.currentPassword(), session.getCreationTime());
+        service.withdraw(login, body.currentPassword(), created);
         try {
             session.invalidate();
         } catch (IllegalStateException alreadyLoggedOut) {

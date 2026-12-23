@@ -8,7 +8,9 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -29,8 +31,10 @@ class PasswordResetService {
     private static final long LIFETIME_MS = 15 * 60_000;
     private static final long COOLDOWN_MS = 60_000;
     private final SecureRandom random = new SecureRandom();
+    // 대기열 크기 안에서만 주소를 보관하고 한 접속자가 전체 슬롯을 차지하지 않게 한다.
+    private final Map<String, String> pending = new HashMap<>();
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
-            1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
+            2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
     private final AppUserRepository users;
     private final PasswordHasher hasher;
     private final JdbcTemplate db;
@@ -54,24 +58,37 @@ class PasswordResetService {
         return delivery != null && baseUrl != null;
     }
 
-    boolean enqueue(String submittedEmail) {
+    synchronized boolean enqueue(String submittedEmail, String source) {
         if (!available()) return false;
         // Reply before lookup or delivery so registered and unknown accounts use the same response path.
+        String email = AuthService.normalizeEmail(submittedEmail);
+        if (email == null || pending.containsKey(email)) return true;
+        if (java.util.Collections.frequency(pending.values(), source) >= 4) return false;
+        pending.put(email, source);
         try {
-            executor.execute(() -> issue(submittedEmail));
+            executor.execute(() -> {
+                try {
+                    issue(email);
+                } finally {
+                    release(email);
+                }
+            });
             return true;
         } catch (RejectedExecutionException ignored) {
+            pending.remove(email);
             return false;
         }
+    }
+
+    private synchronized void release(String email) {
+        pending.remove(email);
     }
 
     private record ResetRow(String digest, String version, long issuedAt, long expiresAt) {}
     private record Issued(long memberId, String version, ResetRow previous) {}
 
-    private void issue(String submittedEmail) {
+    private void issue(String email) {
         try {
-            String email = AuthService.normalizeEmail(submittedEmail);
-            if (email == null) return;
             var candidate = users.findByEmail(email);
             if (candidate.isEmpty()) return;
             byte[] bytes = new byte[32];
@@ -162,7 +179,13 @@ class PasswordResetService {
 
     @PreDestroy
     void close() {
-        executor.shutdownNow();
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) executor.shutdownNow();
+        } catch (InterruptedException interrupted) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String digest(String value) {

@@ -8,6 +8,7 @@ import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -15,15 +16,39 @@ class RecordingService {
     record Receipt(long recordId, String status, boolean created) {}
     private record Existing(long id, String fingerprint, String status) {}
     private final JdbcTemplate jdbc;
+    private final JdbcTemplate audio;
     private final RecordJobLease leases;
 
-    RecordingService(JdbcTemplate jdbc, RecordJobLease leases) {
+    private final PrivateAudioObjects objects;
+    private final TransactionTemplate tx;
+
+    RecordingService(JdbcTemplate jdbc, RecordJobLease leases, PrivateAudioObjects objects, TransactionTemplate tx) {
+        this.objects = objects;
+        this.tx = tx;
         this.jdbc = jdbc;
+        this.audio = OriginalAudioStorage.audioQueries(jdbc);
         this.leases = leases;
     }
 
-    @Transactional
     public Receipt store(long owner, RecordingUpload upload) {
+        if (!objects.enabled()) return tx.execute(status -> save(owner, upload, null));
+        String key = java.util.UUID.randomUUID().toString();
+        Receipt existing = tx.execute(status -> {
+            Receipt prior = previous(owner, upload);
+            if (prior == null) objects.reserve(key, owner, upload.key());
+            return prior;
+        });
+        if (existing != null) return existing;
+        try {
+            var staged = objects.stage(key, upload.bytes());
+            return tx.execute(status -> save(owner, upload, staged));
+        } catch (RuntimeException failure) {
+            objects.release(key);
+            throw failure;
+        }
+    }
+
+    private Receipt previous(long owner, RecordingUpload upload) {
         lockOwner(owner);
         if (!jdbc.queryForList("""
                 SELECT 1 FROM retired_upload_key
@@ -41,7 +66,19 @@ class RecordingService {
                     || Set.of("DELETING", "RECEIVING").contains(same.status())) {
                 throw new RecordFailure(409, "UPLOAD_CONFLICT");
             }
-            return new Receipt(same.id(), same.status(), false);
+            leases.recover(owner, same.id());
+            String state = jdbc.queryForObject("SELECT status FROM analysis_session WHERE id=? AND owner_id=? FOR UPDATE",
+                    String.class, same.id(), owner);
+            return new Receipt(same.id(), "LIMIT_REACHED".equals(state) ? "NEEDS_INFO" : state, false);
+        }
+        return null;
+    }
+
+    private Receipt save(long owner, RecordingUpload upload, PrivateAudioObjects.Staged staged) {
+        Receipt prior = previous(owner, upload);
+        if (prior != null) {
+            if (staged != null) objects.release(staged.key());
+            return prior;
         }
         var now = LocalDateTime.now(ZoneOffset.UTC);
         long record = insert("""
@@ -52,8 +89,15 @@ class RecordingService {
         long asset = insert("""
                 INSERT INTO audio_asset (session_id, storage_key, mime_type, size_bytes, status)
                 VALUES (?, ?, ?, ?, 'ACTIVE')
-                """, record, "database/audio/" + record, upload.mime(), upload.bytes().length);
-        jdbc.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
+                """, record, staged == null ? "database/audio/" + record : staged.key(), upload.mime(), upload.bytes().length);
+        if (staged != null) {
+            if (audio.update("""
+                    UPDATE private_audio_object SET asset_id=?, reservation=NULL, retry_at=UTC_TIMESTAMP(3)
+                    WHERE object_key=? AND asset_id IS NULL AND reservation IS NOT NULL AND attempts=0 AND retry_at>UTC_TIMESTAMP(3)
+                    """, asset, staged.key()) != 1) throw new RecordFailure(503, "AUDIO_STORAGE_ERROR");
+            audio.update("INSERT INTO recorded_audio_blob(audio_asset_id,object_sha256,stt_consent_at) VALUES (?,?,?)",
+                    asset, staged.digest(), now);
+        } else audio.update("INSERT INTO recorded_audio_blob (audio_asset_id, source_bytes, stt_consent_at) VALUES (?, ?, ?)",
                 asset, upload.bytes(), now);
         return new Receipt(record, "STORED", true);
     }
@@ -85,7 +129,7 @@ class RecordingService {
                     """, Long.class, id).isEmpty()) {
                 throw new RecordFailure(409, "REVIEW_REQUIRED");
             }
-            if (jdbc.update("DELETE FROM audio_asset WHERE session_id=?", id) == 0) {
+            if (audio.update("DELETE FROM audio_asset WHERE session_id=?", id) == 0) {
                 throw new RecordFailure(404, "AUDIO_NOT_FOUND");
             }
             return;
@@ -101,7 +145,7 @@ class RecordingService {
         jdbc.update("DELETE FROM analysis_result WHERE session_id=?", id);
         jdbc.update("DELETE FROM utterance WHERE revision_id IN (SELECT id FROM transcript_revision WHERE session_id=?)", id);
         jdbc.update("DELETE FROM transcript_revision WHERE session_id=?", id);
-        jdbc.update("DELETE FROM audio_asset WHERE session_id=?", id);
+        audio.update("DELETE FROM audio_asset WHERE session_id=?", id);
         jdbc.update("DELETE FROM analysis_session WHERE id=? AND owner_id=?", id, owner);
     }
 

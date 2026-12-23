@@ -41,7 +41,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("mysql-it")
+@ActiveProfiles({"mysql-it", "worker-it"})
 @EnabledIfEnvironmentVariable(named = "JG_MYSQL_IT_PORT", matches = "(?s).*")
 class RecordingMySqlTest {
     private static final String BASE = "/api/v1/records";
@@ -68,8 +68,90 @@ class RecordingMySqlTest {
                 || password == null || password.isBlank()) throw new IllegalStateException("Isolated DB required");
         IsolatedTestDatabase.pin(registry, "jdbc:mysql://127.0.0.1:" + port
                 + "/jinsang_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
-                + "&connectTimeout=3000&socketTimeout=5000", user, password, "jinsang_it",
+                + "&connectTimeout=3000&socketTimeout=45000&rewriteBatchedStatements=true", user, password, "jinsang_it",
                 "classpath:db/migration,classpath:db/mysql", "validate");
+    }
+
+    @Autowired com.jinsang.work.RecordJobLease recordLeases;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired RecordingService storedRecords;
+
+    @Test
+    void privateUploadReservesBeforePutAndRetriesRemovalAfterDelete() throws Exception {
+        long id = storeForTest(login());
+        long member = jdbc.queryForObject("SELECT owner_id FROM analysis_session WHERE id=?", Long.class, id);
+        var client = org.mockito.Mockito.mock(software.amazon.awssdk.services.s3.S3Client.class);
+        var objects = new PrivateAudioObjects(jdbc, "test-private", client);
+        var service = new RecordingService(jdbc, recordLeases, objects, transactions);
+        var payload = new RecordingUpload(UUID.randomUUID().toString(), java.time.Instant.now(), "audio/ogg",
+                AUDIO, PrivateAudioObjects.hash(AUDIO));
+        when(client.putObject(any(software.amazon.awssdk.services.s3.model.PutObjectRequest.class),
+                any(software.amazon.awssdk.core.sync.RequestBody.class))).thenAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, payload))
+                    .hasMessage("RECORD_BUSY");
+            return software.amazon.awssdk.services.s3.model.PutObjectResponse.builder().build();
+        });
+        var receipt = service.store(member, payload);
+        assertThat(receipt.created()).isTrue();
+        assertThat(service.store(member, payload).created()).isFalse();
+        var conflict = new RecordingUpload(payload.key(), payload.started(), payload.mime(), AUDIO, "different");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, conflict))
+                .hasMessage("UPLOAD_CONFLICT");
+        String key = jdbc.queryForObject("""
+                SELECT o.object_key FROM private_audio_object o JOIN audio_asset a ON a.id=o.asset_id
+                JOIN recorded_audio_blob b ON b.audio_asset_id=a.id WHERE a.session_id=?
+                AND b.source_bytes IS NULL AND b.object_sha256=? AND o.reservation IS NULL
+                """, String.class, receipt.recordId(), payload.fingerprint());
+        objects.clean();
+        storedRecords.delete(member, receipt.recordId(), false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.store(member, payload))
+                .hasMessage("UPLOAD_RETIRED");
+        verify(client).putObject(any(software.amazon.awssdk.services.s3.model.PutObjectRequest.class),
+                any(software.amazon.awssdk.core.sync.RequestBody.class));
+        when(client.deleteObject(any(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.class)))
+                .thenThrow(new IllegalStateException())
+                .thenReturn(software.amazon.awssdk.services.s3.model.DeleteObjectResponse.builder().build());
+        objects.clean();
+        assertThat(jdbc.update("UPDATE private_audio_object SET retry_at=UTC_TIMESTAMP(3) WHERE object_key=? AND attempts=1", key)).isOne();
+        objects.clean();
+        assertThat(jdbc.queryForList("SELECT 1 FROM private_audio_object WHERE object_key=?", key)).isEmpty();
+    }
+
+    @Autowired com.jinsang.work.RecordCapacity capacity;
+
+    @Test
+    void directRequestsRespectWorkerCapacityAndQueuedJobsRemainPending() throws Exception {
+        var owner = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id;
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        String job;
+        for (long member = -3; member < 0; member++) assertThat(capacity.acquire(member)).isTrue();
+        try {
+            for (String suffix : List.of("/stt", "/analyses")) {
+                mvc.perform(post(path + suffix).session(owner).header(HEADER,"1")
+                        .contentType("application/json").content("{\"versionNo\":1}"))
+                        .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+            }
+            var response = mvc.perform(post(path + "/jobs").session(owner).header(HEADER,"1")
+                    .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                    .andExpect(status().isAccepted()).andReturn().getResponse();
+            job = json.readTree(response.getContentAsString()).get("jobId").asText();
+            org.awaitility.Awaitility.await().during(java.time.Duration.ofMillis(1500))
+                    .atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                    assertThat(jdbc.queryForObject("SELECT state FROM record_job WHERE job_id=?", String.class, job))
+                            .isEqualTo("QUEUED"));
+            org.mockito.Mockito.verifyNoInteractions(stt, judgments);
+        } finally {
+            for (long member = -3; member < 0; member++) capacity.release(member);
+        }
+        org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->
+                mvc.perform(get(path + "/jobs/" + job).session(owner)).andExpect(jsonPath("$.status").value("DONE")));
+        verify(stt).transcribe(any(), any());
     }
 
     private MockHttpSession login() throws Exception {
@@ -324,7 +406,8 @@ class RecordingMySqlTest {
     void supplementsDeferredRecordUpToTwiceRetriesFailureWithoutConsumingAttemptAndStopsAtLimitReached()
             throws Exception {
         var owner = login();
-        String body = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+        String uploadKey = UUID.randomUUID().toString();
+        String body = mvc.perform(upload(uploadKey, "true", AUDIO).session(owner))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         long id = json.readTree(body).get("recordId").asLong();
         String path = BASE + "/" + id;
@@ -413,6 +496,9 @@ class RecordingMySqlTest {
                 .andExpect(jsonPath("$.status").value("NEEDS_INFO"))
                 .andExpect(jsonPath("$.supplementRemaining").value(0))
                 .andExpect(jsonPath("$.result").isEmpty());
+
+        mvc.perform(upload(uploadKey, "true", AUDIO).session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
 
         // 3차 보완 차단 & 원본 보존 확인 후 정리
         mvc.perform(post(path + "/supplements").session(owner).header(HEADER, "1")
@@ -541,6 +627,13 @@ class RecordingMySqlTest {
                 INSERT INTO chat_message(result_id,seq_no,turn_key,role,content,status)
                 VALUES (?,1,'sample','USER','예시','SUCCEEDED')
                 """, result);
+        mvc.perform(get(path + "/chat").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].content").value("예시"));
+        mvc.perform(get(path + "/chat").session(other)).andExpect(status().isNotFound());
+        mvc.perform(post(path + "/chat").session(other).header(HEADER, "1")
+                .contentType("application/json").content("""
+                        {"turnKey":"00000000-0000-4000-8000-000000000001","text":"예시","confirmed":true}
+                        """)).andExpect(status().isNotFound());
         jdbc.update("INSERT INTO social_identity(member_id,provider,subject) VALUES (?,'google',?)",
                 member, UUID.randomUUID().toString());
         jdbc.update("""
@@ -595,5 +688,174 @@ class RecordingMySqlTest {
 
     private static String analysisBody(int versionNo) {
         return "{\"versionNo\":" + versionNo + "}";
+    }
+
+    @Test
+    void defersWithoutProviderWhenOnlyManualSpeechRemainsForOneSpeaker() throws Exception {
+        var owner = login();
+        var receipt = mvc.perform(upload(UUID.randomUUID().toString(), "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("stub", List.of(
+                new SttUtterance(Speaker.A, "가상 문의", 0, 900, null),
+                new SttUtterance(Speaker.B, "가상 안내", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(REVIEW.replace("STT", "MANUAL"))).andExpect(status().isOk());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(path + "/analyses").session(owner).header(HEADER, "1")
+                            .contentType("application/json").content(analysisBody(1)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_INFO"));
+        }
+        org.mockito.Mockito.verifyNoInteractions(judgments);
+        mvc.perform(get(path).session(owner)).andExpect(jsonPath("$.missing.reason").isNotEmpty());
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void streamsAcrossChunkBoundariesAndPreservesRangeOffsets() throws Exception {
+        var owner = login();
+        // Exactly 25 MiB including the 44-byte header, 48 kHz mono PCM, about 273 seconds.
+        var pcm = java.nio.ByteBuffer.allocate(25 * 1024 * 1024).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        pcm.putInt(0x46464952).putInt(pcm.capacity() - 8).putInt(0x45564157).putInt(0x20746d66).putInt(16)
+                .putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000)
+                .putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(pcm.capacity() - 44);
+        while (pcm.hasRemaining()) pcm.putShort((short) (pcm.position() % 200 - 100));
+        byte[] large = pcm.array();
+        var request = multipart(BASE).file(new MockMultipartFile("audio", "tone.wav", "audio/wav", large))
+                .param("recordedAt", "2026-01-01T01:02:03.000Z").param("sttConsent", "true")
+                .header(HEADER, "1").header("Idempotency-Key", UUID.randomUUID().toString()).secure(true);
+        var receipt = mvc.perform(request.session(owner)).andExpect(status().isCreated()).andReturn().getResponse();
+        String path = BASE + "/" + json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        try {
+            var download = pool.submit(() -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                mvc.perform(get(path + "/audio?download=true").session(owner)).andExpect(status().isOk())
+                        .andExpect(content().bytes(large));
+                return true;
+            });
+            var playback = pool.submit(() -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                mvc.perform(get(path + "/audio").session(owner).header("Range", "bytes=39-1048700"))
+                        .andExpect(status().isPartialContent())
+                        .andExpect(content().bytes(java.util.Arrays.copyOfRange(large, 39, 1048701)));
+                return true;
+            });
+            download.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            playback.get(60, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+        mvc.perform(get(path + "/audio").session(owner)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void recoversExpiredUploadAndStoresAllReviewedRowsInOrder() throws Exception {
+        var owner = login();
+        var key = UUID.randomUUID().toString();
+        var receipt = mvc.perform(upload(key, "true", AUDIO).session(owner))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long id = json.readTree(receipt.getContentAsString()).get("recordId").asLong();
+        String path = BASE + "/" + id;
+        jdbc.update("""
+                UPDATE analysis_session SET status='TRANSCRIBING',job_token=UUID(),
+                  job_deadline=TIMESTAMPADD(SECOND,-1,CURRENT_TIMESTAMP(3)) WHERE id=?
+                """, id);
+        mvc.perform(upload(key, "true", AUDIO).session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        mvc.perform(post(path + "/stt").session(owner).header(HEADER, "1")).andExpect(status().isCreated());
+        var body = json.readTree(REVIEW);
+        var lines = (com.fasterxml.jackson.databind.node.ArrayNode) body.get("turns");
+        for (int i = 2; i < 1200; i++) {
+            lines.addObject().put("speaker", "A").put("redactedText", "발언 " + i)
+                    .put("origin", "MANUAL").put("maskMode", "NONE");
+        }
+        mvc.perform(put(path + "/transcript/review").session(owner).header(HEADER, "1")
+                .contentType("application/json").content(json.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.utterances.length()").value(1200))
+                .andExpect(jsonPath("$.utterances[1199].redactedText").value("발언 1199"))
+                .andExpect(jsonPath("$.utterances[1199].id").isNumber());
+        mvc.perform(delete(path).session(owner).header(HEADER, "1")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void distinguishesCaseInExternalIds() {
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                AND table_name='external_cleanup' AND collation_name='ascii_bin'
+                """, Integer.class)).isEqualTo(5);
+    }
+
+    @Test
+    void durableReceiptIsOwnedDeduplicatedAndReconciledWithoutResending() throws Exception {
+        var owner = login();
+        var other = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id + "/jobs";
+        String key = UUID.randomUUID().toString();
+        jdbc.update("""
+                UPDATE analysis_session SET status='TRANSCRIBING',job_token=UUID(),
+                  job_deadline=TIMESTAMPADD(MINUTE,2,CURRENT_TIMESTAMP(3)) WHERE id=?
+                """, id);
+        // Simulate a previous JVM leaving a running receipt.
+        jdbc.update("""
+                INSERT INTO record_job(job_id,session_id,requested_version,state,changed_at)
+                VALUES (?,?,0,'RUNNING',CURRENT_TIMESTAMP(3)-INTERVAL 1 MINUTE)
+                """, key, id);
+        mvc.perform(post(path).session(owner).header(HEADER,"1").contentType("application/json")
+                .content("{\"phase\":\"STT\"}")).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(key)).andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get(path + "/" + key).session(other)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE analysis_session SET job_deadline=CURRENT_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", id);
+        org.awaitility.Awaitility.await().atMost(15, TimeUnit.SECONDS).untilAsserted(() ->
+                mvc.perform(get(path + "/" + key).session(owner)).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.status").value("FAILED"))
+                        .andExpect(jsonPath("$.code").value("STT_JOB_EXPIRED")));
+        org.mockito.Mockito.verifyNoInteractions(stt);
+        mvc.perform(delete(BASE + "/" + id).session(owner).header(HEADER,"1")).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForList("SELECT 1 FROM record_job WHERE job_id=?", key)).isEmpty();
+    }
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("cleanupScheduler")
+    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler cleanupPool;
+
+    @Test
+    void acceptsAndFinishesSttWhileBothExternalCleanupThreadsAreBlocked() throws Exception {
+        var owner = login();
+        long id = storeForTest(owner);
+        String path = BASE + "/" + id + "/jobs";
+        when(stt.transcribe(any(), any())).thenReturn(new SttTranscription("fixture", List.of(
+                new SttUtterance(Speaker.A, "첫 발언", 0, 900, null),
+                new SttUtterance(Speaker.B, "다음 발언", 950, 1500, null))));
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        try {
+            for (int i = 0; i < 2; i++) cleanupPool.execute(() -> {
+                entered.countDown();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            var response = mvc.perform(post(path).session(owner).header(HEADER, "1")
+                    .contentType("application/json").content("{\"phase\":\"STT\"}"))
+                    .andExpect(status().isAccepted()).andReturn().getResponse();
+            var key = json.readTree(response.getContentAsString()).get("jobId").asText();
+            org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->
+                    mvc.perform(get(path + "/" + key).session(owner)).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.status").value("DONE")));
+            verify(stt).transcribe(any(), any());
+        } finally {
+            release.countDown();
+        }
     }
 }

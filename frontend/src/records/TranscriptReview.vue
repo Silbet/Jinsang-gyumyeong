@@ -1,9 +1,10 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { privacyHints } from './privacy.js'
 import {
   canMergeNext, draftTurns, insertManualTurn, lengthWarning, maxTurns, mergeNext,
   maskAllOccurrences, maskSelection, overlapsMaskToken, undoBatchMask, undoMask, separateSpeech, overlapsPrevious,
-  removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
+  evidenceWarning, removeTurn, restoreTurn, reviewBody, reviewMetrics, splitAt, supplementBody, unchanged,
 } from './review.js'
 import { clock } from './capture.js'
 
@@ -11,6 +12,7 @@ const props = defineProps({
   transcript: { type: Object, required: true },
   busy: Boolean,
   hasAudio: Boolean,
+  playbackError: String,
   mode: { type: String, default: 'initial' },
 })
 const emit = defineEmits(['confirm', 'discard', 'cancel', 'listen'])
@@ -19,11 +21,29 @@ const turns = ref(draftTurns(props.transcript.utterances))
 const employee = ref(props.transcript.employeeSpeaker || '')
 const self = ref(props.transcript.userSpeaker || '')
 const context = ref(props.transcript.contextRedacted ?? '')
+const visibleHints = ref(10)
+const candidates = computed(() => [...turns.value.map(t => t.redactedText), context.value]
+  .flatMap((text, index) => privacyHints(text).map(h => ({ ...h, index }))))
+
+function hideCandidate({ index, start, end, value }) {
+  const turn = turns.value[index]
+  const text = turn ? turn.redactedText : context.value
+  if (text.slice(start, end) !== value || props.busy) return
+  if (text.length + 4 - value.length > 2000 || metrics.value.totalChars + 4 - value.length > metrics.value.maxTotal) {
+    tip.value = '가리기 후 글자 수 한도를 넘어요.'
+    return
+  }
+  clearBatchNotice()
+  if (turn) maskSelection(history.value, turn, start, end)
+  else context.value = text.slice(0, start) + '[가림]' + text.slice(end)
+  checked.value = false
+}
+
 const checked = ref(false)
 const tip = ref('')
 const requestKey = ref(crypto.randomUUID())
 const metrics = computed(() => reviewMetrics(context.value, turns.value))
-const warning = computed(() => lengthWarning(context.value, turns.value))
+const warning = computed(() => lengthWarning(context.value, turns.value) || evidenceWarning(turns.value))
 const noChange = computed(() => isSupplement.value &&
   unchanged(props.transcript, employee.value, self.value, context.value, turns.value))
 const body = computed(() => isSupplement.value
@@ -39,8 +59,28 @@ const batchNotice = ref('')
 const deletedTurns = ref([])
 const active = ref(null)
 const fields = new Map()
+let selection = null
+let pendingSelection = null
+const listening = ref(null)
+
+function remember(event, turn) {
+  const el = event.target
+  if (document.activeElement !== el || el.value !== turn.redactedText) return
+  const start = el.selectionStart, end = el.selectionEnd
+  if (event.type === 'touchend' && start === end && selection?.id === turn.id && selection.start !== selection.end) return
+  selection = { id: turn.id, start, end }
+}
+
+function prepare(turn) {
+  const field = fields.get(turn.id)
+  if (document.activeElement === field && field.selectionStart !== field.selectionEnd) {
+    selection = { id: turn.id, start: field.selectionStart, end: field.selectionEnd }
+  }
+  pendingSelection = selection?.id === turn.id ? selection : null
+}
 
 function clearBatchNotice() {
+  pendingSelection = selection = null
   lastBatch.value = null
   batchNotice.value = ''
 }
@@ -111,8 +151,9 @@ function edit(action, index) {
   const field = fields.get(turn.id)
   active.value = turn.id
   tip.value = ''
-  const start = field?.selectionStart
-  const end = field?.selectionEnd
+  const saved = pendingSelection?.id === turn.id ? pendingSelection : (selection?.id === turn.id ? selection : null)
+  const start = field?.selectionStart !== field?.selectionEnd ? field?.selectionStart : (saved?.start ?? field?.selectionStart)
+  const end = field?.selectionStart !== field?.selectionEnd ? field?.selectionEnd : (saved?.end ?? field?.selectionEnd)
   const next = turns.value[index + 1]
   if (action === 'mask') {
     clearBatchNotice()
@@ -172,7 +213,8 @@ function edit(action, index) {
     const ok = overlap ? separateSpeech(turns.value, index, start, end) : splitAt(turns.value, index, start)
     if (ok) {
       history.value.delete(turn.id)
-      nextTick(() => fields.get(turns.value[index + 1].id)?.focus())
+      const added = turns.value[index] === turn ? turns.value[index + 1] : turns.value[index]
+      nextTick(() => fields.get(added.id)?.focus())
     } else {
       tip.value = overlap ? '화자를 정하고 상대방이 말한 부분만 선택해 주세요.' : '문장 중간에 커서를 놓아 주세요.'
     }
@@ -266,17 +308,23 @@ function edit(action, index) {
             required
             :ref="el => el ? fields.set(turn.id, el) : fields.delete(turn.id)"
             rows="2"
+            @focus="remember($event, turn)"
+            @select="remember($event, turn)"
+            @selectionchange="remember($event, turn)"
+            @touchend="remember($event, turn)"
+            @keyup="remember($event, turn)"
+            @pointerdown="selection = pendingSelection = null"
             @keydown="undoShortcut($event, turn, i)"
             @input="markEdited(turn); tip = ''"
           />
 
           <div class="edit-tools">
-            <button type="button" class="tool-chip" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
-            <button type="button" class="tool-chip" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
-            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('split', i)">나누기</button>
+            <button type="button" class="tool-chip" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('mask', i)">선택 가리기</button>
+            <button type="button" class="tool-chip" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('maskAll', i)">같은 문구 모두 가리기</button>
+            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('split', i)">나누기</button>
             <button v-if="history.has(turn.id)" type="button" class="tool-chip" @click="edit('undo', i)">가리기 되돌리기</button>
-            <button v-if="hasAudio && turn.startMs != null" type="button" class="tool-chip" @click="emit('listen', turn.startMs)">여기부터 듣기</button>
-            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
+            <button v-if="hasAudio && turn.startMs != null" type="button" class="tool-chip" @click="listening = turn.id; emit('listen', turn.startMs)">여기부터 듣기</button>
+            <button type="button" class="tool-chip" :disabled="turns.length >= maxTurns" @pointerdown.prevent="prepare(turn)" @mousedown.prevent @click="edit('overlap', i)">다른 화자로 분리</button>
             <button v-if="i + 1 < turns.length" type="button" class="tool-chip" @click="edit('merge', i)">다음과 합치기</button>
             <button
               type="button"
@@ -297,6 +345,7 @@ function edit(action, index) {
               {{ turn.origin === 'MANUAL' ? '추가 발언 지우기' : '삭제' }}
             </button>
           </div>
+          <p v-if="listening === turn.id && playbackError" role="alert" class="rec-alert">{{ playbackError }}</p>
           <p v-if="active === turn.id && tip" role="status" class="rec-alert">{{ tip }}</p>
         </div>
       </div>
@@ -315,6 +364,27 @@ function edit(action, index) {
           :placeholder="isSupplement ? '추측을 빼고 관찰한 사실만 적어 주세요. 개인정보는 제외해 주세요.' : '개인정보를 제외하고 필요한 맥락만 적어 주세요.'"
         />
       </div>
+
+      <!-- 개인정보 후보 감지 (#55) -->
+      <section v-if="candidates.length" class="section-block" style="padding-bottom: 0">
+        <p class="page-desc" style="margin-bottom: 10px">
+          개인정보로 보이는 곳이 {{ candidates.length }}개 있어요. 가릴 부분만 선택해 주세요. 놓친 곳이 있을 수 있어요.
+        </p>
+        <div class="edit-tools">
+          <button
+            v-for="h in candidates.slice(0, visibleHints)"
+            :key="h.index + '-' + h.start + h.kind"
+            type="button"
+            class="tool-chip"
+            @click="hideCandidate(h)"
+          >
+            {{ h.index === turns.length ? '상황 설명' : (h.index + 1) + '번 발언' }} · {{ h.kind }} {{ h.value }} 가리기
+          </button>
+          <button v-if="candidates.length > visibleHints" type="button" class="tool-chip" @click="visibleHints += 10">
+            후보 더 보기
+          </button>
+        </div>
+      </section>
 
       <p v-if="warning" class="rec-alert" role="alert">{{ warning }}</p>
       <p v-else-if="noChange" class="banner-notice" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>

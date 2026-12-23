@@ -33,7 +33,7 @@ async function withdraw() {
     dialog.value.close()
     emit('removed')
   } catch (err) {
-    if (err.status === 401) {
+    if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
       dialog.value.close()
       emit('expired')
     } else {
@@ -125,7 +125,7 @@ dialog::backdrop {
   border: 1px solid var(--hairline);
   background: var(--surface-subtle);
   font-family: inherit;
-  font-size: 15px;
+  font-size: 16px;
 }
 .withdraw-error {
   color: var(--status-danger-ink) !important;

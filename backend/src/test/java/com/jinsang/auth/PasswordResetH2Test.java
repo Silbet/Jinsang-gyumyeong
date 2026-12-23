@@ -41,6 +41,7 @@ class PasswordResetH2Test {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @Autowired FixtureMailbox mail;
+    @Autowired PasswordResetService resets;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -147,6 +148,7 @@ class PasswordResetH2Test {
         mail.failNextFor(email);
         requestLink(email);
         assertThat(mail.receiveFailure()).isEqualTo(email);
+        awaitRelease(email);
         awaitCondition(() -> digestsFor(email).isEmpty());
         mvc.perform(completion(link(email), "FixtureAfter9")).andExpect(status().isNoContent());
     }
@@ -163,6 +165,7 @@ class PasswordResetH2Test {
         mail.failNextFor(email);
         requestLink(email);
         assertThat(mail.receiveFailure()).isEqualTo(email);
+        awaitRelease(email);
         awaitCondition(() -> digestsFor(email).equals(java.util.List.of(previousDigest)));
         mvc.perform(completion(previousToken, "FixtureAfter9")).andExpect(status().isNoContent());
     }
@@ -172,6 +175,18 @@ class PasswordResetH2Test {
                 SELECT r.token_digest FROM password_reset r JOIN app_user u ON r.member_id = u.id
                 WHERE u.email = ?
                 """, String.class, email);
+    }
+
+    // 테스트 우편함은 send가 반환하기 전에 메시지를 전달한다. 동일 주소의 다음 요청은
+    // 워커가 DB 복구와 중복 방지 슬롯 해제를 마친 뒤에만 별도 요청으로 접수된다.
+    private void awaitRelease(String email) throws InterruptedException {
+        var pending = (Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(resets, "pending");
+        assertThat(pending).isNotNull();
+        awaitCondition(() -> {
+            synchronized (resets) {
+                return !pending.containsKey(email);
+            }
+        });
     }
 
     private static void awaitCondition(BooleanSupplier condition) throws InterruptedException {
@@ -204,6 +219,7 @@ class PasswordResetH2Test {
         var message = mail.receive();
         assertThat(message).isNotNull();
         assertThat(message.email()).isEqualTo(email);
+        awaitRelease(email);
         URI url = URI.create(message.link());
         assertThat(url.getQuery()).isNull();
         assertThat(url.getFragment()).startsWith("reset=");

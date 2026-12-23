@@ -33,9 +33,9 @@ class PasswordResetSmtpConfigurationTest {
     }
 
     @Test
-    void localDotEnvPropertyNamesActivateSenderThroughActualYaml() throws Exception {
-        var yaml = new org.springframework.boot.env.YamlPropertySourceLoader().load("local-config",
-                new org.springframework.core.io.ClassPathResource("application-local.yml"));
+    void resetEnvironmentVariablesActivateSenderThroughSharedYaml() throws Exception {
+        var yaml = new org.springframework.boot.env.YamlPropertySourceLoader().load("shared-config",
+                new org.springframework.core.io.ClassPathResource("application.yml"));
         var local = runner.withInitializer(context -> yaml.forEach(
                 context.getEnvironment().getPropertySources()::addLast));
         local.withPropertyValues("JG_AUTH_RESET_MAIL_ENABLED=false")

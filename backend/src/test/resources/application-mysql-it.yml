@@ -1,6 +1,6 @@
 # 독립 합성 테스트 DB만 사용한다. local 프로필/.env와 연결하지 않는다.
 spring:
   datasource:
-    url: jdbc:mysql://127.0.0.1:${JG_MYSQL_IT_PORT}/jinsang_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=3000&socketTimeout=5000
+    url: jdbc:mysql://127.0.0.1:${JG_MYSQL_IT_PORT}/jinsang_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=3000&socketTimeout=45000&rewriteBatchedStatements=true
     username: ${JG_MYSQL_IT_USER}
     password: ${JG_MYSQL_IT_PASSWORD}

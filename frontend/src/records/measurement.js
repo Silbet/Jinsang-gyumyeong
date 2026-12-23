@@ -5,7 +5,7 @@ export function evidenceCheck(detail) {
   const findings = detail?.result?.findings
   if (!['A', 'B'].includes(t?.employeeSpeaker) || !Array.isArray(t.turns)
       || !Array.isArray(findings) || !findings.length) return 'invalid'
-  const turns = new Map(t.turns.map(x => [x.turnId, x.speaker]))
+  const turns = new Map(t.turns.filter(t => t.origin !== 'MANUAL').map(x => [x.turnId, x.speaker]))
   const roles = new Set()
   for (const finding of findings) {
     if (!['EMPLOYEE', 'CUSTOMER'].includes(finding.role) || !Array.isArray(finding.evidenceIds)
@@ -85,8 +85,15 @@ export function measurement(runs) {
   function result(detail) {
     if (!current || detail.recordId !== record || !['COMPLETED', 'NEEDS_INFO'].includes(detail.status)) return
     current.evidence = evidenceCheck(detail)
+    const level = value => ['NONE', 'MILD', 'CAUTION', 'SEVERE'].includes(value) ? value : null
+    current.employeeLevel = level(detail.result?.employeeLevel)
+    current.customerLevel = level(detail.result?.customerLevel)
+    const employee = detail.transcript?.employeeSpeaker
+    current.roleMatches = current.reference && ['A', 'B'].includes(employee)
+      ? current.reference[employee === 'A' ? 'employeeA' : 'employeeB'] : null
     current.verdict = detail.status === 'NEEDS_INFO' ? 'NEEDS_INFO' : detail.result?.verdict
-    current.listeningReview = ''
+    if (current.version !== detail.transcript?.version) current.listeningReview = ''
+    current.version = detail.transcript?.version
   }
   return { reset, begin, measure, compare, result, forRecord: id => record && record === id ? current : null }
 }

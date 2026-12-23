@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
-class ChatJudgmentClientTest {
+class JudgmentClientContractTest {
     @Test
     void acceptsTheExactLimit() throws Exception {
         assertEquals(BoundedHttpRequestFactory.MAX_RESPONSE_BYTES,

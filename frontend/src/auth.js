@@ -1,4 +1,5 @@
 const messages = {
+  AUTH_REQUIRED: '로그인 상태를 확인할 수 없어요. 다시 로그인해 주세요.',
   RECENT_LOGIN_REQUIRED: '로그아웃한 뒤 소셜 계정으로 다시 로그인하고 5분 안에 진행해 주세요.',
   CONFIRM_WITHDRAWAL: '확인 문구를 정확히 입력해 주세요.',
   RECORD_BUSY: '대본 생성이나 분석이 진행 중이에요. 완료 후 다시 시도해 주세요.',

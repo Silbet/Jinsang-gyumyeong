@@ -27,7 +27,7 @@ class PasswordResetController {
     ResponseEntity<?> request(@RequestBody ResetRequest body, HttpServletRequest request) {
         if (!AuthController.sameOriginMutation(request)) return error(HttpStatus.FORBIDDEN, "REQUEST_ORIGIN_REJECTED");
         if (!resets.available()) return error(HttpStatus.SERVICE_UNAVAILABLE, "RESET_DELIVERY_UNAVAILABLE");
-        if (!resets.enqueue(body.email())) return error(HttpStatus.TOO_MANY_REQUESTS, "RESET_TRY_LATER");
+        if (!resets.enqueue(body.email(), request.getRemoteAddr())) return error(HttpStatus.TOO_MANY_REQUESTS, "RESET_TRY_LATER");
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
     }
 

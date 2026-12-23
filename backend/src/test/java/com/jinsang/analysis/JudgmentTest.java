@@ -97,6 +97,17 @@ class JudgmentTest {
     }
 
     @Test
+    void acceptsOnlyMovedNicknamesForAdditionalTypes() {
+        for (String code : List.of("v2:A06", "v2:A07", "v2:D05")) {
+            String type = code.equals("v2:D05") ? "사생활 침해" : "비신체적 강요·보복 압박";
+            assertThat(new Finding("CUSTOMER", Level.CAUTION, type, List.of(12L),
+                    "근거", "영향", "대안", null, code).nicknameCode()).isEqualTo(code);
+            assertThat(new Finding("CUSTOMER", Level.CAUTION, type, List.of(12L),
+                    "근거", "영향", "대안", null, "v2:A01").nicknameCode()).isNull();
+        }
+    }
+
+    @Test
     void keepsOneMatchingNicknamePerRoleAndDropsBothForSafety() {
         var a = new Finding("EMPLOYEE", Level.CAUTION, "폭언·모욕", List.of(11L), "근거", "영향", "대안", "V1", "v2:B05");
         var b = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L), "근거", "영향", "대안", "D1", "v2:C03");

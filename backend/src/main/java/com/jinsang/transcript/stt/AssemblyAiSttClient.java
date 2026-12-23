@@ -42,8 +42,8 @@ public class AssemblyAiSttClient implements SttClient {
         String uploadUrl = uploadAudio(audioBytes);
         cleanup.uploaded(job, uploadUrl);
         String transcriptId = createTranscript(uploadUrl);
+        cleanup.trackOrDelete(job, transcriptId);
         try {
-            cleanup.identified(job, transcriptId);
             TranscriptResponse completed = pollUntilCompleted(transcriptId);
             List<SttUtterance> utterances = parseUtterances(completed);
             if (utterances.isEmpty()) {

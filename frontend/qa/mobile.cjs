@@ -124,7 +124,7 @@ async function main() {
     const downloadBytes = async name => {
       const [file] = await Promise.all([
         p.waitForEvent('download'),
-        p.getByRole('link', { name, exact: true }).click(),
+        p.getByRole(name === '원본 다운로드' ? 'button' : 'link', { name, exact: true }).click(),
       ])
       return readFileSync(await file.path())
     }
@@ -152,7 +152,17 @@ async function main() {
           await response.arrayBuffer()
           throw new TypeError('synthetic lost response')
         }
-        if (!window.lostAnalysis && String(path).endsWith('/analyses') && response.status === 200) {
+        if (!window.lostReview && String(path).endsWith('/transcript/review') && response.ok) {
+          await response.arrayBuffer()
+          window.lostReview = true
+          throw new TypeError('synthetic lost review response')
+        }
+        if (!window.lostAnalysis && response.ok && String(path).includes('/jobs')) {
+          const receipt = await response.clone().json()
+          if (String(path).endsWith('/jobs') && JSON.parse(options.body).phase === 'ANALYSIS') {
+            window.analysisJob = receipt.jobId
+          }
+          if (!window.analysisJob || window.analysisJob !== receipt.jobId || receipt.status !== 'DONE') return response
           await response.arrayBuffer()
           window.lostAnalysis = true
           throw new TypeError('synthetic lost analysis response')
@@ -281,8 +291,12 @@ async function main() {
     await p.getByLabel('2번 화자', { exact: true }).selectOption('A')
     await button('다음과 합치기').first().click()
     assert.equal(await firstTurn.inputValue(), '가상표식 안내입니다.')
-    await firstTurn.evaluate(el => { el.focus(); el.setSelectionRange(0, 4) })
-    await button('선택 가리기').first().click()
+    await firstTurn.focus()
+    await firstTurn.press('Home')
+    for (let i = 0; i < 4; i++) await firstTurn.press('Shift+ArrowRight')
+    // 탭 직전 OS가 포커스와 선택을 해제해도 직전 범위를 사용한다.
+    await firstTurn.evaluate(el => { el.blur(); el.selectionEnd = 0 })
+    await button('선택 가리기').first().tap()
     await p.getByRole('checkbox').check()
     await button('가리기 되돌리기').click()
     assert.equal(await firstTurn.inputValue(), '가상표식 안내입니다.')
@@ -298,6 +312,8 @@ async function main() {
     assert.equal(await p.getByLabel('1번 발언').inputValue(), '[가림] 안내입니다.')
     await shot('05-review')
     await button('검토 완료하고 분석하기').click()
+    await button('검토한 대본으로 분석하기').click()
+    assert.equal(await p.evaluate(() => window.lostReview), true)
     await p.getByRole('heading', { name: '진상 없음' }).waitFor()
     await fits()
     assert.equal(await p.evaluate(() => window.lostAnalysis), true)

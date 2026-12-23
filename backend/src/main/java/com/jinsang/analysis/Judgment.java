@@ -44,11 +44,18 @@ public record Judgment(String status, List<Finding> findings, String summary, St
 
         public Finding {
             if (level != Level.CAUTION || nicknameCode == null || !nicknameCode.matches("v2:[A-D]0[1-8]")
-                    || !List.of("보상·특혜 압박", "폭언·모욕", "반복 요구·운영 방해", "수칙 위반·타인 방해")
-                            .get(nicknameCode.charAt(3) - 'A').equals(type)) {
+                    || !matchesNickname(type, nicknameCode)) {
                 nicknameCode = null;
             }
         }
+    }
+
+    // 기존 사전의 분류도 유지하고, 새 규칙으로 이동한 세 코드만 추가 허용한다.
+    private static boolean matchesNickname(String type, String code) {
+        if ("비신체적 강요·보복 압박".equals(type)) return code.equals("v2:A06") || code.equals("v2:A07");
+        if ("사생활 침해".equals(type)) return code.equals("v2:D05");
+        return List.of("보상·특혜 압박", "폭언·모욕", "반복 요구·운영 방해", "수칙 위반·타인 방해")
+                .get(code.charAt(3) - 'A').equals(type);
     }
 
     // 선택 필드의 형식 오류는 유효한 판정과 근거를 무효화하지 않는다.

@@ -298,4 +298,45 @@ class AssemblyAiSttClientTest {
         assertThat(pending()).isZero();
         server.verify();
     }
+
+    @Test
+    void missingRemoteObjectCompletesOnlyTheMatchingJob() {
+        var queue = new ExternalCleanup(jdbc, http, properties);
+        queue.identified(queue.begin(), "gone");
+        server.expect(requestTo(BASE_URL + "/v2/transcript/gone")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators
+                        .withStatus(org.springframework.http.HttpStatus.NOT_FOUND));
+        queue.deleteNow("gone");
+        assertThat(pending()).isZero();
+        server.verify();
+    }
+
+    @Test
+    void failedIdWriteStillDeletesByJobKey() {
+        var queue = new ExternalCleanup(jdbc, http, properties);
+        String key = queue.begin();
+        queue.begin();
+        jdbc.execute("ALTER TABLE external_cleanup ADD CONSTRAINT simulate_failure CHECK (transcript_id IS NULL)");
+        server.expect(requestTo(BASE_URL + "/v2/transcript/known")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess());
+        assertThatThrownBy(() -> queue.trackOrDelete(key, "known"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThat(pending()).isOne();
+        assertThat(jdbc.queryForObject("SELECT job_id FROM external_cleanup", String.class)).isNotEqualTo(key);
+        server.verify();
+    }
+
+    @Test
+    void stopsRepeatedEmptyScansAndPreservesTheJobForReview() {
+        var queue = new ExternalCleanup(jdbc, http, properties);
+        queue.uploaded(queue.begin(), "synthetic");
+        for (int i = 0; i < 3; i++) {
+            server.expect(requestTo(BASE_URL + "/v2/transcript?limit=100"))
+                    .andRespond(withSuccess("{\"transcripts\":[]}", MediaType.APPLICATION_JSON));
+        }
+        for (int i = 0; i < 5; i++) restart();
+        assertThat(jdbc.queryForObject("SELECT attempts FROM external_cleanup WHERE due_ms IS NULL", Integer.class))
+                .isEqualTo(3);
+        server.verify();
+    }
 }

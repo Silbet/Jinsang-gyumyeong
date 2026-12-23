@@ -1,25 +1,19 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { Check, Copy, ShieldAlert, Sparkles } from 'lucide-vue-next'
-import { nicknames } from './nicknames.js'
+import { nicknames, safetyFirst } from './nicknames.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { levels, verdicts } from './api.js'
 
 const props = defineProps({ detail: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['supplement'])
+const safety = computed(() => safetyFirst(props.detail.result))
 const badges = computed(() => nicknames(props.detail))
 const copied = ref(false)
 
-// 심각 등급 자동 감지 -> 이중 톤 스위치 (안전 모드)
-const isSevere = computed(() => {
-  const r = props.detail?.result
-  return r?.employeeLevel === 'SEVERE' || r?.customerLevel === 'SEVERE'
-})
-
-// 대표 별명 (주의 등급 완료 결과에서 첫 번째 매칭 별명)
 const heroBadge = computed(() => {
-  if (isSevere.value || !badges.value.size) return null
+  if (safety.value || !badges.value.size) return null
   const [index, badge] = badges.value.entries().next().value
   const finding = props.detail.result?.findings?.[index]
   return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
@@ -49,16 +43,15 @@ async function copyAdvice(text) {
 
 <template>
   <!-- 완료 결과 -->
-  <div v-if="detail.result" class="outcome animate-pop-in" :class="{ 'safety-mode': isSevere }">
+  <div v-if="detail.result" class="outcome animate-pop-in" :class="{ 'safety-mode': safety }">
     <div class="result-hero-block">
       <span class="eyebrow-label">
-        <ShieldAlert v-if="isSevere" :size="15" style="color: var(--status-danger-ink)" aria-hidden="true" />
+        <ShieldAlert v-if="safety" :size="15" style="color: var(--status-danger-ink)" aria-hidden="true" />
         <Sparkles v-else :size="15" style="color: var(--accent-coral)" aria-hidden="true" />
-        {{ isSevere ? '진상규명 · 안전 우선 안내' : '진상규명 · 대화 분석 완료' }}
+        {{ safety ? '진상규명 · 안전 우선 안내' : '진상규명 · 대화 분석 완료' }}
       </span>
 
-      <!-- Luma 스타일 히어로 타이틀 -->
-      <h1 v-if="isSevere" class="hero-verdict">
+      <h1 v-if="safety" class="hero-verdict">
         {{ verdicts[detail.result.verdict] || '안전 대응이 먼저 필요해요' }}
       </h1>
       <h1 v-else-if="heroBadge" class="hero-verdict">
@@ -70,7 +63,10 @@ async function copyAdvice(text) {
         {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
       </h1>
 
-      <!-- 카드 없는 양측 등급 칩 -->
+      <p v-if="safety" class="rec-alert" role="alert" style="margin: 14px 0 0">
+        안전이 먼저예요. 위험하다면 대화를 멈추고 주변에 도움을 요청하세요.
+      </p>
+
       <div class="chip-row">
         <span
           v-for="side in ['customer', 'employee']"
@@ -99,16 +95,16 @@ async function copyAdvice(text) {
         <div class="finding-role-line">
           <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</strong>
           <span>· {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</span>
+          <span v-if="levels[finding.level]" class="grade-pill">{{ levels[finding.level] }}</span>
         </div>
 
-        <!-- 행동 별명 캐릭터 (주의 등급 매칭 시, 안전 모드에서는 자동 생략) -->
-        <div v-if="!isSevere && badges.has(i)" class="nickname-strip">
+        <div v-if="!safety && badges.has(i)" class="nickname-strip">
           <svg
             :viewBox="badges.get(i).box"
             width="64"
             height="64"
             aria-hidden="true"
-            preserveAspectRatio="none"
+            preserveAspectRatio="xMidYMid meet"
             overflow="hidden"
             class="nickname-art"
           >
@@ -136,7 +132,7 @@ async function copyAdvice(text) {
     <!-- 대응 조언 & 예시 문구 -->
     <div v-if="detail.result.response" class="section-block">
       <div class="section-kicker">
-        <span>{{ isSevere ? '지금 바로 할 수 있는 안전 조치' : '다음에는 이렇게 말해 보세요' }}</span>
+        <span>{{ safety ? '안전을 위한 대응 안내' : '다음에는 이렇게 말해 보세요' }}</span>
       </div>
       <p v-if="detail.result.response.advice" class="empathy-copy" style="margin-bottom: 14px">
         {{ detail.result.response.advice }}
@@ -152,7 +148,7 @@ async function copyAdvice(text) {
     </div>
 
     <p class="disclaimer-line">
-      AI 분석 결과는 참고용이며, 실제 상황이나 법적 판단을 대신하지 않아요.
+      검토한 대화에 바탕을 둔 AI의 해석이에요. 실제 상황이나 법적 판단을 대신하지 않아요.
     </p>
   </div>
 
@@ -189,10 +185,7 @@ async function copyAdvice(text) {
 </template>
 
 <style scoped>
-.result-hero-block {
-  padding-bottom: 24px;
-}
-
+.result-hero-block { padding-bottom: 24px; }
 .hero-verdict {
   margin: 0;
   font-size: clamp(28px, 6vw, 34px);
@@ -201,128 +194,26 @@ async function copyAdvice(text) {
   line-height: 1.24;
   color: var(--ink-primary);
 }
-
-.safety-mode .hero-verdict {
-  color: var(--status-danger-ink);
-}
-
-.summary-lead {
-  margin: 14px 0 8px;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.55;
-  color: var(--ink-primary);
-}
-
-.empathy-copy {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.65;
-  color: var(--ink-secondary);
-}
-
-.finding-item {
-  padding: 16px 0;
-}
-
-.finding-item + .finding-item {
-  border-top: 1px solid var(--hairline);
-}
-
-.finding-role-line {
-  font-size: 14px;
-  color: var(--ink-secondary);
-  margin-bottom: 8px;
-}
-
-.finding-role-line strong {
-  color: var(--ink-primary);
-  font-weight: 800;
-}
-
-.nickname-strip {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin: 12px 0 14px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: var(--surface-subtle);
-}
-
-.nickname-art {
-  flex-shrink: 0;
-  width: 60px;
-  height: 60px;
-  border-radius: 12px;
-  background: #FFFFFF;
-}
-
-.nickname-code {
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--accent-coral);
-}
-
-.nickname-name {
-  display: block;
-  font-size: 17px;
-  font-weight: 800;
-  color: var(--ink-primary);
-  margin: 2px 0;
-}
-
-.nickname-example {
-  display: block;
-  font-size: 13px;
-  color: var(--ink-secondary);
-  line-height: 1.4;
-}
-
-.finding-reason {
-  margin: 10px 0 0;
-  font-size: 14px;
-  line-height: 1.58;
-  color: var(--ink-secondary);
-}
-
-.finding-sub {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-muted);
-}
-
-.finding-alt {
-  margin: 8px 0 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
+.safety-mode .hero-verdict { color: var(--status-danger-ink); }
+.summary-lead { margin: 14px 0 8px; font-size: 16px; font-weight: 700; line-height: 1.55; color: var(--ink-primary); }
+.empathy-copy { margin: 0; font-size: 15px; line-height: 1.65; color: var(--ink-secondary); }
+.finding-item { padding: 16px 0; }
+.finding-item + .finding-item { border-top: 1px solid var(--hairline); }
+.finding-role-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-secondary); margin-bottom: 8px; }
+.finding-role-line strong { color: var(--ink-primary); font-weight: 800; }
+.grade-pill { padding: 2px 9px; border-radius: 999px; background: var(--surface-subtle); font-size: 12px; font-weight: 700; color: var(--ink-primary); }
+.nickname-strip { display: flex; align-items: center; gap: 14px; margin: 12px 0 14px; padding: 12px 14px; border-radius: 16px; background: var(--surface-subtle); }
+.nickname-art { flex-shrink: 0; width: 60px; height: 60px; border-radius: 12px; background: #FFFFFF; }
+.nickname-code { display: block; font-size: 11px; font-weight: 700; color: var(--accent-coral); }
+.nickname-name { display: block; font-size: 17px; font-weight: 800; color: var(--ink-primary); margin: 2px 0; }
+.nickname-example { display: block; font-size: 13px; color: var(--ink-secondary); line-height: 1.4; }
+.finding-reason { margin: 10px 0 0; font-size: 14px; line-height: 1.58; color: var(--ink-secondary); }
+.finding-sub { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-muted); }
+.finding-alt { margin: 8px 0 0; font-size: 14px; font-weight: 600; color: var(--ink-primary); }
 .copy-pill {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 14px;
-  border: none;
-  border-radius: 999px;
-  background: #FFFFFF;
-  color: var(--ink-primary);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(20, 20, 22, 0.06);
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 14px;
+  border: none; border-radius: 999px; background: #FFFFFF; color: var(--ink-primary); font-family: inherit;
+  font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 1px 4px rgba(20, 20, 22, 0.06);
 }
-
-.disclaimer-line {
-  margin: 20px 0 0;
-  font-size: 12px;
-  color: var(--ink-muted);
-  line-height: 1.5;
-}
+.disclaimer-line { margin: 20px 0 0; font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
 </style>

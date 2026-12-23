@@ -1,0 +1,25 @@
+name: jinsang-prod
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777,nosuid,nodev,noexec
+    mem_limit: 2g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["443:8443"]
+    environment:
+      JG_DOMAIN: ${JG_DOMAIN:?required}
+      JG_DB_HOST: ${JG_DB_HOST:?required}
+      JG_ANALYSIS_ENDPOINT: ${JG_ANALYSIS_ENDPOINT:?required}
+      JG_ANALYSIS_MODEL: ${JG_ANALYSIS_MODEL:?required}
+      JG_AUDIO_BUCKET: ${JG_AUDIO_BUCKET:?required}
+      JG_AUDIO_REGION: ${JG_AUDIO_REGION:?required}
+    volumes:
+      - ${JG_SECRET_DIR:?required}:/run/secrets:ro
+      - ${JG_TLS_DIR:?required}:/run/tls:ro
