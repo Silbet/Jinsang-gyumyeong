@@ -98,7 +98,7 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 ### 진상 도감 API
 
 로그인 후 `GET /api/v1/behavior-dex`로 6개 분류 42종과 달성률을 조회한다. 각 항목의 `ruleIds`, `severityLevel`, `safetyAlert`는 공개하며 안전 경보에는 캐릭터를 표시하지 않는다.
-`POST /api/v1/behavior-dex/{code}/quiz`에 `{"selectedIndex": 0}`처럼 0~2의 보기 번호를 보낸다. 코드는 A01~D08, E01~E06, F01~F04를 사용한다. 정답을 맞힌 회원에게만 판단 근거와 경계 사례, 대응법, 해설을 공개한다.
+`POST /api/v1/behavior-dex/{code}/quiz`에 `{"selectedIndex": 0}`처럼 0\~2의 보기 번호를 보낸다. 코드는 A01\~D08, E01\~E06, F01\~F04를 사용한다. 정답을 맞힌 회원에게만 판단 근거와 경계 사례, 대응법, 해설을 공개한다.
 
 ## JPA + MyBatis의 경계
 

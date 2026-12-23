@@ -74,7 +74,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 | `POST /records/{id}/stt` | 소유자 확인과 전사 선점 후 동의가 기록된 원본만 전송한다. 대본과 외부 삭제 요청을 처리한다. 이미 만든 대본은 재사용한다. |
 | `GET /records/{id}/transcript` | 소유자가 검토할 대본을 읽는다. 미검토 대본은 목록과 상세에 포함하지 않는다. |
 | `PUT /records/{id}/transcript/review` | 양쪽 화자, 본인, 수정·수동 가림 발언과 상황 설명을 한 번 확정한다. 검토한 내용이 바뀐 재요청은 차단한다. |
-| `POST /records/{id}/supplements` | 헤더 `Idempotency-Key`(UUID v4)와 본문 `baseVersion`(1~2)으로 판단 유보(`NEEDS_INFO`) 건의 새 보완 버전(최대 2회, v2~v3)을 생성한다. 같은 키·내용 재시도는 200으로 기존 보완본을 반환하고, 키 충돌이나 지나간 기준 버전은 409로 거절한다. 화자·순서·발언·상황이 같으면 409 `SUPPLEMENT_UNCHANGED`로 거절하고 횟수를 유지한다. 공백이나 신뢰도만 달라져도 동일하게 처리한다. |
+| `POST /records/{id}/supplements` | 헤더 `Idempotency-Key`(UUID v4)와 본문 `baseVersion`(1\~2)으로 판단 유보(`NEEDS_INFO`) 건의 새 보완 버전(최대 2회, v2\~v3)을 생성한다. 같은 키·내용 재시도는 200으로 기존 보완본을 반환하고, 키 충돌이나 지나간 기준 버전은 409로 거절한다. 화자·순서·발언·상황이 같으면 409 `SUPPLEMENT_UNCHANGED`로 거절하고 횟수를 유지한다. 공백이나 신뢰도만 달라져도 동일하게 처리한다. |
 | `POST /records/{id}/analyses` | 본문에 정수 1~3 중 하나를 넣어(예시 `{"versionNo":2}`) 확인한 대본 버전을 검증한 뒤 해당 검토 완료본을 분석한다. DB 현재 버전과 다르면 외부 호출 없이 `409 ANALYSIS_VERSION_MISMATCH`를 반환한다. 같은 버전이 처리 중이면 202, 이미 마친 요청은 200으로 상태를 재사용한다. 3차 시도(2회 보완)까지 유보되면 `LIMIT_REACHED`로 종료한다. |
 | `GET /records`, `GET /records?before=42&from=...&until=...&status=...&verdict=...` | 저장 시각 savedAtUtc는 UTC 밀리초와 Z를 포함한다. 최신순 20건과 다음 페이지의 `nextBefore`를 반환한다. UTC 밀리초 기간(`from` 이상 / `until` 미만), 상태(`status`), 최종 판정(`verdict`) 필터를 조합할 수 있으며 잘못된 필터나 비상호 상태·판정 조합은 400 `INVALID_FILTER`로 거절한다. 페이지 경계를 소유자와 대조한다. |
 | `GET /records/{id}` | 대본과 같은 버전의 판정과 근거, 대응 문장 또는 유보 사유와 남은 보완 횟수(`supplementRemaining`)를 반환한다. |
@@ -86,7 +86,7 @@ node scripts/phone.mjs 192.168.0.21 C:\dev-certs\phone.pem C:\dev-certs\phone-ke
 - 검토·보완 요청의 각 발언에 기준 대본의 `id` 또는 상세 조회의 `turnId`를 `sourceTurnId`로 보낸다. 새 발언에는 null을 보낸다. 분할한 두 발언은 같은 기준 ID를 유지한다. 서버는 해당 기록과 버전에 없는 ID를 `INVALID_SOURCE_TURN`으로 거절한다. ID를 전혀 보내지 않은 이전 화면에서는 같은 순번의 발언과 대조한다.
 - 변경 없는 녹취만 `STT`로 유지한다. 문구나 화자를 바꾸거나 발언을 나누거나 합치면 `CORRECTED`, 직접 추가한 발언은 `MANUAL`로 구분한다. 원문을 복제하지 않고 검토 확정 트랜잭션에서 대조한다.
 - 전사와 검토는 최대 1,200개 발언, 각 발언과 상황 설명은 각각 2,000자, 전체는 30,000자까지 지원한다. 전사 결과가 한도를 초과하면 대본을 자르지 않고 `REVIEW_TOO_LONG`을 반환한다. 원본은 보존하며 대본 검토 단계로 넘기지 않는다.
-- `tool-v1`(Spring AI 1.0.3 Tool Calling)은 모델이 `getJudgmentRules(typeIds)`를 한 번 호출해 `rules-v1.json`(8개 행동 유형·19개 규칙)을 조회한 뒤 각 역할을 포함한 평가 2~16개와 평가당 같은 역할의 `STT`/`CORRECTED` 발언 ID 1~12개를 받는다. 엔드포인트 경로가 `/responses`로 끝나면 무상태(`store=false`) Spring AI `ChatModel` 어댑터(`OpenAiResponsesChatModel`)로, 그 외에는 기존 `OpenAiChatModel`로 동일한 `ChatClient`·`@Tool` 검증 경로를 실행한다. 도구 호출 누락 시 1회만 자동 재요청하며, 2회 누락·중복 호출·미조회 규칙·등급 불일치는 `502 INVALID_ANALYSIS`로 차단한다. 판단을 유보하면 질문을 1~4개 반환한다. 기존 `review-v1`·`review-v2`·`review-v3` 결과도 계속 읽는다.
+- `tool-v1`(Spring AI 1.0.3 Tool Calling)은 모델이 `getJudgmentRules(typeIds)`를 한 번 호출해 `rules-v1.json`(8개 행동 유형·19개 규칙)을 조회한 뒤 각 역할을 포함한 평가 2\~16개와 평가당 같은 역할의 `STT`/`CORRECTED` 발언 ID 1\~12개를 받는다. 엔드포인트 경로가 `/responses`로 끝나면 무상태(`store=false`) Spring AI `ChatModel` 어댑터(`OpenAiResponsesChatModel`)로, 그 외에는 기존 `OpenAiChatModel`로 동일한 `ChatClient`·`@Tool` 검증 경로를 실행한다. 도구 호출 누락 시 1회만 자동 재요청하며, 2회 누락·중복 호출·미조회 규칙·등급 불일치는 `502 INVALID_ANALYSIS`로 차단한다. 판단을 유보하면 질문을 1\~4개 반환한다. 기존 `review-v1`·`review-v2`·`review-v3` 결과도 계속 읽는다.
 - 모델 호출은 본문 수신까지 60초, 전체 응답은 512KiB로 제한한다. 시간을 넘기거나 크기를 초과하면 수신을 취소한다. 응답이 유실되면 최신 상태를 조회하고, 확인한 버전의 분석이 완료된 경우 결과를 표시한다.
 
 ### 구현 경계
@@ -154,7 +154,7 @@ FROM external_cleanup;
 
 #### 후속 PR 통합 화면 실험
 
-2026-12-22에 #48, #55~61, #65~67, #69의 변경을 main과 별도인 로컬 브랜치에 병합했다. 충돌 조정 후 51개 화면 테스트와 빌드가 통과했다. 서버는 PR별 Actions 결과를 사용했다. 후속 변경 전체를 합친 서버 테스트는 시행하지 않았다.
+2026-12-22에 #48, #55\~61, #65\~67, #69의 변경을 main과 별도인 로컬 브랜치에 병합했다. 충돌 조정 후 51개 화면 테스트와 빌드가 통과했다. 서버는 PR별 Actions 결과를 사용했다. 후속 변경 전체를 합친 서버 테스트는 시행하지 않았다.
 
 | 환경 | 확인한 항목 | 관찰 결과 |
 | --- | --- | --- |
