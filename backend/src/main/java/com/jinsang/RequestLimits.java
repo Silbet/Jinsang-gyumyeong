@@ -6,8 +6,11 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -18,11 +21,30 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(10)
 @ConditionalOnProperty(name = "jg.limits.enabled", havingValue = "true")
 final class RequestLimits extends OncePerRequestFilter {
-    private final SessionAuth auth;
-    private final Windows windows = new Windows();
+    private static final long MILLIS_PER_DAY = 86_400_000L;
 
-    RequestLimits(SessionAuth auth) {
+    private final SessionAuth auth;
+    private final Clock clock;
+    private final int dailyUploads;
+    private final int dailyAi;
+    private final Windows windows = new Windows();
+    private final DailyQuota daily = new DailyQuota();
+
+    @Autowired
+    RequestLimits(SessionAuth auth,
+                  @Value("${jg.limits.daily-uploads:30}") int dailyUploads,
+                  @Value("${jg.limits.daily-ai:100}") int dailyAi) {
+        this(auth, Clock.systemUTC(), dailyUploads, dailyAi);
+    }
+
+    RequestLimits(SessionAuth auth, Clock clock, int dailyUploads, int dailyAi) {
+        if (dailyUploads < 1 || dailyAi < 1) {
+            throw new IllegalArgumentException("Daily request limits must be positive");
+        }
         this.auth = auth;
+        this.clock = clock;
+        this.dailyUploads = dailyUploads;
+        this.dailyAi = dailyAi;
     }
 
     static final class Windows {
@@ -48,6 +70,25 @@ final class RequestLimits extends OncePerRequestFilter {
         }
     }
 
+    static final class DailyQuota {
+        private record Counter(long day, int used) {}
+        private final Map<String, Counter> counters = new HashMap<>();
+        private long lastSweep = -1;
+
+        synchronized boolean tryConsume(String key, long day, int limit) {
+            if (day != lastSweep) {
+                counters.values().removeIf(counter -> counter.day != day);
+                lastSweep = day;
+            }
+            if (counters.size() >= 20000 && !counters.containsKey(key)) return false;
+            Counter current = counters.getOrDefault(key, new Counter(day, 0));
+            int used = current.day == day ? current.used : 0;
+            if (used >= limit) return false;
+            counters.put(key, new Counter(day, used + 1));
+            return true;
+        }
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
@@ -60,10 +101,12 @@ final class RequestLimits extends OncePerRequestFilter {
             chain.doFilter(req, res);
             return;
         }
-        long minute = System.currentTimeMillis() / 60000;
+        long nowMs = clock.millis();
+        long minute = Math.floorDiv(nowMs, 60_000L);
+        long day = Math.floorDiv(nowMs, MILLIS_PER_DAY);
         String ip = (ai ? "ai" : path) + ":" + req.getRemoteAddr();
         if (!windows.take(ip, minute, login ? 15 : signup ? 6 : 40, 8)) {
-            reject(res);
+            reject(res, "RATE_LIMITED", 60);
             return;
         }
         String held = null;
@@ -73,10 +116,17 @@ final class RequestLimits extends OncePerRequestFilter {
                 if (member.isPresent()) {
                     String key = (audio ? "upload/" : "model/") + member.get();
                     if (!windows.take(key, minute, audio ? 6 : 12, 2)) {
-                        reject(res);
+                        reject(res, "RATE_LIMITED", 60);
                         return;
                     }
                     held = key;
+                    int dailyLimit = audio ? dailyUploads : dailyAi;
+                    if (!daily.tryConsume(key, day, dailyLimit)) {
+                        long secondsUntilTomorrow = Math.max(60L,
+                                ((day + 1) * MILLIS_PER_DAY - nowMs + 999L) / 1000L);
+                        reject(res, "DAILY_LIMIT_REACHED", secondsUntilTomorrow);
+                        return;
+                    }
                 }
             }
             chain.doFilter(req, res);
@@ -86,11 +136,11 @@ final class RequestLimits extends OncePerRequestFilter {
         }
     }
 
-    private static void reject(HttpServletResponse res) throws IOException {
+    private static void reject(HttpServletResponse res, String code, long retryAfterSeconds) throws IOException {
         res.setStatus(429);
-        res.setHeader("Retry-After", "60");
+        res.setHeader("Retry-After", Long.toString(retryAfterSeconds));
         res.setHeader("Cache-Control", "no-store");
         res.setContentType("application/json");
-        res.getWriter().write("{\"code\":\"RATE_LIMITED\"}");
+        res.getWriter().write("{\"code\":\"" + code + "\"}");
     }
 }

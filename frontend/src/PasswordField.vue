@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
+import { Eye, EyeOff } from 'lucide-vue-next'
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -21,22 +22,72 @@ defineExpose({ focus: () => input.value?.focus() })
 
 <template>
   <div class="secret-row">
-    <input :id="id" ref="input" v-model="value" :type="shown ? 'text' : 'password'"
-      :autocomplete="autocomplete" :disabled="disabled" :minlength="minlength" maxlength="128"
-      :aria-invalid="invalid ? 'true' : undefined" :aria-describedby="describedby" required
-      @input="emit('edit')" />
-    <button type="button" :disabled="disabled" :aria-controls="id" :aria-pressed="shown"
-      :aria-label="toggleLabel" @click="shown = !shown">
-      {{ shown ? '숨기기' : '보기' }}
+    <input
+      :id="id"
+      ref="input"
+      v-model="value"
+      :type="shown ? 'text' : 'password'"
+      :autocomplete="autocomplete"
+      :disabled="disabled"
+      :minlength="minlength"
+      maxlength="128"
+      :aria-invalid="invalid ? 'true' : undefined"
+      :aria-describedby="describedby"
+      required
+      @input="emit('edit')"
+    />
+    <button
+      type="button"
+      :disabled="disabled"
+      :aria-controls="id"
+      :aria-pressed="shown"
+      :aria-label="toggleLabel"
+      @click="shown = !shown"
+    >
+      <EyeOff v-if="shown" :size="18" aria-hidden="true" />
+      <Eye v-else :size="18" aria-hidden="true" />
     </button>
   </div>
 </template>
 
 <style scoped>
-.secret-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.secret-row input { min-width: 0; width: 100%; min-height: 44px; box-sizing: border-box; font: inherit;
-  padding: 10px 12px; color: #18382c; background: #fbfcfa; border: 1px solid #a7baac; border-radius: 9px; }
-.secret-row button { min-height: 44px; padding: 0 11px; color: #1d4a39; background: #e8f0e5; border: 1px solid #bbcbbd; }
-.secret-row button:hover { color: #16342b; background: #d9e9d4; }
-.secret-row input:focus-visible { outline: 3px solid #067954; outline-offset: 2px; }
+.secret-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.secret-row input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 48px 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 15px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.secret-row input:focus {
+  background: #FFFFFF;
+  border-color: var(--ink-primary);
+  outline: none;
+}
+.secret-row button {
+  position: absolute;
+  right: 4px;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.secret-row button:hover {
+  color: var(--ink-primary);
+}
 </style>
