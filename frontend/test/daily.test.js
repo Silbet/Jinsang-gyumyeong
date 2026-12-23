@@ -61,4 +61,11 @@ test('rejects invalid vote payloads client-side before sending requests', async 
     err => err.code === 'INVALID_CASE_REQUEST'
   )
   assert.equal(called, false)
+
+  await assert.rejects(
+    () => submitDailyVote(async () => ({}), {
+      caseDate: '2026-12-23', caseCode: 'CASE-01', stage: 1, verdict: 'EMPLOYEE',
+    }),
+    /Malformed daily case response/
+  )
 })

@@ -112,6 +112,7 @@ onBeforeUnmount(() => abort.abort())
           type="button"
           class="date-pill tabular-nums"
           :class="{ 'is-active': d === item.caseDate }"
+          :aria-pressed="d === item.caseDate"
           :disabled="loading || submitting"
           @click="load(d)"
         >
@@ -193,8 +194,14 @@ onBeforeUnmount(() => abort.abort())
             </p>
 
             <div class="level-row">
-              <span class="status-chip">직원 수준 · {{ levels[item.stage1Reveal.judgment.employeeLevel] }}</span>
-              <span class="status-chip">고객 수준 · {{ levels[item.stage1Reveal.judgment.customerLevel] }}</span>
+              <span
+                class="status-chip"
+                :class="{ 'is-severe': item.stage1Reveal.judgment.employeeLevel === 'SEVERE' }"
+              >직원 수준 · {{ levels[item.stage1Reveal.judgment.employeeLevel] }}</span>
+              <span
+                class="status-chip"
+                :class="{ 'is-severe': item.stage1Reveal.judgment.customerLevel === 'SEVERE' }"
+              >고객 수준 · {{ levels[item.stage1Reveal.judgment.customerLevel] }}</span>
             </div>
 
             <p class="ai-summary-box">{{ item.stage1Reveal.judgment.summary }}</p>
@@ -311,8 +318,14 @@ onBeforeUnmount(() => abort.abort())
               </p>
 
               <div class="level-row">
-                <span class="status-chip">직원 최종 수준 · {{ levels[item.stage2Reveal.judgment.employeeLevel] }}</span>
-                <span class="status-chip">고객 최종 수준 · {{ levels[item.stage2Reveal.judgment.customerLevel] }}</span>
+                <span
+                  class="status-chip"
+                  :class="{ 'is-severe': item.stage2Reveal.judgment.employeeLevel === 'SEVERE' }"
+                >직원 최종 수준 · {{ levels[item.stage2Reveal.judgment.employeeLevel] }}</span>
+                <span
+                  class="status-chip"
+                  :class="{ 'is-severe': item.stage2Reveal.judgment.customerLevel === 'SEVERE' }"
+                >고객 최종 수준 · {{ levels[item.stage2Reveal.judgment.customerLevel] }}</span>
               </div>
 
               <p class="ai-summary-box">{{ item.stage2Reveal.judgment.summary }}</p>
@@ -549,6 +562,10 @@ onBeforeUnmount(() => abort.abort())
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.status-chip.is-severe {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
 }
 .ai-summary-box {
   margin: 0;

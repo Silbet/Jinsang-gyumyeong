@@ -83,21 +83,25 @@ export function dailyApi(memberId, signal, fetcher = fetch) {
   }
 }
 
-export async function fetchDailyCase(api, date = '') {
-  const query = date ? '?date=' + encodeURIComponent(date) : ''
-  const data = await api('/today' + query)
+function validateCaseView(data) {
   if (!data?.caseDate || !data?.caseCode || !data?.title) {
     throw new Error('Malformed daily case response')
   }
   return data
 }
 
+export async function fetchDailyCase(api, date = '') {
+  const query = date ? '?date=' + encodeURIComponent(date) : ''
+  return validateCaseView(await api('/today' + query))
+}
+
 export async function submitDailyVote(api, { caseDate, caseCode, stage, verdict }) {
   if (!caseDate || !caseCode || ![1, 2].includes(stage) || !VERDICT_CHOICES.some(c => c.code === verdict)) {
     throw Object.assign(new Error('Invalid vote payload'), { code: 'INVALID_CASE_REQUEST' })
   }
-  return api('/today/votes', {
+  const data = await api('/today/votes', {
     method: 'POST',
     body: { caseDate, caseCode, stage, verdict },
   })
+  return validateCaseView(data)
 }

@@ -81,7 +81,8 @@ class DailyCaseCatalog {
             if (entry.code() == null || entry.code().isBlank() || !codes.add(entry.code())) {
                 throw new IllegalStateException("Duplicate or blank daily case code: " + entry.code());
             }
-            if (entry.title() == null || entry.title().isBlank()
+            if (entry.category() == null || entry.category().isBlank()
+                    || entry.title() == null || entry.title().isBlank()
                     || entry.initialScenario() == null || entry.initialScenario().isBlank()
                     || entry.initialDialogue() == null || entry.initialDialogue().isEmpty()
                     || entry.extraContext() == null || entry.extraContext().summary() == null
