@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessageCircle, Send } from 'lucide-vue-next'
 import { privacyHints, maskHint } from './privacy.js'
 
 const emit = defineEmits(['sending'])
-const props = defineProps({ blocked: Boolean, api: Function, path: String })
+const props = defineProps({ blocked: Boolean, api: Function, path: String, embedded: Boolean })
 const history = ref([])
 const question = ref('')
 const confirmed = ref(false)
@@ -44,13 +44,98 @@ async function send(ask, older = false) {
   }
 }
 
+onMounted(() => {
+  if (props.embedded && !ready.value && !busy.value) send(false)
+})
+
 onBeforeUnmount(() => {
   if (asking.value && busy.value) emit('sending', false)
 })
 </script>
 
 <template>
-  <details class="chat-panel" @toggle="!ready && $event.target.open && send(false)">
+  <div v-if="embedded" class="chat-panel">
+    <div class="chat-body" style="padding-top: 0">
+      <p class="chat-note">추가 답변은 참고용이며 기존 판정은 유지돼요.</p>
+
+      <button
+        v-if="history[0]?.seq > 1"
+        type="button"
+        class="btn-outline"
+        :disabled="busy || blocked"
+        @click="send(false, true)"
+      >
+        이전 대화 보기
+      </button>
+
+      <div v-if="history.length" class="chat-thread">
+        <div
+          v-for="line in history"
+          :key="line.seq"
+          class="chat-entry"
+          :class="line.role === 'USER' ? 'is-user' : 'is-ai'"
+        >
+          <span class="chat-role">{{ line.role === 'USER' ? '나' : '진상규명 AI' }}</span>
+          <p class="chat-text">{{ line.content }}</p>
+        </div>
+      </div>
+
+      <form v-if="ready" v-show="!blocked" class="chat-form" @submit.prevent="send(true)">
+        <textarea
+          v-model="question"
+          class="turn-textarea"
+          rows="2"
+          :disabled="busy"
+          maxlength="500"
+          required
+          aria-label="이 기록에 추가 질문"
+          placeholder="개인정보를 제외하고 궁금한 점을 물어보세요."
+        />
+
+        <div v-if="hints.length" class="hint-wrap">
+          <p class="chat-note" role="status">개인정보일 수 있는 부분이 있어요. 가릴 항목을 선택해 주세요.</p>
+          <div class="edit-tools">
+            <button
+              v-for="hint in hints"
+              :key="hint.kind + hint.start"
+              type="button"
+              class="tool-chip"
+              :disabled="busy"
+              @click="question = maskHint(question, hint)"
+            >
+              {{ hint.kind }} · {{ hint.value }} 가리기
+            </button>
+          </div>
+        </div>
+
+        <p v-if="question.length > 500" class="rec-alert" role="alert">가린 문구를 포함해 500자 이내로 줄여 주세요.</p>
+
+        <label class="chat-consent">
+          <input type="checkbox" v-model="confirmed" :disabled="busy" />
+          <span>개인정보를 확인했어요. 검토한 대본, 결과, 최근 대화와 질문을 외부 AI에 보내고 대화를 저장하는 데 동의해요.</span>
+        </label>
+
+        <button
+          type="submit"
+          class="btn-grad"
+          :disabled="busy || question.length > 500 || !question.trim() || !confirmed"
+        >
+          <Send :size="15" aria-hidden="true" />
+          <span>{{ asking && busy ? '답변을 기다리고 있어요…' : '질문 보내기' }}</span>
+        </button>
+      </form>
+
+      <p v-if="busy" class="chat-note" role="status">
+        {{ asking ? '답변을 기다리고 있어요. 최대 50초 정도 걸릴 수 있어요.' : '이전 대화를 불러오고 있어요.' }}
+      </p>
+      <div v-if="error" class="rec-alert" role="alert">
+        <span>{{ error }}</span>
+        <button v-if="!blocked" type="button" class="btn-text" @click="send(false)">다시 불러오기</button>
+      </div>
+    </div>
+  </div>
+
+  <details v-else class="chat-panel" @toggle="!ready && $event.target.open && send(false)">
     <summary class="chat-summary">
       <MessageCircle :size="17" aria-hidden="true" />
       <span>이 상황에서 어떻게 답하면 좋을까요? (추가 질문)</span>
@@ -190,6 +275,34 @@ onBeforeUnmount(() => {
   color: var(--ink-primary);
   align-self: flex-start;
   max-width: 92%;
+}
+.chat-entry {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chat-entry.is-user {
+  padding-left: 12px;
+  border-left: 2px solid var(--ink-primary);
+}
+.chat-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.chat-consent input {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  accent-color: var(--ink-primary);
+  flex-shrink: 0;
 }
 .chat-role {
   font-size: 11px;
