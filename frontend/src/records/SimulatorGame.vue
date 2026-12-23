@@ -5,7 +5,7 @@ import {
 } from 'lucide-vue-next'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, engineLabel, evaluateSimulator, fetchScenarios,
+  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, evaluateSimulator, fetchScenarios,
   filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage,
   tensionTone,
 } from './simulator.js'
@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
           <section class="section-block sim-first">
             <div class="section-kicker">
               <span>직종 · 난이도 선택</span>
-              <span class="engine-pill">{{ engineLabel(catalog.engine) }}</span>
+              <span>원하는 상황을 골라 바로 시작해요</span>
             </div>
 
             <div class="filter-pills" role="group" aria-label="직종 필터">
@@ -274,7 +274,6 @@ onBeforeUnmount(() => {
                 <div class="sc-badges">
                   <span class="sc-chip is-work">{{ sc.workplaceLabel }}</span>
                   <span class="sc-chip" :class="`diff-${sc.difficulty.toLowerCase()}`">{{ sc.difficultyLabel }}</span>
-                  <span class="sc-chip is-rule tabular-nums">{{ sc.ruleIds.join(' · ') }}</span>
                   <span class="sc-turns tabular-nums">최대 {{ sc.maxTurns }}턴</span>
                 </div>
                 <h2 class="sc-title">{{ sc.title }}</h2>
@@ -436,7 +435,6 @@ onBeforeUnmount(() => {
         <section v-if="evaluation" class="section-block eval-panel animate-pop-in" aria-label="시뮬레이션 대응 피드백">
           <div class="section-kicker">
             <span>대응 결과 리포트</span>
-            <span class="engine-pill">{{ engineLabel(evaluation.engine) }}</span>
           </div>
 
           <div class="score-hero">
@@ -480,7 +478,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="takeaway-box">
-            <strong>핵심 판단기준 포인트 ({{ evaluation.ruleIds.join(' · ') }})</strong>
+            <strong>이 상황의 핵심 대응 포인트</strong>
             <p>{{ evaluation.keyTakeaway }}</p>
           </div>
 

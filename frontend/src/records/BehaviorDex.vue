@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
         </span>
         <h1 class="page-title">사람이 아닌<br />문제 행동 경계를 알아봐요</h1>
         <p class="page-desc">
-          진상규명 판단기준(rules-v1)의 4개 핵심 행동 유형과 32종 패턴을 고객·직원 동일 기준으로 익히는 학습 도감이에요.
+          현장에서 자주 마주치는 4개 행동 유형과 32가지 패턴을 고객·직원 같은 기준으로 익히는 학습 도감이에요.
         </p>
       </header>
 
@@ -272,8 +272,8 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div>
-                <span class="entry-code tabular-nums">
-                  {{ selectedEntry.code }} · {{ selectedEntry.category }}
+                <span class="entry-code">
+                  {{ selectedEntry.category }}
                   <template v-if="selectedEntry.secondaryCategory"> · {{ selectedEntry.secondaryCategory }}</template>
                 </span>
                 <h2 class="entry-title">{{ selectedEntry.name }}</h2>
@@ -281,9 +281,6 @@ onBeforeUnmount(() => {
                 <div class="meta-chips">
                   <span v-if="selectedSeverity" class="meta-chip" :class="`tone-${selectedSeverity.tone}`">
                     {{ selectedSeverity.label }}
-                  </span>
-                  <span v-if="selectedEntry.ruleIds?.length" class="meta-chip is-rule tabular-nums">
-                    규칙 {{ selectedEntry.ruleIds.join(' · ') }}
                   </span>
                   <span v-if="selectedEntry.appliesTo" class="meta-chip is-scope">
                     {{ selectedEntry.appliesTo }}
@@ -299,7 +296,7 @@ onBeforeUnmount(() => {
           <p v-if="selectedEntry.safetyAlert" class="safety-banner" role="note">
             <ShieldAlert :size="16" style="flex-shrink: 0" aria-hidden="true" />
             <span>
-              심각(SEVERE) 안전 경보 유형이에요. 실제 분석 결과에서도 유쾌한 별명을 숨기고 현장 안전 확보·분리·공식 신고 안내를 최우선으로 제공해요.
+              심각 위험 안전 경보 유형이에요. 실제 분석 결과에서도 유쾌한 별명을 숨기고 현장 안전 확보·분리·공식 신고 안내를 최우선으로 제공해요.
             </span>
           </p>
 
@@ -345,7 +342,7 @@ onBeforeUnmount(() => {
           <!-- 해금 완료: 판단기준 경계 + 행동 특징 + 구별하기 어려운 사례 + 적합한 대응법 -->
           <div v-if="selectedEntry.unlocked" class="unlocked-body">
             <div v-if="selectedEntry.ruleBasis" class="detail-sub">
-              <h3>판단기준 경계 ({{ selectedEntry.ruleIds?.join(' · ') }})</h3>
+              <h3>어디까지가 괜찮고, 어디서부터 문제일까요?</h3>
               <p class="rule-basis-box" :class="{ 'is-safety': selectedEntry.safetyAlert }">
                 {{ selectedEntry.ruleBasis }}
               </p>
@@ -456,9 +453,8 @@ onBeforeUnmount(() => {
                 />
               </div>
               <div class="tile-meta">
-                <span class="tile-code tabular-nums">
-                  <span>{{ item.code }}</span>
-                  <span v-if="item.ruleIds?.length" class="tile-rule">{{ item.ruleIds.join('·') }}</span>
+                <span class="tile-code">
+                  <span>{{ item.category }}</span>
                   <CheckCircle2 v-if="item.unlocked" :size="13" :style="{ color: item.safetyAlert ? 'var(--status-danger-ink)' : 'var(--accent-coral)' }" aria-hidden="true" />
                   <Lock v-else :size="12" style="color: var(--ink-muted)" aria-hidden="true" />
                 </span>

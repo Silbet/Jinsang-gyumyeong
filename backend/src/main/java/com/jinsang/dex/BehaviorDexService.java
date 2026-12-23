@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 @Service
 class BehaviorDexService {
     private static final String DISCLAIMER =
-            "진상 도감은 특정 사람을 낙인찍기 위한 분류가 아니라, 판단기준(rules-v1) 8개 행동 유형의 경계와 안전한 대응법을 고객·직원 동일 기준으로 익히는 학습 도감이에요.";
+            "진상 도감은 특정 사람을 낙인찍기 위한 분류가 아니라, 갈등을 키우는 문제 행동의 경계와 안전한 대응법을 고객·직원 같은 기준으로 익히는 학습 도감이에요.";
 
     private final JdbcTemplate jdbc;
     private final BehaviorDexCatalog catalog;

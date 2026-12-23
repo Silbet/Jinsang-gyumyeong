@@ -228,7 +228,6 @@ onBeforeUnmount(() => abort.abort())
             >
               <div class="vs-card-top">
                 <span class="vs-type">{{ pair.left.behaviorType }}</span>
-                <span class="vs-rule tabular-nums">{{ pair.left.ruleId }}</span>
               </div>
               <strong class="vs-title">{{ pair.left.title }}</strong>
               <blockquote class="vs-quote">“{{ pair.left.quote }}”</blockquote>
@@ -249,7 +248,6 @@ onBeforeUnmount(() => abort.abort())
             >
               <div class="vs-card-top">
                 <span class="vs-type">{{ pair.right.behaviorType }}</span>
-                <span class="vs-rule tabular-nums">{{ pair.right.ruleId }}</span>
               </div>
               <strong class="vs-title">{{ pair.right.title }}</strong>
               <blockquote class="vs-quote">“{{ pair.right.quote }}”</blockquote>
@@ -273,7 +271,6 @@ onBeforeUnmount(() => abort.abort())
             <div class="champion-card">
               <div class="vs-card-top">
                 <span class="vs-type">{{ activeWinner.behaviorType }}</span>
-                <span class="vs-rule tabular-nums">규칙 {{ activeWinner.ruleId }}</span>
               </div>
               <h2 class="champion-title">{{ activeWinner.title }}</h2>
               <blockquote class="evidence-quote">
@@ -328,7 +325,7 @@ onBeforeUnmount(() => abort.abort())
                         {{ row.title }}
                         <em v-if="season.myResult?.winnerCode === row.code" class="mine-tag">내 1위</em>
                       </strong>
-                      <span class="rank-sub">{{ row.behaviorType }} · 규칙 {{ row.ruleId }}</span>
+                      <span class="rank-sub">{{ row.behaviorType }}</span>
                     </div>
                   </div>
                   <div class="rank-metrics tabular-nums">

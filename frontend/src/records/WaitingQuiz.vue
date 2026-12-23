@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
         <span class="wq-badge" :class="{ 'is-new': quiz.isNewTarget }">
           {{ quiz.isNewTarget ? '미수집 도감' : '랜덤 복습' }}
         </span>
-        <span class="wq-code tabular-nums">{{ quiz.category }} · #{{ quiz.code }}</span>
+        <span class="wq-code">{{ quiz.category }}</span>
       </div>
 
       <!-- 캐릭터 실루엣 -> 정답 시 컬러 공개 -->
