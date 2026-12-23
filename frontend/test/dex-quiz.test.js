@@ -56,3 +56,13 @@ test('handles corrupted storage gracefully', () => {
   const broken = { getItem: () => '{not-json', setItem: () => {} }
   assert.equal(loadCollected(1, broken).size, 0)
 })
+
+test('waiting quiz bank never exposes internal rule codes in user-facing copy', () => {
+  const forbidden = /rules-v1|\b(P[1-6]|CO[12]|RV[12]|PR[12]|V[12]|G[1-3]|D[12]|A0[1-8]|B0[1-8]|C0[1-8]|D0[1-8]|SEVERE)\b/
+  for (const entry of ALL_DEX_ENTRIES) {
+    const texts = [entry.name, entry.summary, entry.question, ...entry.options, entry.explanation]
+    for (const text of texts) {
+      assert.equal(forbidden.test(text), false, `${entry.code} exposes internal code: ${text}`)
+    }
+  }
+})

@@ -494,7 +494,7 @@ class OpenAiSimulatorClient implements SimulatorClient {
             default -> "상대 압박이 커지면서 대화가 다소 격앙됐어요. 감정 반응은 빼고 짧은 기준 고지와 종료·인계 문구를 먼저 꺼내 보세요.";
         };
 
-        String takeaway = scenario.goal() + " (관련 판단기준 규칙: " + String.join(" · ", scenario.ruleIds()) + ")";
+        String takeaway = scenario.goal();
         return new EvaluationOutput(
                 score, grade, outcome, summary,
                 good.stream().limit(3).toList(),

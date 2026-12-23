@@ -193,4 +193,39 @@ class BehaviorDexTest {
                 .hasMessage("INVALID_DEX_REQUEST");
         assertThat(controller.unreadable().getStatusCode().value()).isEqualTo(400);
     }
+
+    @Test
+    void userFacingTextsAndQuizzesNeverExposeInternalRuleCodes() {
+        var internalCodePattern = java.util.regex.Pattern.compile(
+                "rules-v1|\\b(P[1-6]|CO[12]|RV[12]|PR[12]|V[12]|G[1-3]|D[12]|A0[1-8]|B0[1-8]|C0[1-8]|D0[1-8]|SEVERE)\\b");
+        var dex = controller.list(user1Req).getBody();
+        assertThat(dex).isNotNull();
+        assertThat(internalCodePattern.matcher(dex.disclaimer()).find())
+                .as("disclaimer exposes internal code: %s", dex.disclaimer())
+                .isFalse();
+
+        for (BehaviorDexCatalog.BehaviorEntry entry : catalog.all()) {
+            List<String> texts = new java.util.ArrayList<>();
+            texts.add(entry.name());
+            texts.add(entry.tagline());
+            texts.add(entry.appliesTo());
+            texts.add(entry.ruleBasis());
+            texts.addAll(entry.traits());
+            texts.add(entry.trickyCase().context());
+            texts.add(entry.trickyCase().legitimateExample());
+            texts.add(entry.trickyCase().problemExample());
+            texts.add(entry.trickyCase().distinction());
+            texts.add(entry.responseGuide().principle());
+            texts.add(entry.responseGuide().samplePhrase());
+            texts.add(entry.quiz().question());
+            texts.addAll(entry.quiz().options());
+            texts.add(entry.quiz().explanation());
+
+            for (String text : texts) {
+                assertThat(internalCodePattern.matcher(text).find())
+                        .as("Dex entry %s exposes internal code in: %s", entry.code(), text)
+                        .isFalse();
+            }
+        }
+    }
 }
