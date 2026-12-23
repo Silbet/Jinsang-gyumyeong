@@ -317,13 +317,12 @@ onBeforeUnmount(() => {
 }
 
 .wq-orb-lg {
-  width: 52px;
-  height: 52px;
-  border-radius: 999px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
   background: var(--accent-gradient);
-  filter: blur(0.8px);
-  box-shadow: 0 8px 24px rgba(255, 114, 114, 0.28);
-  animation: orbSpin 1.4s ease-in-out infinite;
+  box-shadow: 0 8px 24px rgba(255, 114, 114, 0.22);
+  animation: orbBreathe 1.6s ease-in-out alternate infinite;
 }
 
 .wq-status-text {
