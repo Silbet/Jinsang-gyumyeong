@@ -241,4 +241,6 @@ test('내 기록 필터 쿼리를 UTC 이상/미만 경계와 상태·판정 조
   assert.equal(sameDay.get('from'), new Date(2026, 11, 21, 0, 0, 0, 0).toISOString())
   assert.equal(sameDay.get('until'), new Date(2026, 11, 22, 0, 0, 0, 0).toISOString())
   assert.equal(message({ code: 'INVALID_FILTER' }), '조회 조건을 확인해 주세요. 시작일은 종료일과 같거나 이전이어야 해요.')
+  assert.match(message({ code: 'RATE_LIMITED' }), /잠시 후/)
+  assert.match(message({ code: 'DAILY_LIMIT_REACHED' }), /오늘 이용 가능한 횟수/)
 })
