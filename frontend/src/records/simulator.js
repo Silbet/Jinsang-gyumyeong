@@ -16,6 +16,12 @@ export const DIFFICULTY_FILTERS = [
   { code: 'HARD', label: '도전' },
 ]
 
+const DIFFICULTY_META = {
+  EASY: { label: '입문', hint: '기준 설명에 빠르게 수긍' },
+  NORMAL: { label: '보통', hint: '1~2회 재압박 · 대안 필요' },
+  HARD: { label: '도전', hint: '강성 압박 · 실수 시 급격앙' },
+}
+
 const MOOD_META = {
   CALMED: { label: '누그러짐', tone: 'calm' },
   PERSISTENT: { label: '계속 압박', tone: 'warn' },
@@ -67,6 +73,10 @@ export function customerProfile(scenario) {
     art,
     isSafety,
   }
+}
+
+export function difficultyMeta(code) {
+  return DIFFICULTY_META[code] ?? DIFFICULTY_META.NORMAL
 }
 
 export function tensionTone(value) {

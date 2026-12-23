@@ -66,8 +66,18 @@ class SimulatorService {
 
         SimulatorClient.TurnOutput out = client.respondTurn(
                 scenario, history, userMessage, currentTension, nextTurnNumber);
-        int nextTension = Math.max(0, Math.min(100, currentTension + out.tensionDelta()));
-        boolean finished = out.resolved() || nextTension <= 20 || nextTurnNumber >= scenario.maxTurns();
+        int calibratedDelta = calibrateTensionDelta(scenario, out.tensionDelta(), userMessage);
+        int nextTension = Math.max(0, Math.min(100, currentTension + calibratedDelta));
+        int resolveCutoff = resolveThreshold(scenario.difficulty());
+        boolean canResolveEarly = !"HARD".equals(scenario.difficulty())
+                || nextTension <= resolveCutoff
+                || nextTurnNumber >= 2 && nextTension <= 25;
+        boolean finished = (out.resolved() && canResolveEarly)
+                || nextTension <= resolveCutoff
+                || nextTurnNumber >= scenario.maxTurns();
+        String finalMood = nextTension <= resolveCutoff ? "RESOLVED"
+                : nextTension >= 80 && calibratedDelta > 0 ? "ESCALATED"
+                : (!canResolveEarly && "RESOLVED".equals(out.customerMood()) ? "CALMED" : out.customerMood());
         boolean safetyMode = scenario.safetyScenario() || detectSafetyRisk(userMessage);
 
         return new TurnResponse(
@@ -76,14 +86,48 @@ class SimulatorService {
                 nextTurnNumber,
                 scenario.maxTurns(),
                 nextTension,
-                out.tensionDelta(),
-                out.customerMood(),
+                calibratedDelta,
+                finalMood,
                 out.customerReply(),
                 out.turnCoaching(),
                 out.suggestedReplies(),
                 finished,
                 safetyMode,
                 safetyMode ? SAFETY_NOTICE : null);
+    }
+
+    static int resolveThreshold(String difficulty) {
+        return switch (difficulty) {
+            case "EASY" -> 28;
+            case "HARD" -> 15;
+            default -> 20;
+        };
+    }
+
+    static int calibrateTensionDelta(SimulatorCatalog.Scenario scenario, int rawDelta, String userMessage) {
+        String difficulty = scenario.difficulty();
+        double scale;
+        if (rawDelta < 0) {
+            scale = switch (difficulty) {
+                case "EASY" -> 1.30;
+                case "HARD" -> 0.65;
+                default -> 1.00;
+            };
+        } else if (rawDelta > 0) {
+            scale = switch (difficulty) {
+                case "EASY" -> 0.75;
+                case "HARD" -> 1.45;
+                default -> 1.10;
+            };
+        } else {
+            scale = 1.0;
+        }
+        int adjusted = (int) Math.round(rawDelta * scale);
+        String trimmed = userMessage == null ? "" : userMessage.strip();
+        if ("HARD".equals(difficulty) && trimmed.length() <= 8 && adjusted < 8) {
+            adjusted = Math.max(adjusted + 10, 8);
+        }
+        return Math.max(-40, Math.min(35, adjusted));
     }
 
     EvaluateResponse evaluate(EvaluateRequest request) {
@@ -113,7 +157,8 @@ class SimulatorService {
                 out.improvements(),
                 out.keyTakeaway(),
                 scenario.ruleIds(),
-                DISCLAIMER);
+                DISCLAIMER,
+                out.breakdown());
     }
 
     private static List<SimulatorClient.TurnMessage> sanitizeHistory(List<TurnInput> raw) {
@@ -177,5 +222,6 @@ class SimulatorService {
                                    String outcome, String summary,
                                    List<String> goodExpressions,
                                    List<SimulatorClient.ImprovementItem> improvements,
-                                   String keyTakeaway, List<String> ruleIds, String disclaimer) {}
+                                   String keyTakeaway, List<String> ruleIds, String disclaimer,
+                                   SimulatorClient.ScoreBreakdown breakdown) {}
 }

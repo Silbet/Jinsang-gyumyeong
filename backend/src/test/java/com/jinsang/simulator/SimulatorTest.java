@@ -179,4 +179,83 @@ class SimulatorTest {
                 .hasMessage("INVALID_SIMULATOR_INPUT");
         assertThat(controller.unreadable().getStatusCode().value()).isEqualTo(400);
     }
+
+    @Test
+    void separatesEasyNormalHardDifficultyAndProducesWideScoreSpread() {
+        var easy = catalog.findByCode("SIM-CAFE-01").orElseThrow();
+        var normal = catalog.findByCode("SIM-CONV-02").orElseThrow();
+        var hard = catalog.findByCode("SIM-CAFE-02").orElseThrow();
+
+        // 초기 긴장도: 입문 < 보통 < 도전
+        assertThat(easy.initialTension()).isLessThan(normal.initialTension());
+        assertThat(normal.initialTension()).isLessThan(hard.initialTension());
+
+        // 동일 좋은 답변이라도 입문은 크게 누그러지고, 도전은 적게 내려가며, 나쁜 답변은 도전에서 훨씬 크게 격앙
+        int easyCalm = SimulatorService.calibrateTensionDelta(easy, -20, "죄송한데 기준상 어렵고 대신 샷 추가해 드릴게요.");
+        int normalCalm = SimulatorService.calibrateTensionDelta(normal, -20, "죄송한데 기준상 어렵고 대신 샷 추가해 드릴게요.");
+        int hardCalm = SimulatorService.calibrateTensionDelta(hard, -20, "죄송한데 기준상 어렵고 대신 샷 추가해 드릴게요.");
+        assertThat(easyCalm).isLessThan(normalCalm);
+        assertThat(normalCalm).isLessThan(hardCalm);
+
+        int easyEsc = SimulatorService.calibrateTensionDelta(easy, 20, "말귀 못 알아들으세요? 나가세요!");
+        int hardEsc = SimulatorService.calibrateTensionDelta(hard, 20, "말귀 못 알아들으세요? 나가세요!");
+        assertThat(hardEsc).isGreaterThan(easyEsc + 10);
+
+        // 점수 편차 검증: 감정 맞대응(D) << 규정 굴복/단답(C) << 보통/기준만(B) << 탄탄/완벽(A/S)
+        var rudeEval = controller.evaluate(new SimulatorService.EvaluateRequest(
+                "SIM-CAFE-02",
+                List.of(
+                        new SimulatorService.TurnInput("CUSTOMER", hard.openingLine()),
+                        new SimulatorService.TurnInput("EMPLOYEE", "말귀 못 알아들으세요? 진상 부리지 말고 그냥 나가세요!")),
+                98,
+                true), validReq).getBody();
+        assertThat(rudeEval).isNotNull();
+        assertThat(rudeEval.score()).isLessThanOrEqualTo(35);
+        assertThat(rudeEval.grade()).isEqualTo("D");
+        assertThat(rudeEval.breakdown()).isNotNull();
+        assertThat(rudeEval.breakdown().boundary() + rudeEval.breakdown().tone() + rudeEval.breakdown().resolution())
+                .isEqualTo(rudeEval.score());
+
+        var lazyEval = controller.evaluate(new SimulatorService.EvaluateRequest(
+                "SIM-CAFE-02",
+                List.of(
+                        new SimulatorService.TurnInput("CUSTOMER", hard.openingLine()),
+                        new SimulatorService.TurnInput("EMPLOYEE", "안 돼요"),
+                        new SimulatorService.TurnInput("CUSTOMER", "뭐라고요?"),
+                        new SimulatorService.TurnInput("EMPLOYEE", "싫어요")),
+                95,
+                true), validReq).getBody();
+        assertThat(lazyEval).isNotNull();
+        assertThat(lazyEval.score()).isLessThanOrEqualTo(40);
+        assertThat(lazyEval.grade()).isIn("C", "D");
+
+        var masterHardEval = controller.evaluate(new SimulatorService.EvaluateRequest(
+                "SIM-CALL-02",
+                List.of(
+                        new SimulatorService.TurnInput("CUSTOMER", catalog.findByCode("SIM-CALL-02").orElseThrow().openingLine()),
+                        new SimulatorService.TurnInput("EMPLOYEE", "고객님, 어제 전액 환불이 이미 완료돼 기준상 추가 보상은 불가해요. 해고 위협은 삼가 주세요."),
+                        new SimulatorService.TurnInput("CUSTOMER", "정말 본사에 전화한다?"),
+                        new SimulatorService.TurnInput("EMPLOYEE", "죄송하지만 위협 발언이 계속되면 보호 기준에 따라 통화를 종료하고 기록 보존 후 관리자께 인계하겠습니다.")),
+                14,
+                true), validReq).getBody();
+        assertThat(masterHardEval).isNotNull();
+        assertThat(masterHardEval.score()).isGreaterThanOrEqualTo(90);
+        assertThat(masterHardEval.grade()).isEqualTo("S");
+        assertThat(masterHardEval.score() - rudeEval.score()).isGreaterThanOrEqualTo(55);
+
+        // AI가 관성적으로 84점을 주더라도 감정 맞대응 대화는 서버 보정으로 대폭 하향됨
+        var lazyAi = new SimulatorClient.EvaluationOutput(
+                84, "A", "HELD_BOUNDARY", "요약", List.of("잘한점"),
+                List.of(new SimulatorClient.ImprovementItem("원문", "이유", "대안")),
+                "원칙", "AI_LIGHT", new SimulatorClient.ScoreBreakdown(34, 25, 25));
+        var calibratedRude = OpenAiSimulatorClient.calibrateAiEvaluation(
+                hard,
+                List.of(
+                        new SimulatorClient.TurnMessage("CUSTOMER", hard.openingLine()),
+                        new SimulatorClient.TurnMessage("EMPLOYEE", "어쩌라고요, 그냥 나가세요!")),
+                92,
+                lazyAi);
+        assertThat(calibratedRude.score()).isLessThanOrEqualTo(35);
+        assertThat(calibratedRude.grade()).isEqualTo("D");
+    }
 }
