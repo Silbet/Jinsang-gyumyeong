@@ -14,17 +14,23 @@ import org.springframework.stereotype.Component;
 
 @Component
 class SimulatorCatalog {
-    static final int EXPECTED_TOTAL = 8;
+    static final int EXPECTED_TOTAL = 16;
     static final List<OptionMeta> WORKPLACES = List.of(
             new OptionMeta("CAFE", "카페"),
             new OptionMeta("CONVENIENCE", "편의점"),
             new OptionMeta("RESTAURANT", "음식점"),
-            new OptionMeta("CALL_CENTER", "콜센터"));
+            new OptionMeta("CALL_CENTER", "콜센터"),
+            new OptionMeta("RETAIL", "의류·매장"),
+            new OptionMeta("HOSPITAL", "병원·약국"),
+            new OptionMeta("SALON", "미용·뷰티"),
+            new OptionMeta("HOTEL", "호텔·숙박"));
     static final List<OptionMeta> DIFFICULTIES = List.of(
             new OptionMeta("EASY", "입문"),
             new OptionMeta("NORMAL", "보통"),
             new OptionMeta("HARD", "도전"));
-    private static final Set<String> WORKPLACE_CODES = Set.of("CAFE", "CONVENIENCE", "RESTAURANT", "CALL_CENTER");
+    private static final Set<String> WORKPLACE_CODES = Set.of(
+            "CAFE", "CONVENIENCE", "RESTAURANT", "CALL_CENTER",
+            "RETAIL", "HOSPITAL", "SALON", "HOTEL");
     private static final Set<String> DIFFICULTY_CODES = Set.of("EASY", "NORMAL", "HARD");
 
     private final List<Scenario> scenarios;

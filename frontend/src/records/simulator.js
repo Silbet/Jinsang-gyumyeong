@@ -7,6 +7,10 @@ export const WORKPLACE_FILTERS = [
   { code: 'CONVENIENCE', label: '편의점' },
   { code: 'RESTAURANT', label: '음식점' },
   { code: 'CALL_CENTER', label: '콜센터' },
+  { code: 'RETAIL', label: '의류·매장' },
+  { code: 'HOSPITAL', label: '병원·약국' },
+  { code: 'SALON', label: '미용·뷰티' },
+  { code: 'HOTEL', label: '호텔·숙박' },
 ]
 
 export const DIFFICULTY_FILTERS = [
