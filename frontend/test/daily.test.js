@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   buildTallyRows, canOpenStep2, dailyApi, dailyMessage, fetchDailyCase, formatCaseDate,
-  initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, voteDeltaLabel,
+  initialActiveStep, shortDatePill, speakerLabel, submitDailyVote, verdictClass, verdictTone, voteDeltaLabel,
 } from '../src/records/daily.js'
 
-test('formats daily case dates and speaker labels in Korean', () => {
+test('formats daily case dates, speaker labels, and verdict tones', () => {
   assert.equal(formatCaseDate('2026-12-23', '2026-12-23'), '오늘 · 12월 23일')
   assert.equal(formatCaseDate('2026-12-22', '2026-12-23'), '어제 · 12월 22일')
   assert.equal(formatCaseDate('2026-12-20', '2026-12-23'), '12월 20일')
@@ -14,6 +15,17 @@ test('formats daily case dates and speaker labels in Korean', () => {
   assert.equal(shortDatePill('2026-12-20', '2026-12-23'), '12.20')
   assert.equal(speakerLabel('EMPLOYEE'), '직원')
   assert.equal(speakerLabel('CUSTOMER'), '고객')
+  assert.equal(verdictTone('CUSTOMER'), 'customer')
+  assert.equal(verdictTone('EMPLOYEE'), 'employee')
+  assert.equal(verdictTone('BOTH'), 'both')
+  assert.equal(verdictTone('NEITHER'), 'neither')
+  assert.equal(verdictTone('UNKNOWN'), '')
+  assert.equal(verdictTone('toString'), '')
+  assert.equal(verdictTone(null), '')
+  assert.equal(verdictClass('tone', 'CUSTOMER'), 'tone-customer')
+  assert.equal(verdictClass('seg', 'NEITHER'), 'seg-neither')
+  assert.equal(verdictClass('tone', 'UNKNOWN'), '')
+  assert.equal(verdictClass('seg', undefined), '')
 })
 
 test('derives active step, step-2 unlock guard, and sorted compact tally rows with deltas', () => {
@@ -93,4 +105,14 @@ test('rejects invalid vote payloads client-side before sending requests', async 
     }),
     /Malformed daily case response/
   )
+})
+
+test('DailyCase.vue uses step verdict stamps and removes decorative sparkles and redundant severity chips', () => {
+  const sfc = readFileSync(new URL('../src/records/DailyCase.vue', import.meta.url), 'utf8')
+  assert.match(sfc, /class="verdict-stamp is-step1"/)
+  assert.match(sfc, /class="verdict-stamp is-step2"/)
+  assert.match(sfc, /:disabled="!step2Unlocked"/)
+  assert.doesNotMatch(sfc, /\bSparkles\b/)
+  assert.doesNotMatch(sfc, /\blevels\[/)
+  assert.doesNotMatch(sfc, /match-pill/)
 })
