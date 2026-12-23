@@ -22,8 +22,9 @@ final class ProductionHeaders extends OncePerRequestFilter {
             response.setHeader("Strict-Transport-Security", "max-age=86400");
             response.setHeader("Content-Security-Policy",
                     "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
-                    + "script-src 'self'; style-src 'self'; connect-src 'self' blob:; "
-                    + "img-src 'self' data:; media-src 'self' blob:; font-src 'self'; form-action 'self'");
+                    + "script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                    + "connect-src 'self' blob:; img-src 'self' data:; media-src 'self' blob:; "
+                    + "font-src 'self' https://cdn.jsdelivr.net data:; form-action 'self'");
             response.setHeader("Permissions-Policy", "microphone=(self), camera=(), geolocation=()");
             response.setHeader("Referrer-Policy", "no-referrer");
             response.setHeader("X-Content-Type-Options", "nosniff");
