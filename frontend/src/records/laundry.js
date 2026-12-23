@@ -1,10 +1,17 @@
 import { validId } from './api.js'
 
+export const LAUNDRY_CHANNELS = [
+  { code: 'SPOKEN', label: '현장 말하기', hint: '카운터·전화에서 바로 입 밖으로 말하는 짧은 구어체' },
+  { code: 'WRITTEN', label: '문자·리뷰 답글', hint: '카톡·배달앱 리뷰·게시판에 바로 붙여넣는 담백한 답글' },
+]
+
 export const LAUNDRY_SITUATIONS = [
   { code: 'GENERAL', label: '일반 응대' },
   { code: 'REFUND', label: '환불·교환' },
   { code: 'WAIT', label: '대기·지연' },
+  { code: 'RUDE', label: '반말·고성' },
   { code: 'POLICY', label: '규정 거절' },
+  { code: 'RULE', label: '수칙·촬영' },
   { code: 'CLOSING', label: '마감·운영' },
 ]
 
@@ -12,7 +19,9 @@ export const LAUNDRY_EXAMPLES = [
   { text: '아까부터 몇 번을 설명했는데요.', situation: 'GENERAL' },
   { text: '규정상 환불 절대 안 된다고요.', situation: 'REFUND' },
   { text: '다들 기다리는데 왜 혼자 난리세요?', situation: 'WAIT' },
+  { text: '반말 좀 하지 마세요, 소리도 그만 지르시고요.', situation: 'RUDE' },
   { text: '영업 마감 끝났으니까 내일 오세요.', situation: 'CLOSING' },
+  { text: '얼굴 찍지 마세요, 카메라 좀 끄세요.', situation: 'RULE' },
 ]
 
 const errors = {
@@ -30,7 +39,11 @@ export const laundryMessage = error =>
   errors[error?.code] ?? '말투를 바꾸지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.'
 
 export function engineBadge(engine) {
-  return engine === 'AI' ? 'AI 맞춤 변환' : '기본 가이드 변환 (AI 키 미설정)'
+  return engine === 'AI' ? 'AI 현장 맞춤 변환' : '현장 실전 가이드 변환'
+}
+
+export function channelBadge(channel) {
+  return channel === 'WRITTEN' ? '문자·리뷰 답글 버전' : '현장 말하기 버전'
 }
 
 export function laundryApi(memberId, signal, fetcher = fetch) {
@@ -63,15 +76,16 @@ export function laundryApi(memberId, signal, fetcher = fetch) {
   }
 }
 
-export async function rewriteTone(api, { rawText, situation = 'GENERAL', confirmed }) {
+export async function rewriteTone(api, { rawText, situation = 'GENERAL', channel = 'SPOKEN', confirmed }) {
   const trimmed = String(rawText ?? '').trim()
   if (!confirmed || trimmed.length < 2 || trimmed.length > 300
-      || !LAUNDRY_SITUATIONS.some(s => s.code === situation)) {
+      || !LAUNDRY_SITUATIONS.some(s => s.code === situation)
+      || !LAUNDRY_CHANNELS.some(c => c.code === channel)) {
     throw Object.assign(new Error('Invalid tone input'), { code: 'INVALID_TONE_INPUT' })
   }
   const data = await api('/rewrite', {
     method: 'POST',
-    body: { rawText: trimmed, situation, confirmed: true },
+    body: { rawText: trimmed, situation, channel, confirmed: true },
   })
   if (!data?.firm || !data?.gentle || !data?.deescalate || !data?.tip || !data?.engine) {
     throw Object.assign(new Error('Malformed tone response'), { code: 'INVALID_TONE_RESPONSE' })

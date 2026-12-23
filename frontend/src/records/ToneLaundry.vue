@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, Copy, ShieldAlert, Sparkles, Wand2 } from 'lucide-vue-next'
+import { Check, Copy, MessageSquareText, Mic, ShieldAlert, Sparkles, Wand2 } from 'lucide-vue-next'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  LAUNDRY_EXAMPLES, LAUNDRY_SITUATIONS, engineBadge, laundryApi, laundryMessage, rewriteTone,
+  LAUNDRY_CHANNELS, LAUNDRY_EXAMPLES, LAUNDRY_SITUATIONS, channelBadge,
+  engineBadge, laundryApi, laundryMessage, rewriteTone,
 } from './laundry.js'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
@@ -14,6 +15,7 @@ const api = laundryApi(props.memberId, abort.signal)
 
 const rawText = ref('')
 const situation = ref('GENERAL')
+const channel = ref('SPOKEN')
 const confirmed = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -24,6 +26,7 @@ let requestGen = 0
 
 const hints = computed(() => privacyHints(rawText.value))
 const trimmedLen = computed(() => rawText.value.trim().length)
+const activeChannelMeta = computed(() => LAUNDRY_CHANNELS.find(c => c.code === channel.value) ?? LAUNDRY_CHANNELS[0])
 const canSubmit = computed(() => !busy.value && confirmed.value && trimmedLen.value >= 2 && trimmedLen.value <= 300)
 
 watch(rawText, () => {
@@ -31,11 +34,15 @@ watch(rawText, () => {
   error.value = ''
 })
 
+watch([rawText, situation, channel], () => {
+  result.value = null
+  copiedKey.value = ''
+  error.value = ''
+})
+
 function applyExample(example) {
   rawText.value = example.text
   situation.value = example.situation
-  result.value = null
-  error.value = ''
 }
 
 async function submit() {
@@ -47,6 +54,7 @@ async function submit() {
     const data = await rewriteTone(api, {
       rawText: rawText.value,
       situation: situation.value,
+      channel: channel.value,
       confirmed: confirmed.value,
     })
     if (gen !== requestGen || abort.signal.aborted) return
@@ -91,11 +99,11 @@ onBeforeUnmount(() => {
       <header class="laundry-head">
         <span class="eyebrow-label">
           <Sparkles :size="14" style="color: var(--accent-coral)" aria-hidden="true" />
-          말투 세탁소 · 응대 문구 변환
+          말투 세탁소 · 현장 실전 응대 변환
         </span>
-        <h1 class="page-title">하고 싶은 말,<br />안전한 응대로 바꿔드려요</h1>
+        <h1 class="page-title">하고 싶은 말,<br />입에 붙는 현장 말투로 바꿔드려요</h1>
         <p class="page-desc">
-          속마음을 그대로 적으면 상황에 맞춰 단호한 응대·부드러운 응대·공감 완충 문구로 다듬어 드려요. 입력한 문장은 저장하지 않아요.
+          딱딱한 AI·콜센터 멘트는 빼고, 실제 카운터에서 바로 말할 수 있는 구어체와 톡·리뷰에 붙여넣는 답글로 바꿔드려요. 입력한 문장은 저장하지 않아요.
         </p>
       </header>
 
@@ -122,6 +130,30 @@ onBeforeUnmount(() => {
       <!-- 입력 폼 -->
       <form class="section-block laundry-form" :aria-busy="busy" @submit.prevent="submit">
         <div class="section-kicker">
+          <span>어디에 쓸 말투인가요?</span>
+          <span>{{ activeChannelMeta.hint }}</span>
+        </div>
+        <div class="channel-grid" role="group" aria-label="말투 버전 선택">
+          <button
+            v-for="ch in LAUNDRY_CHANNELS"
+            :key="ch.code"
+            type="button"
+            class="channel-card"
+            :class="{ 'is-active': channel === ch.code }"
+            :aria-pressed="channel === ch.code"
+            :disabled="busy"
+            @click="channel = ch.code"
+          >
+            <Mic v-if="ch.code === 'SPOKEN'" :size="16" aria-hidden="true" />
+            <MessageSquareText v-else :size="16" aria-hidden="true" />
+            <div>
+              <strong>{{ ch.label }}</strong>
+              <span>{{ ch.code === 'SPOKEN' ? '바로 입으로 말할 때' : '카톡·리뷰에 적을 때' }}</span>
+            </div>
+          </button>
+        </div>
+
+        <div class="section-kicker" style="margin-top: 2px">
           <span>상황 선택</span>
         </div>
         <div class="situation-strip" role="group" aria-label="응대 상황 선택">
@@ -176,7 +208,7 @@ onBeforeUnmount(() => {
 
         <button type="submit" class="btn-grad" :disabled="!canSubmit">
           <Wand2 :size="16" aria-hidden="true" />
-          <span>{{ busy ? '말투를 다듬고 있어요…' : '상황에 맞게 말투 바꾸기' }}</span>
+          <span>{{ busy ? '현장 말투로 다듬고 있어요…' : `${activeChannelMeta.label} 버전으로 바꾸기` }}</span>
         </button>
 
         <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
@@ -185,8 +217,11 @@ onBeforeUnmount(() => {
       <!-- 변환 결과 -->
       <section v-if="result" class="section-block result-wrap animate-pop-in" aria-label="변환된 응대 문구">
         <div class="section-kicker">
-          <span>다듬어진 응대 문구</span>
-          <span class="engine-pill">{{ engineBadge(result.engine) }}</span>
+          <span>바로 써먹는 응대 문구</span>
+          <div class="badge-row">
+            <span class="engine-pill is-channel">{{ channelBadge(result.channel) }}</span>
+            <span class="engine-pill">{{ engineBadge(result.engine) }}</span>
+          </div>
         </div>
 
         <p v-if="result.safetyMode && result.safetyNotice" class="rec-alert" role="alert">
@@ -197,25 +232,8 @@ onBeforeUnmount(() => {
         <div class="tone-item">
           <div class="tone-head">
             <div>
-              <strong>단호한 응대</strong>
-              <span class="tone-sub">기준을 지키며 선을 분명히 그을 때</span>
-            </div>
-            <button type="button" class="copy-pill" @click="copyPhrase('firm', result.firm)">
-              <Check v-if="copiedKey === 'firm'" :size="14" aria-hidden="true" />
-              <Copy v-else :size="14" aria-hidden="true" />
-              <span>{{ copiedKey === 'firm' ? '복사했어요' : '복사' }}</span>
-            </button>
-          </div>
-          <blockquote class="evidence-quote">
-            <p>“{{ result.firm }}”</p>
-          </blockquote>
-        </div>
-
-        <div class="tone-item">
-          <div class="tone-head">
-            <div>
-              <strong>부드러운 응대</strong>
-              <span class="tone-sub">분위기를 누그러뜨리고 친절히 안내할 때</span>
+              <strong>부드럽게 풀기</strong>
+              <span class="tone-sub">{{ result.channel === 'WRITTEN' ? '부담 없이 진심이 전해지는 친절한 답글' : '입에 바로 붙고 분위기를 누그러뜨리는 말투' }}</span>
             </div>
             <button type="button" class="copy-pill" @click="copyPhrase('gentle', result.gentle)">
               <Check v-if="copiedKey === 'gentle'" :size="14" aria-hidden="true" />
@@ -231,8 +249,25 @@ onBeforeUnmount(() => {
         <div class="tone-item">
           <div class="tone-head">
             <div>
-              <strong>공감·완충 응대</strong>
-              <span class="tone-sub">상대 감정을 먼저 받아주고 기준을 전할 때</span>
+              <strong>감정 빼고 선 긋기</strong>
+              <span class="tone-sub">{{ result.channel === 'WRITTEN' ? '흔들리지 않고 기준을 분명히 적을 때' : '화 안 내고 짧고 깔끔하게 안 된다고 말할 때' }}</span>
+            </div>
+            <button type="button" class="copy-pill" @click="copyPhrase('firm', result.firm)">
+              <Check v-if="copiedKey === 'firm'" :size="14" aria-hidden="true" />
+              <Copy v-else :size="14" aria-hidden="true" />
+              <span>{{ copiedKey === 'firm' ? '복사했어요' : '복사' }}</span>
+            </button>
+          </div>
+          <blockquote class="evidence-quote">
+            <p>“{{ result.firm }}”</p>
+          </blockquote>
+        </div>
+
+        <div class="tone-item">
+          <div class="tone-head">
+            <div>
+              <strong>길어지지 않게 마무리</strong>
+              <span class="tone-sub">{{ result.channel === 'WRITTEN' ? '추가 공방 없이 다음 절차로 정리할 때' : '실랑이 끊고 대안·담당자 연결로 끝낼 때' }}</span>
             </div>
             <button type="button" class="copy-pill" @click="copyPhrase('deescalate', result.deescalate)">
               <Check v-if="copiedKey === 'deescalate'" :size="14" aria-hidden="true" />
@@ -246,7 +281,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="tip-box">
-          <strong>다듬기 포인트</strong>
+          <strong>현장 적용 포인트</strong>
           <p>{{ result.tip }}</p>
         </div>
 
@@ -295,6 +330,53 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.channel-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 480px) {
+  .channel-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.channel-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-white);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font-family: inherit;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.channel-card strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+.channel-card span {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}
+.channel-card.is-active {
+  border-color: var(--ink-primary);
+  background: var(--ink-primary);
+  color: #FFFFFF;
+}
+.channel-card.is-active strong {
+  color: #FFFFFF;
+}
+.channel-card.is-active span {
+  color: rgba(255, 255, 255, 0.78);
 }
 .situation-strip {
   display: flex;
@@ -352,6 +434,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 16px;
 }
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .engine-pill {
   padding: 2px 9px;
   border-radius: 999px;
@@ -359,6 +446,10 @@ onBeforeUnmount(() => {
   color: var(--ink-secondary);
   font-size: 11px;
   font-weight: 700;
+}
+.engine-pill.is-channel {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
 }
 .tone-item {
   display: flex;

@@ -103,6 +103,11 @@ macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 �
 - 삭제 중인 기록·회원과 미저장 건을 제외하고, 원본이 삭제 중이거나 없으면 보유 여부만 `false`로 반환합니다. 최종 판정은 완료 건의 FINAL 결과만 표시합니다. `LIMIT_REACHED`는 판정 없이 `NEEDS_INFO`로 읽습니다. 원본·대본·텍스트·파일 경로는 조회 대상이 아닙니다.
 - V2는 팀 ERD의 기본 테이블, V3~V5는 인증, V6는 전사·검토 상태, V7은 비공개 녹음 저장 테이블, V8은 작업 만료 복구, V9는 보완 요청 중복 방지, V10은 전체 삭제 후 늦게 도착한 재전송 차단을 담당합니다. V11은 외부 삭제 복구, V12는 판단 규칙 버전, V13은 외부 ID와 해시의 대소문자 구분을 담당합니다. V14는 private_audio_object, V15는 record_job과 record_job_gate를 추가합니다. Hibernate는 매핑만 검증합니다. 수동으로 만든 같은 이름의 테이블이 있으면 시작 전에 확인하고 기존 볼륨은 보존하세요.
 
+### 말투 세탁소 API
+
+로그인 후 `POST /api/v1/tone-laundry/rewrite`에 `rawText`(앞뒤 공백 제거 후 2~300자), `confirmed: true`, `situation`(GENERAL·REFUND·WAIT·POLICY·CLOSING·RUDE·RULE), `channel`(SPOKEN 기본값 또는 WRITTEN)을 보낸다.
+응답은 적용한 채널과 세 문구, 팁, 변환 방식(AI 또는 RULE_GUIDE)을 포함한다. 위험 표현이 감지되면 `safetyMode`가 참이며 `safetyNotice`를 문구보다 먼저 표시한다.
+
 ### DB 통합 테스트
 
 기본 `.\mvnw.cmd clean verify`는 일반 시작 보호와 H2의 V1/health 회귀를 검사합니다. 일반 앱에서 테스트 프로필을 활성화하는 대신 테스트 명령을 사용하세요. 별도 테스트 DB의 포트·계정·암호를 현재 터미널의 `JG_MYSQL_IT_PORT`, `JG_MYSQL_IT_USER`, `JG_MYSQL_IT_PASSWORD`에 지정하면 같은 명령으로 MySQL 검색도 검증합니다. `JG_MYSQL_IT_PORT`가 없을 때만 MySQL 통합 테스트를 건너뜁니다. 값이 비어 있거나 1~65535 범위의 정수가 아니면 접속 전에 실패합니다. 테스트는 기본 `.env`를 읽지 않습니다. 테스트 코드에 JDBC URL·계정과 Flyway의 연결·스키마를 지정해 H2의 `public` 또는 `127.0.0.1`의 `jinsang_it`를 사용합니다. Flyway는 다른 스키마를 자동 생성하지 않습니다. 운영 계정이나 운영 설정을 넘기지 마세요. 새 테스트 전용 터미널을 사용하고, `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_*`나 Java 실행 옵션이 테스트 연결 설정을 덮어쓰지 않는지 확인하세요. 테스트용 스키마와 해당 스키마 전용 계정을 미리 만들고, 테스트 종료 후 환경 변수 값을 지우세요. 운영 DB나 `jinsang_dev`에 테스트 데이터를 넣지 마세요.
