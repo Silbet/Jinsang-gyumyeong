@@ -418,11 +418,230 @@
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.account-section-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
 }
 
 .account-identity {
   font-size: 15px;
   color: var(--ink-secondary);
   margin: 0;
+  line-height: 1.5;
+}
+
+/* 비밀번호 실시간 조건 체크리스트 */
+.pw-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pw-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  border: 1px solid var(--hairline);
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.pw-chip.ok {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+/* 계정 프로필 & 활동 요약 카드 */
+.account-profile-card {
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.account-profile-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.account-join-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.account-email-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
+  word-break: break-all;
+}
+
+.account-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.account-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  text-align: center;
+}
+
+.account-stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.account-stat-value {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 계정 관리 행 레이아웃 */
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.account-row-copy {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.account-row-copy strong,
+.account-row-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.account-row-copy small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.account-checkbox {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink-primary);
+  cursor: pointer;
+}
+
+/* 간편 로그인 연결 리스트 */
+.social-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.social-provider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+}
+
+.social-provider-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.social-provider-info strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.provider-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #FFFFFF;
+  color: var(--ink-muted);
+  border: 1px solid var(--hairline);
+}
+
+.provider-pill.linked {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.provider-lock-note {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.btn-compact {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.account-info-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
 }

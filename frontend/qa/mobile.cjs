@@ -134,7 +134,7 @@ async function main() {
       await p.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.05)
       await player.evaluate(audio => audio.pause())
     }
-    const credentials = { email: randomUUID() + '@example.invalid', password: 'Test7-' + randomUUID() }
+    const credentials = { email: randomUUID() + '@example.invalid', password: 'Test7-' + randomUUID().slice(0, 12) }
     const login = async () => {
       await p.locator('#email').fill(credentials.email)
       await p.locator('#password').fill(credentials.password)

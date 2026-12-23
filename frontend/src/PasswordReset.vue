@@ -1,11 +1,15 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import PasswordField from './PasswordField.vue'
-import { authRequest, authMessage, validPassword } from './auth.js'
+import { authRequest, authMessage, passwordChecks, validPassword } from './auth.js'
 
-const props = defineProps({ token: { type: String, default: '' } })
+const props = defineProps({
+  token: { type: String, default: '' },
+  initialEmail: { type: String, default: '' },
+  cancelLabel: { type: String, default: '로그인으로 돌아가기' },
+})
 const emit = defineEmits(['cancel', 'completed'])
-const email = ref('')
+const email = ref(props.initialEmail || '')
 const replacement = ref('')
 const confirmation = ref('')
 const busy = ref(false)
@@ -14,6 +18,7 @@ const sent = ref(false)
 const heading = ref(null)
 const alert = ref(null)
 const revision = ref(0)
+const checks = computed(() => passwordChecks(replacement.value))
 
 defineExpose({ focus: () => heading.value?.focus() })
 
@@ -22,7 +27,7 @@ async function submit() {
   error.value = ''
   revision.value++
   if (props.token && (!validPassword(replacement.value) || replacement.value !== confirmation.value)) {
-    error.value = '새 비밀번호는 영문과 숫자를 포함해 8~128자로 입력하고, 확인란에도 동일하게 입력해 주세요.'
+    error.value = '새 비밀번호는 공백 없이 영문과 숫자를 포함해 8~32자로 입력하고, 확인란에도 동일하게 입력해 주세요.'
     await nextTick()
     alert.value?.focus()
     return
@@ -81,7 +86,12 @@ async function submit() {
             :disabled="busy"
             @edit="error = ''"
           />
-          <small id="reset-rule" class="field-help">8~128자, 영문과 숫자 각 1개 이상</small>
+          <div id="reset-rule" class="pw-checklist" aria-live="polite">
+            <span class="pw-chip" :class="{ ok: checks.length }">8~32자</span>
+            <span class="pw-chip" :class="{ ok: checks.letter }">영문</span>
+            <span class="pw-chip" :class="{ ok: checks.number }">숫자</span>
+            <span class="pw-chip" :class="{ ok: checks.noSpace }">공백 없음</span>
+          </div>
         </div>
 
         <div class="field-group">
@@ -124,7 +134,7 @@ async function submit() {
     </form>
 
     <button type="button" class="inline-link" style="align-self: flex-start" :disabled="busy" @click="emit('cancel')">
-      로그인으로 돌아가기
+      {{ cancelLabel }}
     </button>
   </section>
 </template>

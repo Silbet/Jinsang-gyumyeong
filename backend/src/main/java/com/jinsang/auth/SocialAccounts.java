@@ -1,5 +1,6 @@
 package com.jinsang.auth;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -19,7 +20,7 @@ class SocialAccounts {
     }
 
     Optional<AppUser> confirmLocalPassword(AuthController.LoginSession owner, String password) {
-        if (owner == null || password == null || password.isEmpty() || password.length() > AuthService.PASSWORD_MAX) {
+        if (owner == null || password == null || password.isEmpty() || password.length() > AuthService.LOGIN_PASSWORD_MAX) {
             return Optional.empty();
         }
         return users.findById(owner.memberId()).filter(AppUser::active)
@@ -57,6 +58,45 @@ class SocialAccounts {
         if (identities.findByProviderAndSubject(provider, subject).isPresent()) return false;
         identities.saveAndFlush(new SocialIdentity(provider, subject, owner.memberId()));
         return true;
+    }
+
+    enum UnlinkResult {
+        UNLINKED, AUTH_REQUIRED, NOT_LINKED, LAST_LOGIN_METHOD
+    }
+
+    List<String> linkedProviders(long memberId) {
+        return identities.findByMemberId(memberId).stream()
+                .map(SocialIdentity::provider)
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    @Transactional
+    public UnlinkResult unlink(String provider, AuthController.LoginSession owner) {
+        if (owner == null) {
+            return UnlinkResult.AUTH_REQUIRED;
+        }
+        if (provider == null || !PROVIDERS.contains(provider)) {
+            return UnlinkResult.NOT_LINKED;
+        }
+        var member = users.lockById(owner.memberId()).filter(AppUser::active)
+                .filter(user -> owner.passwordVersion().equals(PasswordHasher.version(user.passwordHash())));
+        if (member.isEmpty()) {
+            return UnlinkResult.AUTH_REQUIRED;
+        }
+        List<SocialIdentity> linked = identities.findByMemberId(owner.memberId());
+        Optional<SocialIdentity> target = linked.stream()
+                .filter(item -> provider.equals(item.provider()))
+                .findFirst();
+        if (target.isEmpty()) {
+            return UnlinkResult.NOT_LINKED;
+        }
+        if (member.get().email() == null && linked.size() <= 1) {
+            return UnlinkResult.LAST_LOGIN_METHOD;
+        }
+        identities.delete(target.get());
+        return UnlinkResult.UNLINKED;
     }
 
     static boolean validIdentity(String provider, String subject) {

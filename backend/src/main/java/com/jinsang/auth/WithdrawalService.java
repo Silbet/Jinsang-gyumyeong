@@ -35,7 +35,7 @@ class WithdrawalService {
             if (System.currentTimeMillis() - signedInAt > Duration.ofMinutes(5).toMillis()) {
                 throw new RecordFailure(403, "RECENT_LOGIN_REQUIRED");
             }
-        } else if (password == null || password.length() > AuthService.PASSWORD_MAX
+        } else if (password == null || password.length() > AuthService.LOGIN_PASSWORD_MAX
                 || !hasher.matches(password, member.passwordHash())) {
             throw new RecordFailure(400, "WRONG_CURRENT_PASSWORD");
         }
