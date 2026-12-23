@@ -1155,3 +1155,26 @@
     margin: 0 48px 40px;
   }
 }
+
+@media print {
+  .pc-sidebar,
+  .mobile-top-bar,
+  .mobile-bottom-nav,
+  .aura-backdrop,
+  .qa,
+  .audio-native,
+  .action-row,
+  .confirm-sheet,
+  .chat-panel {
+    display: none !important;
+  }
+  .app-shell,
+  .app-canvas,
+  .page-wrap,
+  .detail-two-col {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+}
