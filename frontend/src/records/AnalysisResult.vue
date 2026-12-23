@@ -135,26 +135,30 @@ async function copyAdvice(text) {
 
     <template v-if="showBody">
       <!-- 핵심 판단 근거 (문제 항목) -->
-      <div v-if="problemFindings.length" class="section-block">
-        <div class="section-kicker">
-          <span>판단 근거</span>
-          <span>{{ problemFindings.length }}건</span>
+      <div v-if="problemFindings.length" class="section-block first-body-section">
+        <div class="section-heading-row">
+          <h2 class="section-heading">판단 근거</h2>
+          <span class="section-meta">{{ problemFindings.length }}건</span>
         </div>
 
         <div v-for="entry in problemFindings" :key="entry.index" class="finding-item finding">
-          <div class="finding-role-line">
-            <strong>{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</strong>
-            <span>· {{ entry.finding.type || (entry.finding.level === 'MILD' ? '경미한 표현' : '판단 항목') }}</span>
-            <span v-if="levels[entry.finding.level]" class="grade-text" :class="entry.finding.level">
-              {{ levels[entry.finding.level] }}
-            </span>
+          <div class="finding-header">
+            <div class="finding-tags">
+              <span class="speaker-tag">{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</span>
+              <span v-if="levels[entry.finding.level]" class="level-badge" :class="entry.finding.level">
+                {{ levels[entry.finding.level] }}
+              </span>
+            </div>
+            <h3 class="finding-type-title">
+              {{ entry.finding.type || (entry.finding.level === 'MILD' ? '경미한 표현' : '판단 항목') }}
+            </h3>
           </div>
 
           <div v-if="!safety && badges.has(entry.index)" class="nickname-inline">
             <svg
               :viewBox="badges.get(entry.index).box"
-              width="48"
-              height="48"
+              width="52"
+              height="52"
               aria-hidden="true"
               preserveAspectRatio="xMidYMid meet"
               overflow="hidden"
@@ -252,15 +256,15 @@ async function copyAdvice(text) {
       </div>
 
       <!-- 정상 응대 요약 (접힘 기본) -->
-      <div v-if="normalFindings.length" class="section-block">
-        <div class="section-kicker">
-          <span>정상 범위 확인</span>
+      <div v-if="normalFindings.length" class="section-block" :class="{ 'first-body-section': !problemFindings.length }">
+        <div class="section-heading-row">
+          <h2 class="section-heading">정상 범위 확인</h2>
         </div>
 
         <div v-for="entry in normalFindings" :key="entry.index" class="normal-item">
-          <div class="normal-head">
-            <strong>{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</strong>
-            <span class="normal-grade">· 없음</span>
+          <div class="finding-tags" style="margin-bottom: 6px">
+            <span class="speaker-tag">{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</span>
+            <span class="level-badge NONE">없음</span>
           </div>
           <p class="normal-reason">{{ entry.finding.reason }}</p>
 
@@ -303,8 +307,8 @@ async function copyAdvice(text) {
 
       <!-- 대응 조언 & 예시 문구 (복사 버튼 1개로 통합) -->
       <div v-if="detail.result.response" class="section-block">
-        <div class="section-kicker">
-          <span>{{ safety ? '안전을 위한 대응 안내' : '다음에는 이렇게 말해 보세요' }}</span>
+        <div class="section-heading-row">
+          <h2 class="section-heading">{{ safety ? '안전을 위한 대응 안내' : '다음에는 이렇게 말해 보세요' }}</h2>
         </div>
         <p v-if="detail.result.response.advice" class="empathy-copy" style="margin-bottom: 14px">
           {{ detail.result.response.advice }}
@@ -336,7 +340,7 @@ async function copyAdvice(text) {
     </div>
 
     <div v-if="detail.missing?.questions?.length" class="section-block">
-      <div class="section-kicker"><span>이런 내용을 보태주시면 좋아요</span></div>
+      <div class="section-heading-row"><h2 class="section-heading">이런 내용을 보태주시면 좋아요</h2></div>
       <div v-for="q in detail.missing.questions" :key="q" class="evidence-quote">
         <p>{{ q }}</p>
       </div>
@@ -385,9 +389,8 @@ async function copyAdvice(text) {
   align-items: center;
   gap: 8px 18px;
   margin: 16px 0 14px;
-  padding: 10px 0;
+  padding-top: 12px;
   border-top: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline);
   font-size: 14px;
 }
 .verdict-meta-item {
@@ -397,7 +400,7 @@ async function copyAdvice(text) {
   color: var(--ink-primary);
 }
 .verdict-meta-item strong { font-weight: 700; }
-.verdict-meta-item .level-text { font-weight: 700; color: var(--ink-secondary); }
+.verdict-meta-item .level-text { font-weight: 800; color: var(--ink-secondary); }
 .verdict-meta-item.CAUTION .level-text { color: var(--status-warn-ink); }
 .verdict-meta-item.SEVERE .level-text { color: var(--status-danger-ink); }
 .verdict-meta-item.MILD .level-text { color: #B45309; }
@@ -417,20 +420,55 @@ async function copyAdvice(text) {
 .finding-item { padding: 18px 0; }
 .finding-item:first-of-type { padding-top: 4px; }
 .finding-item + .finding-item { border-top: 1px solid var(--hairline); }
-.finding-role-line {
+
+.finding-header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  flex-direction: column;
   gap: 6px;
-  font-size: 14px;
-  color: var(--ink-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
-.finding-role-line strong { color: var(--ink-primary); font-weight: 800; }
-.grade-text { font-size: 12px; font-weight: 800; margin-left: 2px; }
-.grade-text.CAUTION { color: var(--status-warn-ink); }
-.grade-text.SEVERE { color: var(--status-danger-ink); }
-.grade-text.MILD { color: #B45309; }
+.finding-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.speaker-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  letter-spacing: -0.01em;
+}
+.level-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+  background: var(--status-safe-bg);
+  color: var(--ink-secondary);
+}
+.level-badge.CAUTION {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+}
+.level-badge.SEVERE {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+}
+.level-badge.MILD {
+  background: rgba(255, 159, 28, 0.14);
+  color: #B45309;
+}
+.finding-type-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
 
 .nickname-inline {
   display: flex;
@@ -438,11 +476,11 @@ async function copyAdvice(text) {
   gap: 12px;
   margin: 10px 0 12px;
 }
-.nickname-art { flex-shrink: 0; width: 48px; height: 48px; border-radius: 10px; }
+.nickname-art { flex-shrink: 0; width: 52px; height: 52px; border-radius: 10px; }
 .nickname-name { display: block; font-size: 16px; font-weight: 800; color: var(--ink-primary); }
 .nickname-example { display: block; font-size: 13px; color: var(--ink-secondary); line-height: 1.4; }
 
-.finding-reason { margin: 0 0 12px; font-size: 15px; line-height: 1.6; color: var(--ink-primary); font-weight: 500; }
+.finding-reason { margin: 0 0 12px; font-size: 15px; line-height: 1.62; color: var(--ink-secondary); font-weight: 500; }
 .finding-sub { margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-muted); }
 .finding-alt { margin: 8px 0 0; font-size: 14px; font-weight: 600; color: var(--ink-primary); }
 
@@ -453,7 +491,7 @@ async function copyAdvice(text) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 16px;
+  gap: 6px 18px;
   margin-top: 8px;
 }
 .inline-action-btn {
@@ -518,9 +556,6 @@ async function copyAdvice(text) {
 
 .normal-item { padding: 10px 0; }
 .normal-item + .normal-item { border-top: 1px solid var(--hairline); }
-.normal-head { display: flex; align-items: baseline; gap: 5px; font-size: 14px; margin-bottom: 4px; }
-.normal-head strong { color: var(--ink-primary); font-weight: 800; }
-.normal-grade { font-size: 13px; color: var(--ink-muted); font-weight: 600; }
 .normal-reason { margin: 0 0 4px; font-size: 14px; line-height: 1.58; color: var(--ink-secondary); }
 
 .copy-action {

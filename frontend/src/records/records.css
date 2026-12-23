@@ -1124,21 +1124,55 @@
   font-weight: 600;
 }
 
-/* 결과 상세 언더라인 탭 (모바일 3탭 / PC 우측 2탭) */
+/* 섹션 제목 (본문·화자와 뚜렷한 크기·굵기 대비) */
+.section-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
+
+.section-meta {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.first-body-section {
+  border-top: none;
+  padding-top: 18px;
+}
+
+.first-side-section {
+  border-top: none;
+  padding-top: 18px;
+}
+
+.chat-side-section {
+  border-top: none;
+  padding-top: 18px;
+}
+
+/* 결과 상세 언더라인 탭 (모바일 전용, PC에서는 탭 없이 2단 표시) */
 .detail-tabs {
   display: flex;
   align-items: center;
   gap: 20px;
   border-bottom: 1px solid var(--hairline);
-  margin-bottom: 4px;
 }
 
 .detail-tabs-mobile {
   display: flex;
-}
-
-.detail-tabs-pc {
-  display: none;
 }
 
 .detail-tab-btn {
@@ -1182,17 +1216,30 @@
     display: none;
   }
 
-  .detail-tabs-pc {
-    display: flex;
-  }
-
   .is-mobile-hidden {
     display: block;
   }
 
-  .is-pc-hidden {
-    display: none;
+  .first-body-section {
+    border-top: 1px solid var(--hairline);
+    padding-top: 24px;
   }
+
+  .first-side-section {
+    border-top: none;
+    padding-top: 6px;
+  }
+
+  .chat-side-section {
+    border-top: 1px solid var(--hairline);
+    padding-top: 24px;
+  }
+}
+
+.turn-speaker {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-primary);
 }
 
 /* 부분 인용 인라인 하이라이트 (네모 박스 없이 텍스트 강조) */
