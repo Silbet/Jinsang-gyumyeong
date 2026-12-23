@@ -470,13 +470,14 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 36px;
-  opacity: 0.24;
-  transition: opacity 0.4s ease;
+  height: 48px;
+  padding: 0 12px;
+  opacity: 0.28;
+  transition: opacity 0.35s ease;
 }
 
 .capture-full.is-recording .live-bars {
-  opacity: 0.9;
+  opacity: 0.96;
 }
 
 .live-bar {
@@ -484,16 +485,32 @@
   height: 8px;
   border-radius: 999px;
   background: var(--ink-primary);
+  transform-origin: center;
+  transition: height 0.08s ease-out, background-color 0.15s ease;
 }
 
-.capture-full.is-recording .live-bar {
+.live-bars.is-live-audio .live-bar {
+  height: calc(8px + var(--bar-level, 0) * 38px);
+  opacity: calc(0.42 + var(--bar-level, 0) * 0.58);
+  background: var(--ink-primary);
+  background: color-mix(in srgb, var(--ink-primary) 72%, #EA580C calc(var(--bar-level, 0) * 85%));
+}
+
+.live-bars.is-fallback .live-bar {
   animation: soundBar 0.9s ease-in-out infinite alternate;
 }
 
-.live-bar:nth-child(2n) { animation-delay: 0.15s; }
-.live-bar:nth-child(3n) { animation-delay: 0.32s; }
-.live-bar:nth-child(4n) { animation-delay: 0.48s; }
-.live-bar:nth-child(5n) { animation-delay: 0.22s; }
+.live-bars.is-fallback .live-bar:nth-child(2n) { animation-delay: 0.15s; }
+.live-bars.is-fallback .live-bar:nth-child(3n) { animation-delay: 0.32s; }
+.live-bars.is-fallback .live-bar:nth-child(4n) { animation-delay: 0.48s; }
+.live-bars.is-fallback .live-bar:nth-child(5n) { animation-delay: 0.22s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .live-bars.is-fallback .live-bar {
+    animation: none;
+    height: 16px;
+  }
+}
 
 .record-bottom {
   width: 100%;
