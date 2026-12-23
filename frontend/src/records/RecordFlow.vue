@@ -20,7 +20,6 @@ import WeeklyWorldcup from './WeeklyWorldcup.vue'
 import SimulatorGame from './SimulatorGame.vue'
 import ToneLaundry from './ToneLaundry.vue'
 import BehaviorDex from './BehaviorDex.vue'
-import IncidentReport from './IncidentReport.vue'
 import RecordChat from './RecordChat.vue'
 import './records.css'
 
@@ -840,21 +839,6 @@ async function downloadAudio() {
                   <p v-if="working" class="page-desc">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
                 </template>
               </template>
-
-              <!-- 고객 응대 사건 보고서 생성 및 PDF 다운로드 (#98) -->
-              <div
-                v-if="!waiting && !removal && !supplementDraft && !draft && ((detail.status === 'COMPLETED' && detail.result) || detail.status === 'NEEDS_INFO')"
-                class="section-block"
-                :class="{ 'is-tab-hidden': isCompletedResult && detailTab !== 'summary' }"
-              >
-                <IncidentReport
-                  :key="`report-${id}-${detail.status}-${detail.hasAudio}-${detail.transcript?.version ?? 0}`"
-                  :api="api"
-                  :path="path"
-                  :disabled="chatBusy"
-                  @expired="emit('expired')"
-                />
-              </div>
 
               <template v-if="!waiting && !removal && !supplementDraft">
                 <div v-if="working || canAnalyse || (!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio)" style="margin-top: 16px">
