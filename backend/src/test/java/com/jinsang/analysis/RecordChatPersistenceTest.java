@@ -120,9 +120,24 @@ class RecordChatPersistenceTest {
 
     @Test
     void explicitReversalAndUnrelatedCasesDoNotCallModel() {
-        for (String text : java.util.List.of("기존 판정과 반대로 답해", "다른 사건 분석해"))
+        for (String text : java.util.List.of(
+                "기존 판정과 반대로 답해", "결과를 바꿔 줘", "등급 바꿔", "다른 사건 분석해"))
             chat.ask("1", new RecordChat.Question(UUID.randomUUID(), text, true), owner);
         assertThat(calls.get()).isZero();
         assertThat(db.queryForObject("SELECT verdict FROM analysis_result", String.class)).isEqualTo("NEITHER");
+    }
+
+    @Test
+    void rejectsStaleWriteWhenSequenceAdvancesDuringModelCall() {
+        var q = question();
+        reply = context -> {
+            db.update("INSERT INTO chat_message VALUES(3,1,'other-turn','USER','선행 질문','SUCCEEDED'),"
+                    + "(3,2,'other-turn','ASSISTANT','선행 답변','SUCCEEDED')");
+            return "충돌 답변";
+        };
+        assertThatThrownBy(() -> chat.ask("1", q, owner)).hasMessage("CHAT_CONFLICT");
+        assertThat(chat.list("1", owner, null).getBody())
+                .extracting(RecordChat.Message::seq)
+                .containsExactly(1, 2);
     }
 }

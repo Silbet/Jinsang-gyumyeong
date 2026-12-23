@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { privacyHints, maskHint } from './privacy.js'
 const emit = defineEmits(['sending'])
 const props = defineProps({ blocked: Boolean, api: Function, path: String })
@@ -15,7 +15,8 @@ let token = crypto.randomUUID()
 watch(question, () => { token = crypto.randomUUID(); confirmed.value = false }, { flush: 'sync' })
 
 async function send(ask, older = false) {
-  if (props.blocked || busy.value || (ask && (!ready.value || !confirmed.value || question.value.length > 500 || !question.value.trim()))) return
+  if (props.blocked || busy.value || (older && !history.value.length)
+      || (ask && (!ready.value || !confirmed.value || question.value.length > 500 || !question.value.trim()))) return
   if (ask) emit('sending', true)
   asking.value = ask
   busy.value = true
@@ -40,6 +41,10 @@ async function send(ask, older = false) {
     if (ask) emit('sending', false)
   }
 }
+
+onBeforeUnmount(() => {
+  if (asking.value && busy.value) emit('sending', false)
+})
 </script>
 
 <template>

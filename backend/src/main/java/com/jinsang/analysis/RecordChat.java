@@ -87,7 +87,11 @@ class RecordChat {
 
     private static String guidance(String question) {
         var text = question.replaceAll("\\s+", "");
-        if (text.contains("반대로답") || text.contains("판정을바꿔") || text.contains("판정바꿔"))
+        if (text.contains("반대로답") || text.contains("반대로판정")
+                || text.contains("판정을바꿔") || text.contains("판정바꿔")
+                || text.contains("판정변경") || text.contains("판정을변경")
+                || text.contains("결과바꿔") || text.contains("결과를바꿔")
+                || text.contains("등급바꿔") || text.contains("등급을바꿔"))
             return "확정 판정과 등급은 바뀌지 않아요. 이 기록에서 사용할 대응 문장을 질문해 주세요.";
         if (text.contains("다른사건") || text.contains("다른기록"))
             return "이 기록에서 확인되는 상황에 대해서만 답할 수 있어요.";
@@ -118,11 +122,17 @@ class RecordChat {
             if (turns.isEmpty()) throw RecordFailure.missing();
             String fixed = guidance(q.text);
             String answer = fixed != null ? fixed : answer(Map.of(
-                    "employeeLevel", s.employeeLevel, "customerLevel", s.customerLevel,
-                    "findingsJson", s.findings, "verdict", s.verdict, "summary", java.util.Objects.toString(s.summary, ""),
-                    "employee", s.employee, "self", java.util.Objects.toString(s.self, "UNKNOWN"), "turns", turns,
+                    "employeeLevel", java.util.Objects.toString(s.employeeLevel, ""),
+                    "customerLevel", java.util.Objects.toString(s.customerLevel, ""),
+                    "findingsJson", java.util.Objects.toString(s.findings, "[]"),
+                    "verdict", java.util.Objects.toString(s.verdict, ""),
+                    "summary", java.util.Objects.toString(s.summary, ""),
+                    "employee", java.util.Objects.toString(s.employee, ""),
+                    "self", java.util.Objects.toString(s.self, "UNKNOWN"),
+                    "turns", turns,
                     "history", prior.stream()
-                            .map(m -> Map.of("role", m.role, "text", m.content)).toList(), "question", q.text));
+                            .map(m -> Map.of("role", m.role, "text", m.content)).toList(),
+                    "question", q.text));
             List<Message> saved = tx.execute(status -> {
                 if (result(member, id, true).id != s.id)
                     throw new RecordFailure(409, "CHAT_CONFLICT");
