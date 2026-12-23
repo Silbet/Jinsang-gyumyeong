@@ -75,7 +75,7 @@ class RequestLimitsTest {
         assertThat(laundryRes.getStatus()).isEqualTo(200);
 
         var aiBlocked = new MockHttpServletResponse();
-        filter.doFilter(post("/api/v1/records/1/jobs"), aiBlocked, new MockFilterChain());
+        filter.doFilter(post("/api/v1/simulator/turn"), aiBlocked, new MockFilterChain());
         assertThat(aiBlocked.getStatus()).isEqualTo(429);
         assertThat(aiBlocked.getContentAsString()).isEqualTo("{\"code\":\"DAILY_LIMIT_REACHED\"}");
 

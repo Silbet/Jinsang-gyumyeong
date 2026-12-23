@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Mic, Scale, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
+import { Mic, Scale, Gamepad2, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
@@ -16,6 +16,7 @@ import AnalysisResult from './AnalysisResult.vue'
 import ResultReveal from './ResultReveal.vue'
 import WaitingQuiz from './WaitingQuiz.vue'
 import DailyCase from './DailyCase.vue'
+import SimulatorGame from './SimulatorGame.vue'
 import ToneLaundry from './ToneLaundry.vue'
 import BehaviorDex from './BehaviorDex.vue'
 import IncidentReport from './IncidentReport.vue'
@@ -118,6 +119,7 @@ const supplementDraft = computed(() => {
 const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
   { key: 'daily', label: '오늘 사건', icon: Scale },
+  { key: 'simulator', label: '대응 연습', icon: Gamepad2 },
   { key: 'laundry', label: '말투 세탁소', icon: Sparkles },
   { key: 'dex', label: '진상 도감', icon: BookOpen },
   { key: 'history', label: '내 기록', icon: FolderClock },
@@ -125,6 +127,7 @@ const tabs = [
 ]
 const loungeTabs = [
   { key: 'daily', label: '오늘 사건' },
+  { key: 'simulator', label: '대응 연습' },
   { key: 'laundry', label: '말투 세탁소' },
   { key: 'dex', label: '진상 도감' },
 ]
@@ -611,6 +614,13 @@ async function downloadAudio() {
       <!-- 2. 오늘의 진상 사건 (#99) -->
       <DailyCase
         v-if="screen === 'daily'"
+        :member-id="props.memberId"
+        @expired="emit('expired')"
+      />
+
+      <!-- 2-1. 진상 대응 시뮬레이터 (#122) -->
+      <SimulatorGame
+        v-else-if="screen === 'simulator'"
         :member-id="props.memberId"
         @expired="emit('expired')"
       />
