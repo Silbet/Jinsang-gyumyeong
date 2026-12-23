@@ -3,7 +3,7 @@ import { validId } from './api.js'
 export function route(hash) {
   const match = /^#history\/([1-9]\d*)$/.exec(hash)
   if (match && validId(Number(match[1]))) return { tab: 'detail', id: Number(match[1]) }
-  return { tab: ['#account', '#history', '#daily', '#laundry', '#dex'].includes(hash) ? hash.slice(1) : 'record' }
+  return { tab: ['#account', '#history', '#daily', '#simulator', '#laundry', '#dex'].includes(hash) ? hash.slice(1) : 'record' }
 }
 
 export function activeJobs(rows) {

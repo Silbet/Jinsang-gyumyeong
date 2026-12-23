@@ -6,7 +6,7 @@ test('only positive safe record IDs restore a detail', () => {
   assert.deepEqual(route('#history/31'), { tab: 'detail', id: 31 })
   for (const hash of ['#history/0', '#history/01', '#history/9007199254740992', '#history/1?x', '#reset=x'])
     assert.equal(route(hash).tab, 'record')
-  for (const tab of ['history', 'account', 'daily', 'laundry', 'dex', 'record']) assert.equal(route('#' + tab).tab, tab)
+  for (const tab of ['history', 'account', 'daily', 'simulator', 'laundry', 'dex', 'record']) assert.equal(route('#' + tab).tab, tab)
 })
 
 test('waiting and running jobs preserve jobId and label, completed jobs disappear', () => {

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -26,20 +27,37 @@ class RecordChat {
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final ObjectMapper json;
-    private final String endpoint, key, model;
+    private final String endpoint, key, model, fallbackModel;
     private final java.net.http.HttpClient http = BoundedHttpRequestFactory.newSharedHttpClient();
     private final java.util.Set<Long> active = ConcurrentHashMap.newKeySet();
 
     RecordChat(SessionAuth auth, JdbcTemplate db, TransactionTemplate tx, ObjectMapper json,
+               String endpoint, String key, String analysisModel) {
+        this(auth, db, tx, json, endpoint, key, analysisModel, "");
+    }
+
+    @Autowired
+    RecordChat(SessionAuth auth, JdbcTemplate db, TransactionTemplate tx, ObjectMapper json,
                @Value("${JG_ANALYSIS_ENDPOINT:}") String endpoint, @Value("${JG_ANALYSIS_API_KEY:}") String key,
-               @Value("${JG_ANALYSIS_MODEL:}") String model) {
+               @Value("${JG_ANALYSIS_MODEL:}") String analysisModel,
+               @Value("${JG_LIGHT_MODEL:${JG_CHAT_MODEL:}}") String lightModel) {
         this.auth = auth;
         this.db = db;
         this.tx = tx;
         this.json = json;
-        this.endpoint = endpoint;
-        this.key = key;
-        this.model = model;
+        this.endpoint = endpoint == null ? "" : endpoint.trim();
+        this.key = key == null ? "" : key.trim();
+        this.model = AiModelSelector.resolveLightModel(lightModel, analysisModel);
+        this.fallbackModel = AiModelSelector.isAutoDowngraded(lightModel, analysisModel, this.model)
+                ? analysisModel.trim() : "";
+    }
+
+    String activeModel() {
+        return model;
+    }
+
+    String fallbackModel() {
+        return fallbackModel;
     }
 
     record Question(UUID turnKey, String text, boolean confirmed) {}
@@ -167,14 +185,10 @@ class RecordChat {
                     직접 추가한 발언을 녹음 근거로 인용하지 말고 개인정보를 반복하지 마세요.
                     """;
             String data = json.writeValueAsString(context);
-            Object payload = responses
-                    ? Map.of("model", model, "store", false, "instructions", instruction, "input", data)
-                    : Map.of("model", model, "store", false, "messages", List.of(
-                            Map.of("role", "system", "content", instruction), Map.of("role", "user", "content", data)));
-            var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(40))
-                    .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
-            var response = BoundedHttpRequestFactory.receive(http, request, 131072);
+            var response = callModel(uri, responses, model, instruction, data);
+            if ((response.statusCode() == 400 || response.statusCode() == 404) && !fallbackModel.isBlank()) {
+                response = callModel(uri, responses, fallbackModel, instruction, data);
+            }
             if (response.statusCode() != 200) throw new IllegalStateException();
             return parse(json.readTree(response.body()), responses);
         } catch (InterruptedException ex) {
@@ -183,6 +197,18 @@ class RecordChat {
         } catch (Exception ex) {
             throw new RecordFailure(502, "CHAT_UNAVAILABLE");
         }
+    }
+
+    private BoundedHttpRequestFactory.RawResponse callModel(URI uri, boolean responses, String targetModel,
+                                                            String instruction, String data) throws Exception {
+        Object payload = responses
+                ? Map.of("model", targetModel, "store", false, "instructions", instruction, "input", data)
+                : Map.of("model", targetModel, "store", false, "messages", List.of(
+                        Map.of("role", "system", "content", instruction), Map.of("role", "user", "content", data)));
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(40))
+                .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
+        return BoundedHttpRequestFactory.receive(http, request, 131072);
     }
 
     static String parse(JsonNode root, boolean responses) {
