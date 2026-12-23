@@ -34,12 +34,26 @@ public record Judgment(String status, List<Finding> findings, String summary, St
 
     public enum Level { NONE, MILD, CAUTION, SEVERE }
 
+    public record PrimaryEvidence(long turnId, String quote) {
+        public PrimaryEvidence {
+            quote = (quote == null || quote.isBlank()) ? null : quote.trim();
+        }
+    }
+
     public record Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
                           String impact, String alternative, String ruleId,
-                          @JsonDeserialize(using = OptionalCode.class) String nicknameCode) {
+                          @JsonDeserialize(using = OptionalCode.class) String nicknameCode,
+                          List<PrimaryEvidence> primaryEvidence,
+                          List<Long> contextEvidenceIds) {
         public Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
                        String impact, String alternative) {
-            this(role, level, type, evidenceIds, reason, impact, alternative, null, null);
+            this(role, level, type, evidenceIds, reason, impact, alternative, null, null, List.of(), List.of());
+        }
+
+        public Finding(String role, Level level, String type, List<Long> evidenceIds, String reason,
+                       String impact, String alternative, String ruleId, String nicknameCode) {
+            this(role, level, type, evidenceIds, reason, impact, alternative, ruleId, nicknameCode,
+                    List.of(), List.of());
         }
 
         public Finding {
@@ -47,6 +61,8 @@ public record Judgment(String status, List<Finding> findings, String summary, St
                     || !matchesNickname(type, nicknameCode)) {
                 nicknameCode = null;
             }
+            primaryEvidence = primaryEvidence == null ? List.of() : List.copyOf(primaryEvidence);
+            contextEvidenceIds = contextEvidenceIds == null ? List.of() : List.copyOf(contextEvidenceIds);
         }
     }
 
@@ -79,7 +95,7 @@ public record Judgment(String status, List<Finding> findings, String summary, St
         for (var f : findings) {
             if (f.nicknameCode != null && (safety || !seen.add(f.role))) {
                 result.add(new Finding(f.role, f.level, f.type, f.evidenceIds, f.reason,
-                        f.impact, f.alternative, f.ruleId, null));
+                        f.impact, f.alternative, f.ruleId, null, f.primaryEvidence, f.contextEvidenceIds));
             } else {
                 result.add(f);
             }
@@ -130,6 +146,7 @@ public record Judgment(String status, List<Finding> findings, String summary, St
                     throw invalid();
                 }
             }
+            validatePrimaryAndContext(finding, input, toolMode);
         }
         if (!roles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) {
             throw invalid();
@@ -141,6 +158,38 @@ public record Judgment(String status, List<Finding> findings, String summary, St
                         && side.stream().anyMatch(f -> f.level != Level.NONE)) {
                     throw invalid();
                 }
+            }
+        }
+    }
+
+    private static void validatePrimaryAndContext(Finding finding, JudgmentClient.Conversation input,
+                                                  boolean toolMode) {
+        var evidenceSet = new HashSet<>(finding.evidenceIds);
+        if (finding.primaryEvidence.size() > 2) {
+            throw invalid();
+        }
+        var seenPrimary = new HashSet<Long>();
+        for (PrimaryEvidence item : finding.primaryEvidence) {
+            if (item == null || !evidenceSet.contains(item.turnId()) || !seenPrimary.add(item.turnId())) {
+                throw invalid();
+            }
+            if (item.quote() != null) {
+                var turn = input.turns().stream().filter(line -> line.id() == item.turnId()).findFirst()
+                        .orElseThrow(Judgment::invalid);
+                if (item.quote().length() > 300 || turn.text() == null || !turn.text().contains(item.quote())) {
+                    throw invalid();
+                }
+            }
+        }
+        if (finding.contextEvidenceIds.size() > 6
+                || new HashSet<>(finding.contextEvidenceIds).size() != finding.contextEvidenceIds.size()) {
+            throw invalid();
+        }
+        for (Long contextId : finding.contextEvidenceIds) {
+            if (contextId == null || evidenceSet.contains(contextId)
+                    || input.turns().stream().noneMatch(line -> line.id() == contextId
+                            && (!toolMode || "STT".equals(line.origin()) || "CORRECTED".equals(line.origin())))) {
+                throw invalid();
             }
         }
     }

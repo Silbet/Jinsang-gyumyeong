@@ -1,18 +1,19 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Mic, Scale, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft } from 'lucide-vue-next'
+import { Mic, Scale, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { safetyFirst } from './nicknames.js'
-import { stopAtEnd } from './evidence.js'
+import { clock } from './capture.js'
+import { buildTranscriptHighlights, isPlayableTurn, splitQuote, stopAtEnd } from './evidence.js'
 import { measurement } from './measurement.js'
 import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
-import ResultActions from './ResultActions.vue'
 import DailyCase from './DailyCase.vue'
+import ToneLaundry from './ToneLaundry.vue'
 import BehaviorDex from './BehaviorDex.vue'
 import IncidentReport from './IncidentReport.vue'
 import RecordChat from './RecordChat.vue'
@@ -59,11 +60,20 @@ const working = computed(() => !!job.value || ['TRANSCRIBING', 'PROCESSING'].inc
 const confirmed = computed(() => !!detail.value?.transcript)
 const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
 const isSevereDetail = computed(() => safetyFirst(detail.value?.result))
-const flaggedTurnIds = computed(() => {
-  const set = new Set()
-  detail.value?.result?.findings?.forEach(f => f.evidenceIds?.forEach(eid => set.add(eid)))
-  return set
-})
+const detailTab = ref('summary')
+const pcRightTab = ref('transcript')
+const isCompletedResult = computed(() =>
+  !waiting.value && !job.value && !supplementDraft.value && !draft.value &&
+  detail.value?.status === 'COMPLETED' && !!detail.value?.result,
+)
+const transcriptHighlights = computed(() => buildTranscriptHighlights(detail.value?.result?.findings))
+
+function highlightLabel(hit) {
+  if (!hit) return ''
+  if (hit.kind === 'primary') return '핵심 근거'
+  if (hit.kind === 'context') return '맥락'
+  return hit.level === 'MILD' ? '아쉬운 표현' : '관련 근거'
+}
 const supplementDraft = computed(() => {
   if (!supplementing.value || !detail.value?.transcript) return null
   const t = detail.value.transcript
@@ -79,12 +89,14 @@ const supplementDraft = computed(() => {
 const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
   { key: 'daily', label: '오늘 사건', icon: Scale },
+  { key: 'laundry', label: '말투 세탁소', icon: Sparkles },
   { key: 'dex', label: '진상 도감', icon: BookOpen },
   { key: 'history', label: '내 기록', icon: FolderClock },
   { key: 'account', label: '계정', icon: User },
 ]
 const loungeTabs = [
   { key: 'daily', label: '오늘 사건' },
+  { key: 'laundry', label: '말투 세탁소' },
   { key: 'dex', label: '진상 도감' },
 ]
 const lastLounge = ref('daily')
@@ -130,6 +142,8 @@ function clear() {
   error.value = removal.value = ''
   reloadSuggested.value = false
   supplementing.value = false
+  detailTab.value = 'summary'
+  pcRightTab.value = 'transcript'
   detail.value = draft.value = id.value = before.value = null
   entries.value = []
 }
@@ -537,7 +551,7 @@ async function downloadAudio() {
         @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')"
       />
 
-      <!-- 모바일 라운지 서브 내비게이션 (오늘 사건 / 진상 도감) -->
+      <!-- 모바일 라운지 서브 내비게이션 (오늘 사건 / 말투 세탁소 / 진상 도감) -->
       <div v-if="isLoungeScreen" class="lounge-mobile-bar" role="group" aria-label="라운지 메뉴">
         <button
           v-for="item in loungeTabs"
@@ -559,7 +573,14 @@ async function downloadAudio() {
         @expired="emit('expired')"
       />
 
-      <!-- 2-2. 진상 도감 (#104) -->
+      <!-- 2-2. AI 말투 세탁소 (#103) -->
+      <ToneLaundry
+        v-else-if="screen === 'laundry'"
+        :member-id="props.memberId"
+        @expired="emit('expired')"
+      />
+
+      <!-- 2-3. 진상 도감 (#104) -->
       <BehaviorDex
         v-else-if="screen === 'dex'"
         :member-id="props.memberId"
@@ -683,7 +704,7 @@ async function downloadAudio() {
 
           <div :class="{ 'detail-two-col': (detail.result || detail.status === 'NEEDS_INFO') && !supplementDraft && !draft }">
             <!-- 좌측(모바일 메인) 컬럼 -->
-            <div>
+            <div class="detail-col-main">
               <template v-if="!waiting">
                 <template v-if="job">
                   <span class="eyebrow-label"><span class="brand-dot"></span> {{ job.label }}</span>
@@ -694,12 +715,54 @@ async function downloadAudio() {
                   <span class="eyebrow-label"><span class="brand-dot"></span> 02 · 대본·상황 보완</span>
                   <h1 class="page-title">빠진 맥락을 보완해 주세요</h1>
                 </template>
-                <AnalysisResult
-                  v-else-if="detail.result || detail.status === 'NEEDS_INFO'"
-                  :detail="detail"
-                  :busy="!!waiting || !!removal"
-                  @supplement="removal = ''; supplementing = true; focusPanel()"
-                />
+                <template v-else-if="detail.result || detail.status === 'NEEDS_INFO'">
+                  <AnalysisResult
+                    section="hero"
+                    :detail="detail"
+                    :busy="!!waiting || !!removal"
+                    @supplement="removal = ''; supplementing = true; focusPanel()"
+                  />
+
+                  <nav v-if="isCompletedResult" class="detail-tabs detail-tabs-mobile" role="tablist" aria-label="분석 결과 보기 전환">
+                    <button
+                      type="button"
+                      role="tab"
+                      class="detail-tab-btn"
+                      :aria-selected="detailTab === 'summary'"
+                      @click="detailTab = 'summary'"
+                    >
+                      요약
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="detail-tab-btn"
+                      :aria-selected="detailTab === 'transcript'"
+                      @click="detailTab = 'transcript'"
+                    >
+                      전체 대본
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="detail-tab-btn"
+                      :aria-selected="detailTab === 'chat'"
+                      @click="detailTab = 'chat'"
+                    >
+                      AI 질문
+                    </button>
+                  </nav>
+
+                  <div v-if="detail.result" :class="{ 'is-mobile-hidden': isCompletedResult && detailTab !== 'summary' }">
+                    <AnalysisResult
+                      section="body"
+                      :detail="detail"
+                      :busy="!!waiting || !!removal"
+                      :playback-error="playbackError"
+                      @listen="listen"
+                    />
+                  </div>
+                </template>
                 <template v-else-if="draft">
                   <span class="eyebrow-label"><span class="brand-dot"></span> 02 · 대본 검토</span>
                   <h1 class="page-title">대화 내용을 확인해 주세요</h1>
@@ -713,15 +776,11 @@ async function downloadAudio() {
                 </template>
               </template>
 
-              <!-- 근거 원음 바로 듣기 & 대응 문장 복사 (#80) -->
-              <div v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result" class="section-block">
-                <ResultActions :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
-              </div>
-
               <!-- 고객 응대 사건 보고서 생성 및 PDF 다운로드 (#98) -->
               <div
                 v-if="!waiting && !removal && !supplementDraft && !draft && ((detail.status === 'COMPLETED' && detail.result) || detail.status === 'NEEDS_INFO')"
                 class="section-block"
+                :class="{ 'is-mobile-hidden': isCompletedResult && detailTab !== 'summary' }"
               >
                 <IncidentReport
                   :key="`report-${id}-${detail.status}-${detail.hasAudio}-${detail.transcript?.version ?? 0}`"
@@ -730,12 +789,6 @@ async function downloadAudio() {
                   :disabled="chatBusy"
                   @expired="emit('expired')"
                 />
-              </div>
-
-              <!-- 완료 기록 AI 추가 질문 (#58, #79, #87) -->
-              <div v-if="detail.status === 'COMPLETED' && detail.result" class="section-block">
-                <p v-if="chatBusy" class="page-desc" role="status">답변을 저장한 뒤 화면 이동과 삭제가 가능해요.</p>
-                <RecordChat v-show="!removal" :blocked="!!removal" @sending="chatBusy = $event" :key="id" :api="api" :path="path" />
               </div>
 
               <template v-if="!waiting && !removal && !supplementDraft">
@@ -784,76 +837,147 @@ async function downloadAudio() {
               />
             </div>
 
-            <!-- 우측(PC 2단 확장 시 대본·원본 관리 패널) -->
-            <div>
-              <div class="section-block" style="padding-top: 16px">
-                <div class="section-kicker">
-                  <span>녹음 정보 및 원본</span>
-                  <span class="tabular-nums">{{ dateLabel(detail.recordedAt) }}</span>
-                </div>
+            <!-- 우측(PC 2단 확장 시 대본·AI 질문·원본 관리 패널) -->
+            <div class="detail-col-side" :class="{ 'is-mobile-hidden': isCompletedResult && detailTab === 'summary' }">
+              <nav v-if="isCompletedResult" class="detail-tabs detail-tabs-pc" role="tablist" aria-label="보조 패널 전환">
+                <button
+                  type="button"
+                  role="tab"
+                  class="detail-tab-btn"
+                  :aria-selected="pcRightTab === 'transcript'"
+                  @click="pcRightTab = 'transcript'"
+                >
+                  전체 대본
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="detail-tab-btn"
+                  :aria-selected="pcRightTab === 'chat'"
+                  @click="pcRightTab = 'chat'"
+                >
+                  AI 질문
+                </button>
+              </nav>
 
-                <template v-if="detail.hasAudio">
-                  <audio
-                    ref="player"
-                    :key="id"
-                    controls
-                    preload="none"
-                    class="audio-native"
-                    :src="'/api/v1/records' + path + '/audio'"
-                    aria-label="녹음 원본"
-                    @playing="measured && (measured.played = true)"
-                  />
-                  <button type="button" class="btn-outline" :disabled="downloading" @click="downloadAudio">
-                    <Download :size="15" aria-hidden="true" />
-                    <span>{{ downloading ? '다운로드 준비 중…' : '원본 다운로드' }}</span>
-                  </button>
-                  <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
-                </template>
-                <p v-else class="page-desc" style="margin-bottom: 0">녹음 없음 · 대본과 결과는 계속 볼 수 있어요.</p>
+              <!-- 완료 기록 AI 추가 질문 (#58, #79, #87) -->
+              <div
+                v-if="detail.status === 'COMPLETED' && detail.result"
+                class="section-block"
+                :class="{
+                  'is-mobile-hidden': isCompletedResult && detailTab !== 'chat',
+                  'is-pc-hidden': isCompletedResult && pcRightTab !== 'chat',
+                }"
+                style="border-top: none; padding-top: 16px"
+              >
+                <p v-if="chatBusy" class="page-desc" role="status">답변을 저장한 뒤 화면 이동과 삭제가 가능해요.</p>
+                <RecordChat
+                  v-show="!removal"
+                  embedded
+                  :blocked="!!removal"
+                  :key="id"
+                  :api="api"
+                  :path="path"
+                  @sending="chatBusy = $event"
+                />
               </div>
 
-              <div v-if="confirmed && !supplementDraft" class="section-block">
-                <div class="section-kicker">
-                  <span>대화 대본 · 근거 하이라이트</span>
-                  <span>v{{ detail.transcript.version }}</span>
-                </div>
-                <div class="transcript-pane">
-                  <div
-                    v-for="turn in detail.transcript.turns"
-                    :key="turn.turnId"
-                    class="transcript-turn"
-                    :class="{ flagged: flaggedTurnIds.has(turn.turnId) }"
-                  >
-                    <div class="turn-head">
-                      <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
-                      <span v-if="flaggedTurnIds.has(turn.turnId)" style="color: var(--status-warn-ink); font-weight: 700">· 근거 발언</span>
-                      <span v-if="turn.origin === 'MANUAL'">· 직접 추가</span>
-                      <span v-else-if="turn.origin === 'CORRECTED'">· 수정됨</span>
-                    </div>
-                    <p style="margin: 0; font-size: 14px; line-height: 1.55">{{ turn.redactedText }}</p>
+              <!-- 원본 오디오 + 전체 대본 (오디오 엘리먼트는 재생을 위해 항상 마운트 유지) -->
+              <div
+                :class="{
+                  'is-mobile-hidden': isCompletedResult && detailTab !== 'transcript',
+                  'is-pc-hidden': isCompletedResult && pcRightTab !== 'transcript',
+                }"
+              >
+                <div class="section-block" style="padding-top: 16px; border-top: none">
+                  <div class="section-kicker">
+                    <span>녹음 원본</span>
+                    <span class="tabular-nums">{{ dateLabel(detail.recordedAt) }}</span>
                   </div>
-                  <p v-if="detail.transcript.contextRedacted" class="banner-notice" style="margin-top: 8px">
-                    사용자 추가 상황 설명 (녹취 원문 아님): {{ detail.transcript.contextRedacted }}
-                  </p>
+
+                  <template v-if="detail.hasAudio">
+                    <audio
+                      ref="player"
+                      :key="id"
+                      controls
+                      preload="none"
+                      class="audio-native"
+                      :src="'/api/v1/records' + path + '/audio'"
+                      aria-label="녹음 원본"
+                      @playing="measured && (measured.played = true)"
+                    />
+                    <button type="button" class="btn-text" style="display: inline-flex; align-items: center; gap: 6px" :disabled="downloading" @click="downloadAudio">
+                      <Download :size="14" aria-hidden="true" />
+                      <span>{{ downloading ? '다운로드 준비 중…' : '원본 다운로드' }}</span>
+                    </button>
+                    <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
+                  </template>
+                  <p v-else class="page-desc" style="margin-bottom: 0">녹음 없음 · 대본과 결과는 계속 볼 수 있어요.</p>
                 </div>
-              </div>
 
-              <div v-if="!waiting && !removal && !supplementDraft && !working && !draft && !chatBusy" class="action-row">
-                <button v-if="confirmed && detail.hasAudio" type="button" class="btn-text" @click="removal = 'audio'">
-                  녹음만 삭제
-                </button>
-                <button type="button" class="btn-text" style="color: var(--status-danger-ink)" @click="removal = 'all'">
-                  기록 전체 삭제
-                </button>
-              </div>
+                <div v-if="confirmed && !supplementDraft" class="section-block">
+                  <div class="section-kicker">
+                    <span>대화 대본</span>
+                    <span>v{{ detail.transcript.version }} · {{ detail.transcript.turns.length }}개 발언</span>
+                  </div>
+                  <div class="transcript-pane">
+                    <div
+                      v-for="turn in detail.transcript.turns"
+                      :key="turn.turnId"
+                      class="transcript-turn"
+                      :class="[
+                        transcriptHighlights.get(turn.turnId) ? 'is-' + transcriptHighlights.get(turn.turnId).kind : '',
+                        transcriptHighlights.get(turn.turnId)?.level || '',
+                      ]"
+                    >
+                      <div class="turn-head">
+                        <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
+                        <span
+                          v-if="transcriptHighlights.get(turn.turnId)"
+                          class="turn-mark-label"
+                          :class="['is-' + transcriptHighlights.get(turn.turnId).kind, transcriptHighlights.get(turn.turnId).level]"
+                        >
+                          · {{ highlightLabel(transcriptHighlights.get(turn.turnId)) }}
+                        </span>
+                        <span v-if="turn.origin === 'MANUAL'">· 직접 추가</span>
+                        <span v-else-if="turn.origin === 'CORRECTED'">· 수정됨</span>
+                        <button
+                          v-if="isPlayableTurn(turn, detail.hasAudio)"
+                          type="button"
+                          class="turn-play-btn tabular-nums"
+                          @click="listen(turn.startMs, turn.endMs)"
+                        >
+                          <Play :size="11" aria-hidden="true" />
+                          <span>{{ clock(turn.startMs) }}</span>
+                        </button>
+                      </div>
+                      <p class="turn-body">
+                        <template v-if="splitQuote(turn.redactedText, transcriptHighlights.get(turn.turnId)?.quote).match">{{ splitQuote(turn.redactedText, transcriptHighlights.get(turn.turnId)?.quote).before }}<mark class="quote-mark">{{ splitQuote(turn.redactedText, transcriptHighlights.get(turn.turnId)?.quote).match }}</mark>{{ splitQuote(turn.redactedText, transcriptHighlights.get(turn.turnId)?.quote).after }}</template><template v-else>{{ turn.redactedText }}</template>
+                      </p>
+                    </div>
+                    <p v-if="detail.transcript.contextRedacted" class="banner-notice" style="margin-top: 12px">
+                      사용자 추가 상황 설명 (녹취 원문 아님): {{ detail.transcript.contextRedacted }}
+                    </p>
+                  </div>
+                </div>
 
-              <div v-if="removal" class="confirm-sheet" role="group" aria-label="삭제 확인">
-                <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
-                <p>삭제하면 되돌릴 수 없어요.</p>
-                <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
-                <div class="action-row">
-                  <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
-                  <button type="button" class="btn-danger" @click="remove">삭제하기</button>
+                <div v-if="!waiting && !removal && !supplementDraft && !working && !draft && !chatBusy" class="action-row">
+                  <button v-if="confirmed && detail.hasAudio" type="button" class="btn-text" @click="removal = 'audio'">
+                    녹음만 삭제
+                  </button>
+                  <button type="button" class="btn-text" style="color: var(--status-danger-ink)" @click="removal = 'all'">
+                    기록 전체 삭제
+                  </button>
+                </div>
+
+                <div v-if="removal" class="confirm-sheet" role="group" aria-label="삭제 확인">
+                  <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
+                  <p>삭제하면 되돌릴 수 없어요.</p>
+                  <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
+                  <div class="action-row">
+                    <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
+                    <button type="button" class="btn-danger" @click="remove">삭제하기</button>
+                  </div>
                 </div>
               </div>
             </div>
