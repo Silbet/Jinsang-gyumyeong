@@ -131,4 +131,5 @@ test('buildDisplayMessages appends optimistic employee reply before customer typ
   const displayIdx = sfc.indexOf('v-for="(msg, idx) in displayMessages"')
   const typingIdx = sfc.indexOf('답변을 생각하고 있어요')
   assert.ok(displayIdx > 0 && typingIdx > displayIdx, 'optimistic reply list must render above typing indicator')
+  assert.doesNotMatch(sfc, /sc-diff-hint|sc-turns|sc-opening|difficultyMeta/)
 })

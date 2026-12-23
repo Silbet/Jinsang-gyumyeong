@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Mic, Scale, Trophy, Gamepad2, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
-import { recordApi, states, verdicts, message, validId, historyQuery, historyTitle } from './api.js'
+import { recordApi, states, verdicts, message, validId, historyQuery, historyTitle, turnSpeakerLabel } from './api.js'
 import { safetyFirst } from './nicknames.js'
 import { unlockFromDetail } from './dexQuiz.js'
 import { clock } from './capture.js'
@@ -969,7 +969,7 @@ async function downloadAudio() {
                       ]"
                     >
                       <div class="turn-head">
-                        <strong class="turn-speaker">{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
+                        <strong class="turn-speaker">{{ turnSpeakerLabel(turn.speaker, detail.transcript) }}</strong>
                         <span
                           v-if="transcriptHighlights.get(turn.turnId)"
                           class="turn-mark-label"

@@ -7,7 +7,7 @@ import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, buildDisplayMessages, customerProfile, difficultyMeta, evaluateSimulator,
+  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, buildDisplayMessages, customerProfile, evaluateSimulator,
   fetchScenarios, filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi,
   simulatorMessage, tensionTone,
 } from './simulator.js'
@@ -315,8 +315,6 @@ onBeforeUnmount(() => {
                 <div class="sc-badges">
                   <span class="sc-chip is-work">{{ sc.workplaceLabel }}</span>
                   <span class="sc-chip" :class="`diff-${sc.difficulty.toLowerCase()}`">{{ sc.difficultyLabel }}</span>
-                  <span class="sc-diff-hint">{{ difficultyMeta(sc.difficulty).hint }}</span>
-                  <span class="sc-turns tabular-nums">최대 {{ sc.maxTurns }}턴</span>
                 </div>
                 <div class="sc-persona-row">
                   <div class="kakao-avatar is-sm" :class="{ 'is-safety': sc.safetyScenario }" aria-hidden="true">
@@ -339,9 +337,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <p class="sc-summary">{{ sc.summary }}</p>
-                <blockquote class="sc-opening">“{{ sc.openingLine }}”</blockquote>
                 <button type="button" class="btn-outline sc-start-btn" @click="startScenario(sc)">
-                  <Sparkles :size="14" aria-hidden="true" />
                   <span>이 상황 연습하기</span>
                 </button>
               </article>
@@ -376,7 +372,7 @@ onBeforeUnmount(() => {
 
           <div class="tension-wrap">
             <div class="tension-label">
-              <span>손님 긴장도 · {{ difficultyMeta(activeScenario.difficulty).hint }}</span>
+              <span>손님 긴장도</span>
               <strong class="tabular-nums" :class="`tone-${tensionTone(tension)}`">{{ tension }}%</strong>
             </div>
             <div class="tension-track" aria-hidden="true">
@@ -431,7 +427,7 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>
               <div class="chat-meta">
-                <strong>나 (직원)</strong>
+                <strong>나(직원)</strong>
               </div>
               <div class="chat-bubble is-kakao-emp">{{ msg.text }}</div>
               <p v-if="msg.coaching" class="turn-coaching">
@@ -647,10 +643,6 @@ onBeforeUnmount(() => {
 }
 .sim-pill.is-sub { min-height: 32px; font-size: 12px; }
 .sim-pill.is-active { background: var(--ink-primary); border-color: var(--ink-primary); color: #FFFFFF; }
-.engine-pill {
-  padding: 2px 9px; border-radius: 999px; background: var(--surface-subtle);
-  color: var(--ink-secondary); font-size: 11px; font-weight: 700;
-}
 .scenario-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 680px) { .scenario-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .scenario-card {
@@ -661,21 +653,14 @@ onBeforeUnmount(() => {
 .sc-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sc-chip { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .sc-chip.is-work { background: var(--surface-subtle); color: var(--ink-primary); }
-.sc-chip.is-rule { background: var(--surface-subtle); color: var(--ink-secondary); }
 .sc-chip.diff-easy { background: #ECFDF5; color: #047857; }
 .sc-chip.diff-normal { background: var(--status-warn-bg); color: var(--status-warn-ink); }
 .sc-chip.diff-hard { background: var(--status-danger-bg); color: var(--status-danger-ink); }
-.sc-diff-hint { font-size: 11px; font-weight: 600; color: var(--ink-muted); }
-.sc-turns { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-muted); }
 .sc-persona-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
 .sc-persona-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sc-persona-name { font-size: 12px; font-weight: 700; color: var(--accent-coral); }
 .sc-title { margin: 0; font-size: 16px; font-weight: 800; color: var(--ink-primary); line-height: 1.38; }
-.sc-summary { margin: 0; font-size: 13px; color: var(--ink-secondary); line-height: 1.5; }
-.sc-opening {
-  margin: 4px 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-subtle);
-  font-size: 13px; font-weight: 600; color: var(--ink-primary); line-height: 1.5;
-}
+.sc-summary { margin: 0 0 6px; font-size: 13.5px; color: var(--ink-secondary); line-height: 1.55; }
 .sc-start-btn { margin-top: auto; width: 100%; justify-content: center; }
 
 .play-topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }

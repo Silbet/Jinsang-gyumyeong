@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyQuery, historyTitle, message, recordApi, uploadRecording } from '../src/records/api.js'
+import { readFileSync } from 'node:fs'
+import {
+  historyQuery, historyTitle, message, recordApi, resolveUserRole, roleLabel, turnSpeakerLabel, uploadRecording,
+} from '../src/records/api.js'
 import {
   acceptCaptureStream, captureFrom, clock, formatBytes, limit, makeRecorder, maxUploadBytes, watchCaptureVisibility,
 } from '../src/records/capture.js'
@@ -266,4 +269,37 @@ test('내 기록 목록 제목은 한 줄 요약이 있으면 우선 표시하�
     historyTitle({ status: 'COMPLETED', finalVerdict: 'NEITHER', title: null }),
     '진상 없음 분석 완료 대화',
   )
+})
+
+test('직원(나) 단일 화자 선택 및 결과·대본 나 관점 라벨을 일관되게 처리한다', () => {
+  assert.equal(resolveUserRole({ employeeSpeaker: 'A', userSpeaker: 'A' }), 'EMPLOYEE')
+  assert.equal(resolveUserRole({ employeeSpeaker: 'A' }), 'EMPLOYEE')
+  assert.equal(resolveUserRole({ employeeSpeaker: 'A', userSpeaker: 'UNKNOWN' }), 'EMPLOYEE')
+  assert.equal(resolveUserRole({ employeeSpeaker: 'UNKNOWN', userSpeaker: 'A' }), 'EMPLOYEE')
+  assert.equal(resolveUserRole(null), 'EMPLOYEE')
+  assert.equal(resolveUserRole({ employeeSpeaker: 'A', userSpeaker: 'B' }), 'CUSTOMER')
+
+  const staffSelf = { employeeSpeaker: 'A', userSpeaker: 'A' }
+  assert.equal(roleLabel('EMPLOYEE', staffSelf), '직원(나)')
+  assert.equal(roleLabel('CUSTOMER', staffSelf), '고객')
+  assert.equal(roleLabel('UNKNOWN', staffSelf), '')
+  assert.equal(roleLabel(null, staffSelf), '')
+  assert.equal(turnSpeakerLabel('A', staffSelf), '직원(나)')
+  assert.equal(turnSpeakerLabel('B', staffSelf), '고객')
+  assert.equal(turnSpeakerLabel('UNKNOWN', staffSelf), '화자 선택')
+  assert.equal(turnSpeakerLabel('A', { employeeSpeaker: 'A' }), '직원(나)')
+  assert.equal(turnSpeakerLabel('B', { employeeSpeaker: 'A' }), '고객')
+  assert.equal(turnSpeakerLabel('A', { employeeSpeaker: 'UNKNOWN' }), '화자 A')
+  assert.equal(turnSpeakerLabel('A', null), '화자 A')
+  assert.equal(turnSpeakerLabel('', staffSelf), '화자 선택')
+
+  const legacyCustomerSelf = { employeeSpeaker: 'A', userSpeaker: 'B' }
+  assert.equal(roleLabel('EMPLOYEE', legacyCustomerSelf), '직원')
+  assert.equal(roleLabel('CUSTOMER', legacyCustomerSelf), '고객(나)')
+  assert.equal(turnSpeakerLabel('B', legacyCustomerSelf), '고객(나)')
+  assert.equal(turnSpeakerLabel('UNKNOWN', legacyCustomerSelf), '화자 선택')
+
+  const sfc = readFileSync(new URL('../src/records/TranscriptReview.vue', import.meta.url), 'utf8')
+  assert.match(sfc, /aria-label="나\(직원\) 화자"/)
+  assert.doesNotMatch(sfc, /aria-label="본인 화자"|selectSelfRole|이 중 나는 누구인가요/)
 })
