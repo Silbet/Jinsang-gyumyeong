@@ -1,4 +1,5 @@
 import { validId } from './api.js'
+import { nicknameArt } from './nicknames.js'
 
 export const WORKPLACE_FILTERS = [
   { code: 'ALL', label: '전체 직종' },
@@ -52,6 +53,20 @@ export function moodBadge(mood) {
 
 export function outcomeBadge(outcome) {
   return OUTCOME_META[outcome] ?? OUTCOME_META.HELD_BOUNDARY
+}
+
+export function customerProfile(scenario) {
+  const isSafety = Boolean(scenario?.safetyScenario)
+  const art = isSafety ? null : nicknameArt(scenario?.personaCode)
+  const name = (scenario?.personaName && String(scenario.personaName).trim())
+    || art?.name
+    || '가상 손님'
+  return {
+    code: scenario?.personaCode ?? '',
+    name,
+    art,
+    isSafety,
+  }
 }
 
 export function tensionTone(value) {

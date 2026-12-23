@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  engineLabel, evaluateSimulator, fetchScenarios, filterScenarios,
+  customerProfile, engineLabel, evaluateSimulator, fetchScenarios, filterScenarios,
   moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi, simulatorMessage, tensionTone,
 } from '../src/records/simulator.js'
 
@@ -19,6 +19,17 @@ test('filters scenarios by workplace and difficulty and maps status badges', () 
   assert.equal(outcomeBadge('RESOLVED').tone, 'calm')
   assert.equal(tensionTone(20), 'calm')
   assert.equal(tensionTone(80), 'danger')
+
+  const normalProfile = customerProfile({ personaCode: 'A01', personaName: '나만예외 대왕', safetyScenario: false })
+  assert.equal(normalProfile.name, '나만예외 대왕')
+  assert.equal(normalProfile.isSafety, false)
+  assert.ok(normalProfile.art?.sheet)
+  assert.ok(normalProfile.art?.box)
+
+  const safetyProfile = customerProfile({ personaCode: 'D05', personaName: '무단 촬영 압박 손님', safetyScenario: true })
+  assert.equal(safetyProfile.name, '무단 촬영 압박 손님')
+  assert.equal(safetyProfile.isSafety, true)
+  assert.equal(safetyProfile.art, null)
 })
 
 test('simulatorApi fetches scenarios, sends turns, evaluates, and validates client payloads', async () => {

@@ -70,7 +70,8 @@ class SimulatorCatalog {
             }
             if (!WORKPLACE_CODES.contains(s.workplace()) || blank(s.workplaceLabel())
                     || !DIFFICULTY_CODES.contains(s.difficulty()) || blank(s.difficultyLabel())
-                    || blank(s.title()) || blank(s.summary()) || blank(s.customerPersona())
+                    || blank(s.title()) || blank(s.personaCode()) || !s.personaCode().matches("^[A-D]0[1-8]$")
+                    || blank(s.personaName()) || blank(s.summary()) || blank(s.customerPersona())
                     || blank(s.openingLine()) || blank(s.goal())) {
                 throw new IllegalStateException("Incomplete simulator scenario metadata: " + s.code());
             }
@@ -109,7 +110,8 @@ class SimulatorCatalog {
 
     public record Scenario(String code, String workplace, String workplaceLabel,
                            String difficulty, String difficultyLabel,
-                           String title, String summary, String customerPersona,
+                           String title, String personaCode, String personaName,
+                           String summary, String customerPersona,
                            String openingLine, String goal, List<String> ruleIds,
                            int maxTurns, int initialTension, boolean safetyScenario,
                            List<String> initialSuggestions, RuleBranches ruleBranches,

@@ -65,6 +65,8 @@ class SimulatorTest {
             validRules.add(rule.path("id").asText());
         }
         for (var sc : body.scenarios()) {
+            assertThat(sc.personaCode()).matches("^[A-D]0[1-8]$");
+            assertThat(sc.personaName()).isNotBlank();
             assertThat(sc.ruleIds()).isNotEmpty();
             assertThat(validRules).containsAll(sc.ruleIds());
             assertThat(sc.initialSuggestions()).hasSize(3);
