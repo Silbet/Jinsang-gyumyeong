@@ -1,6 +1,6 @@
 <script setup>
 import { recordJob } from './jobs.js'
-import { route, jobLabels } from './router.js'
+import { route, activeJobs } from './router.js'
 import { onMounted, computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { measurement } from './measurement.js'
@@ -48,6 +48,7 @@ const title = ref(null)
 const path = computed(() => '/' + id.value)
 const jobs = ref(new Map())
 const job = computed(() => jobs.value.get(id.value))
+const trackedJobId = ref('')
 const working = computed(() => !!job.value || ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
 const confirmed = computed(() => !!detail.value?.transcript)
 const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
@@ -91,6 +92,7 @@ function focusPanel() {
 function clear() {
   cancelPending()
   touched = false
+  trackedJobId.value = ''
   attempts = 0
   error.value = removal.value = ''
   reloadSuggested.value = false
@@ -198,7 +200,7 @@ function reloadHistory() {
 async function list() {
   const query = historyQuery({ ...appliedFilters.value, before: before.value })
   if (query === null) throw Object.assign(new Error('Invalid filter'), { code: 'INVALID_FILTER' })
-  jobs.value = jobLabels(await api('/jobs/active'))
+  jobs.value = activeJobs(await api('/jobs/active'))
   const data = await api(query)
   if (!Array.isArray(data.items) || data.items.some(item => !validId(item.id))) throw new Error('List')
   entries.value.push(...data.items)
@@ -218,11 +220,28 @@ function restoreRoute() {
   syncAddress(true)
 }
 
+function warnUnload(event) {
+  if (active.value || (draft.value && touched) || supplementing.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+function onDraftClick(event) {
+  const button = event.target?.closest?.('button')
+  if (button && /듣기|들어보기/.test(button.textContent || '')) return
+  touched = true
+}
+
 onMounted(() => {
   restoreRoute()
   window.addEventListener('hashchange', restoreRoute)
+  window.addEventListener('beforeunload', warnUnload)
 })
-onBeforeUnmount(() => window.removeEventListener('hashchange', restoreRoute))
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', restoreRoute)
+  window.removeEventListener('beforeunload', warnUnload)
+})
 
 function navigate(tab, recordId) {
   if (waiting.value || active.value) return
@@ -243,14 +262,27 @@ function navigate(tab, recordId) {
 
 async function refresh(snapshot = null) {
   const token = generation
-  const current = jobLabels(await api('/jobs/active'))
+  const current = activeJobs(await api('/jobs/active'))
   if (token !== generation) return
+  const activeJob = current.get(id.value)
+  const finishedJobId = !activeJob && trackedJobId.value ? trackedJobId.value : ''
+  if (activeJob) trackedJobId.value = activeJob.jobId
+  else if (finishedJobId) trackedJobId.value = ''
   const data = snapshot ?? await api(path.value)
   if (token !== generation) return
   if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
   jobs.value = current
   detail.value = data
   qa?.result(data)
+  if (finishedJobId && !error.value) {
+    try {
+      const receipt = await api(path.value + '/jobs/' + finishedJobId)
+      if (token !== generation) return
+      if (receipt.status === 'FAILED') error.value = message({ code: receipt.code })
+    } catch (receiptErr) {
+      if (receiptErr.status === 401) return emit('expired')
+    }
+  }
   if (!working.value && !data.transcript && ['PENDING_REVIEW', 'NEEDS_ROLE'].includes(data.status)) {
     const text = await api(path.value + '/transcript')
     if (token !== generation) return
@@ -465,14 +497,14 @@ async function downloadAudio() {
           <span>{{ dateLabel(item.savedAtUtc, true) }}
             <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
           </span>
-          <span>{{ jobs.get(item.id) || verdicts[item.finalVerdict] || states[item.status] }}　›</span>
+          <span>{{ jobs.get(item.id)?.label || verdicts[item.finalVerdict] || states[item.status] }}　›</span>
         </button>
         <button v-if="before" class="secondary wide" :disabled="!!waiting" @click="perform('기록을 불러오고 있어요', list)">더 보기</button>
       </template>
       <template v-else-if="screen === 'detail' && detail">
         <template v-if="!waiting">
           <template v-if="job">
-            <h1 role="status">{{ job }}</h1>
+            <h1 role="status">{{ job.label }}</h1>
             <p>이미 접수됐어요. 내 기록에서 다시 열어도 진행 상태를 확인할 수 있어요.</p>
           </template>
           <template v-else-if="supplementDraft">
@@ -527,8 +559,8 @@ async function downloadAudio() {
             <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
           </div>
         </template>
-        <div v-if="draft" @input.capture="touched = true" @click.capture="touched = true" @change.capture="touched = true">
-        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
+        <div v-if="draft" @input.capture="touched = true" @click.capture="onDraftClick" @change.capture="touched = true">
+        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-show="!removal" :key="draft.revisionId" :transcript="draft"
           :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
         </div>
         <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"

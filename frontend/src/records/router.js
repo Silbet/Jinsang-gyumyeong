@@ -6,10 +6,18 @@ export function route(hash) {
   return { tab: ['#account', '#history'].includes(hash) ? hash.slice(1) : 'record' }
 }
 
-export function jobLabels(rows) {
+export function activeJobs(rows) {
+  if (!Array.isArray(rows)) throw new Error('Invalid jobs')
   return new Map(rows.map(({ recordId, jobId, phase, state }) => {
-    if (!validId(recordId) || !jobId || !['STT', 'ANALYSIS'].includes(phase)
-        || !['QUEUED', 'RUNNING'].includes(state)) throw new Error('Invalid job')
-    return [recordId, (phase === 'STT' ? '전사' : '분석') + (state === 'QUEUED' ? ' 대기 중' : ' 진행 중')]
+    if (!validId(recordId) || typeof jobId !== 'string' || !jobId.trim()
+        || !['STT', 'ANALYSIS'].includes(phase) || !['QUEUED', 'RUNNING'].includes(state)) {
+      throw new Error('Invalid job')
+    }
+    const label = (phase === 'STT' ? '전사' : '분석') + (state === 'QUEUED' ? ' 대기 중' : ' 진행 중')
+    return [recordId, { recordId, jobId, phase, state, label }]
   }))
+}
+
+export function jobLabels(rows) {
+  return new Map([...activeJobs(rows)].map(([recordId, info]) => [recordId, info.label]))
 }
