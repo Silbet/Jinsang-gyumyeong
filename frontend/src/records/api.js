@@ -61,6 +61,27 @@ export const states = {
 }
 export const verdicts = { NEITHER: '진상 없음', BOTH: '막상막하', EMPLOYEE: '직원 진상', CUSTOMER: '고객 진상' }
 export const levels = { NONE: '없음', MILD: '경미', CAUTION: '주의', SEVERE: '심각' }
+
+const HISTORY_FALLBACK_TITLES = {
+  STORED: '음성 변환 전 녹음 대화',
+  TRANSCRIBING: '음성을 글로 옮기는 중인 대화',
+  PENDING_REVIEW: '대본 검토 대기 중인 대화',
+  NEEDS_ROLE: '화자 확인이 필요한 대화',
+  PROCESSING: 'AI가 상황을 분석 중인 대화',
+  NEEDS_INFO: '상황 보완이 필요한 대화',
+  FAILED: '다시 확인이 필요한 대화',
+  COMPLETED: '분석이 완료된 대화',
+}
+
+export function historyTitle(item, activeJob = null) {
+  const raw = typeof item?.title === 'string' ? item.title.replace(/\s+/g, ' ').trim() : ''
+  if (raw) return raw
+  if (activeJob?.label) return `${activeJob.label}인 대화`
+  if (item?.status === 'COMPLETED' && verdicts[item.finalVerdict]) {
+    return `${verdicts[item.finalVerdict]} 분석 완료 대화`
+  }
+  return HISTORY_FALLBACK_TITLES[item?.status] ?? '저장된 대화 기록'
+}
 export function validId(id) {
   return Number.isSafeInteger(id) && id > 0
 }
