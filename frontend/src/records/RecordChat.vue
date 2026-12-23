@@ -1,9 +1,10 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { MessageCircle, Send } from 'lucide-vue-next'
 import { privacyHints, maskHint } from './privacy.js'
 
-const props = defineProps({ api: Function, path: String })
+const emit = defineEmits(['sending'])
+const props = defineProps({ blocked: Boolean, api: Function, path: String })
 const history = ref([])
 const question = ref('')
 const confirmed = ref(false)
@@ -15,23 +16,37 @@ const error = ref('')
 let token = crypto.randomUUID()
 watch(question, () => { token = crypto.randomUUID(); confirmed.value = false }, { flush: 'sync' })
 
-async function send(ask) {
-  if (busy.value || (ask && (!ready.value || !confirmed.value || question.value.length > 500 || !question.value.trim()))) return
+async function send(ask, older = false) {
+  if (props.blocked || busy.value || (older && !history.value.length)
+      || (ask && (!ready.value || !confirmed.value || question.value.length > 500 || !question.value.trim()))) return
+  if (ask) emit('sending', true)
   asking.value = ask
   busy.value = true
   error.value = ''
   try {
-    history.value = await props.api(props.path + '/chat', ask ? {
+    const cursor = older ? '?before=' + history.value[0].seq : ''
+    const page = await props.api(props.path + '/chat' + cursor, ask ? {
       method: 'POST', body: { text: question.value.trim(), turnKey: token, confirmed: true }, timeout: 50000,
     } : {})
+    // A second tab can advance beyond our current page. Reset to the latest contiguous window.
+    const prior = history.value
+    if (older) history.value = [...page, ...prior]
+    else if (prior.length && page.length && page[0].seq <= prior.at(-1).seq + 1)
+      history.value = [...prior.filter(line => line.seq < page[0].seq), ...page]
+    else history.value = page
     ready.value = true
     if (ask) question.value = ''
   } catch {
     error.value = '대화를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.'
   } finally {
     busy.value = false
+    if (ask) emit('sending', false)
   }
 }
+
+onBeforeUnmount(() => {
+  if (asking.value && busy.value) emit('sending', false)
+})
 </script>
 
 <template>
@@ -43,6 +58,16 @@ async function send(ask) {
 
     <div class="chat-body">
       <p class="chat-note">추가 답변은 참고용이며 기존 판정은 유지돼요.</p>
+
+      <button
+        v-if="history[0]?.seq > 1"
+        type="button"
+        class="btn-outline"
+        :disabled="busy || blocked"
+        @click="send(false, true)"
+      >
+        이전 대화 보기
+      </button>
 
       <div v-if="history.length" class="chat-thread">
         <div
@@ -56,7 +81,7 @@ async function send(ask) {
         </div>
       </div>
 
-      <form v-if="ready" class="chat-form" @submit.prevent="send(true)">
+      <form v-if="ready" v-show="!blocked" class="chat-form" @submit.prevent="send(true)">
         <textarea
           v-model="question"
           class="turn-textarea"
@@ -106,7 +131,7 @@ async function send(ask) {
       </p>
       <div v-if="error" class="rec-alert" role="alert">
         <span>{{ error }}</span>
-        <button type="button" class="btn-text" @click="send(false)">다시 불러오기</button>
+        <button v-if="!blocked" type="button" class="btn-text" @click="send(false)">다시 불러오기</button>
       </div>
     </div>
   </details>

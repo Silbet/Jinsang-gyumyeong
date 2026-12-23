@@ -81,6 +81,7 @@ const tabs = [
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0, generation = 0
 const playbackError = ref('')
+const chatBusy = ref(false)
 const downloadError = ref('')
 const downloading = ref(false)
 let seek
@@ -235,7 +236,7 @@ function restoreRoute() {
 }
 
 function warnUnload(event) {
-  if (active.value || (draft.value && touched) || supplementing.value) {
+  if (active.value || (draft.value && touched) || supplementing.value || chatBusy.value) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -258,7 +259,7 @@ onBeforeUnmount(() => {
 })
 
 function navigate(tab, recordId) {
-  if (waiting.value || active.value) return
+  if (waiting.value || active.value || chatBusy.value) return
   if (((draft.value && touched) || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
   emit('navigate')
@@ -397,6 +398,7 @@ function remove() {
 }
 
 function leave() {
+  if (chatBusy.value) return false
   return !(active.value || draft.value || supplementing.value)
     || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
@@ -488,7 +490,7 @@ async function downloadAudio() {
             :key="tab.key"
             type="button"
             class="side-nav-btn"
-            :disabled="active || !!waiting"
+            :disabled="active || !!waiting || chatBusy"
             :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
             @click="navigate(tab.key)"
           >
@@ -625,6 +627,7 @@ async function downloadAudio() {
             type="button"
             class="btn-text"
             style="display: inline-flex; align-items: center; gap: 4px; text-decoration: none; margin-bottom: 12px"
+            :disabled="active || !!waiting || chatBusy"
             @click="navigate('history')"
           >
             <ArrowLeft :size="16" aria-hidden="true" /> 내 기록으로
@@ -667,9 +670,10 @@ async function downloadAudio() {
                 <ResultActions :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
               </div>
 
-              <!-- 완료 기록 AI 추가 질문 (#58, #79) -->
+              <!-- 완료 기록 AI 추가 질문 (#58, #79, #87) -->
               <div v-if="detail.status === 'COMPLETED' && detail.result" class="section-block">
-                <RecordChat :key="id" :api="api" :path="path" />
+                <p v-if="chatBusy" class="page-desc" role="status">답변을 저장한 뒤 화면 이동과 삭제가 가능해요.</p>
+                <RecordChat v-show="!removal" :blocked="!!removal" @sending="chatBusy = $event" :key="id" :api="api" :path="path" />
               </div>
 
               <template v-if="!waiting && !removal && !supplementDraft">
@@ -772,7 +776,7 @@ async function downloadAudio() {
                 </div>
               </div>
 
-              <div v-if="!waiting && !removal && !supplementDraft && !working && !draft" class="action-row">
+              <div v-if="!waiting && !removal && !supplementDraft && !working && !draft && !chatBusy" class="action-row">
                 <button v-if="confirmed && detail.hasAudio" type="button" class="btn-text" @click="removal = 'audio'">
                   녹음만 삭제
                 </button>
@@ -822,7 +826,7 @@ async function downloadAudio() {
         :key="tab.key"
         type="button"
         class="mobile-tab-btn"
-        :disabled="active || !!waiting"
+        :disabled="active || !!waiting || chatBusy"
         :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
         @click="navigate(tab.key)"
       >
