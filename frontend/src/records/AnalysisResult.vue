@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { Check, ChevronDown, ChevronUp, Copy, Play, ShieldAlert, Sparkles } from 'lucide-vue-next'
-import { nicknames, safetyFirst } from './nicknames.js'
+import { NICKNAME_CATALOG, nicknames, safetyFirst } from './nicknames.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { levels, verdicts } from './api.js'
@@ -65,11 +65,28 @@ const adviceHeading = computed(() => {
   return '앞으로 이렇게 대응해 보세요'
 })
 
+const TYPE_FALLBACK_CODE = {
+  '보상·특혜 압박': 'v2:A01',
+  '비신체적 강요·보복 압박': 'v2:A06',
+  '폭언·모욕': 'v2:B02',
+  '반복 요구·운영 방해': 'v2:C01',
+  '수칙 위반·타인 방해': 'v2:D01',
+  '사생활 침해': 'v2:D05',
+}
+
 const heroBadge = computed(() => {
   if (safety.value || !badges.value.size) return null
   const [index, badge] = badges.value.entries().next().value
   const finding = props.detail.result?.findings?.[index]
   return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+})
+
+const heroFallbackArt = computed(() => {
+  if (safety.value || heroBadge.value) return null
+  const findings = props.detail.result?.findings ?? []
+  const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
+  if (!hit) return null
+  return NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]] ?? null
 })
 
 const turns = computed(() => props.detail.transcript?.turns ?? [])
@@ -199,6 +216,25 @@ async function copyAdvice(text) {
       <h1 v-else-if="safety" class="hero-verdict">
         {{ verdicts[detail.result.verdict] || '안전 대응이 먼저 필요해요' }}
       </h1>
+      <div v-else-if="heroFallbackArt" class="hero-badge-layout">
+        <div class="hero-badge-copy">
+          <h1 class="hero-verdict">
+            {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
+          </h1>
+        </div>
+        <svg
+          :viewBox="heroFallbackArt.box"
+          width="184"
+          height="184"
+          aria-hidden="true"
+          preserveAspectRatio="xMidYMid meet"
+          overflow="hidden"
+          class="hero-badge-art"
+        >
+          <image v-if="heroFallbackArt.sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
+          <image v-else :href="secondSheet" width="1402" height="1122" />
+        </svg>
+      </div>
       <h1 v-else class="hero-verdict">
         {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
       </h1>
