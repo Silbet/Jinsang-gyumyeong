@@ -25,6 +25,43 @@ export function speakerLabel(speaker) {
   return speaker === 'EMPLOYEE' ? '직원' : '고객'
 }
 
+export function initialActiveStep(caseView) {
+  return caseView?.myStage2Verdict && caseView?.extraContext ? 2 : 1
+}
+
+export function canOpenStep2(caseView) {
+  return Boolean(caseView?.myStage1Verdict && caseView?.extraContext)
+}
+
+export function voteDeltaLabel(stage1Tally, stage2Tally, code) {
+  const p1 = stage1Tally?.percents?.[code] ?? 0
+  const p2 = stage2Tally?.percents?.[code] ?? 0
+  const diff = p2 - p1
+  if (diff === 0) return '변동 없음'
+  return diff > 0 ? `+${diff}%p` : `${diff}%p`
+}
+
+export function buildTallyRows(tally, myVerdict = '', prevTally = null) {
+  const percents = tally?.percents ?? {}
+  const counts = tally?.counts ?? {}
+  return VERDICT_CHOICES.map((choice, order) => {
+    const percent = percents[choice.code] ?? 0
+    const count = counts[choice.code] ?? 0
+    const prevPercent = prevTally?.percents?.[choice.code] ?? 0
+    const diff = prevTally ? percent - prevPercent : null
+    return {
+      code: choice.code,
+      label: choice.label,
+      percent,
+      count,
+      isMine: myVerdict === choice.code,
+      diff,
+      deltaText: prevTally ? voteDeltaLabel(prevTally, tally, choice.code) : '',
+      order,
+    }
+  }).sort((a, b) => (b.percent - a.percent) || (a.order - b.order))
+}
+
 export function formatCaseDate(isoDate, todayDate = '') {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''))
   if (!match) return ''
