@@ -236,7 +236,8 @@
 .capture-full {
   position: relative;
   flex: 1;
-  min-height: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -244,6 +245,9 @@
 }
 
 .capture-full.consent-stage {
+  height: auto;
+  max-height: none;
+  min-height: 100dvh;
   background: var(--surface-white);
   overflow-y: auto;
 }
@@ -282,7 +286,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 56px 24px 112px;
+  padding: 60px 24px 92px;
   max-width: 560px;
   width: 100%;
   margin: 0 auto;
