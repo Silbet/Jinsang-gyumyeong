@@ -109,6 +109,7 @@ test('rejects invalid vote payloads client-side before sending requests', async 
 
 test('DailyCase.vue uses step verdict stamps and removes decorative sparkles and redundant severity chips', () => {
   const sfc = readFileSync(new URL('../src/records/DailyCase.vue', import.meta.url), 'utf8')
+  assert.match(sfc, /class="aura-backdrop"/)
   assert.match(sfc, /class="verdict-stamp is-step1"/)
   assert.match(sfc, /class="verdict-stamp is-step2"/)
   assert.match(sfc, /:disabled="!step2Unlocked"/)

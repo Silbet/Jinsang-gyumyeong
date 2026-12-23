@@ -126,6 +126,7 @@ onBeforeUnmount(() => abort.abort())
 
 <template>
   <div class="daily-root">
+    <div class="aura-backdrop" aria-hidden="true"></div>
     <div class="page-wrap animate-pop-in">
       <header class="daily-head">
         <span class="daily-kicker">오늘의 진상 사건</span>
