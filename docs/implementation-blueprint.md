@@ -1,7 +1,7 @@
 # 진상규명 최종 구현 기준 화면 설계서·ERD·아키텍처 명세
 
 작성일: 2026-12-23 (KST) · 관련 이슈: #88  
-기준 코드: `main`(`9211442`, Flyway V15) 및 연계 릴리스 PR #90(운영 리허설·응답 헤더), #91(해시 라우팅·활성 작업 복구), #92(대용량 동시 부하 측정), #93(채팅 분할 조회·근거 보강·전송 보호), #96(일일 업로드·AI 요청 상한)
+기준 코드: `main` (Flyway V15, PR #94 디자인 전면 개편 · #92 부하 측정 · #96 일일 상한 반영) 및 최종 릴리스 PR #90(운영 리허설·응답 헤더), #91(해시 라우팅·활성 작업 복구), #93(채팅 분할 조회·근거 보강·전송 보호)
 
 > **문서 경계**  
 > 이 문서는 팀의 기존 확정 기획([기획 목차](planning/README.md)) 및 디자인 시안([화면 명세](design/SCREEN-SPEC.md)) 원본을 변경하지 않고, **최종 구현 코드와 실제 스키마(V1~V15) 기준으로 화면·ERD·아키텍처·검증 현황을 대조 정리**한 기준서입니다.
@@ -36,7 +36,7 @@
 | 공통 계정 흐름 | `frontend/src/PasswordReset.vue` | 재설정 링크 요청 및 토큰 기반 새 비밀번호 저장 |
 | 공통 탈퇴 모달 | `frontend/src/WithdrawAccount.vue` | `<dialog>` 기반 삭제 범위 고지, `'회원 탈퇴'` 문구·비밀번호/5분 재인증 확인 |
 | 진단 컴포넌트 | `frontend/src/HealthStatus.vue` | API·DB 헬스 진단 UI |
-| 기록 통합 셸 | `frontend/src/records/RecordFlow.vue` | 3탭 내비게이션, 해시 라우팅, 필터·목록·상세·오디오 재생/다운로드·삭제·폴링 제어 |
+| 기록 통합 셸 | `frontend/src/records/RecordFlow.vue` | PC 좌측 사이드바 + 모바일 하단 3탭바·상단 미니바, 해시 라우팅, 필터·목록·PC 2단 상세·오디오 재생/다운로드·삭제·폴링 제어 |
 | 녹음·업로드 | `frontend/src/records/VoiceCapture.vue` | 마이크 녹음(Wake Lock, 10분 제한, 저음량/무음 모니터), 파일 업로드(영상 트랙 차단), 동의 |
 | 대본 검토 | `frontend/src/records/TranscriptReview.vue` | 최초 검토(`initial`) 및 보완(`supplement`) 공용, 화자 역할 지정, 선택/일괄 가림·되돌리기, 분할/병합/삭제·복원, 동시 발화 분리, 개인정보 후보 탐지 |
 | 분석 결과 | `frontend/src/records/AnalysisResult.vue` | 양측 등급·최종 판정·행동 별명(심각/위협 시 안전 모드로 양측 숨김)·근거·위로·조언·유보 안내 |
@@ -66,7 +66,7 @@
 | 비동기 작업 접수·조회 | 검토안: `POST /stt`, `POST /analyses` 202 응답 가정 | 동기 `/stt`·`/analyses` 유지 + 비동기 `POST /jobs`, `GET /jobs/{key}`, `GET /jobs/active`(PR #91) 병행 | `RecordCapacity` 전역 3/회원 2 한도 공유(#78) |
 | 비밀번호 재설정 테이블 | V2 `password_reset_token` 생성 | 실제 런타임은 V4 `password_reset`(회원당 1행 덮어쓰기) 사용 | V2 테이블은 스키마 호환성 유지를 위해 보존 |
 | 프론트엔드 라우팅 | `docs/design/SCREEN-SPEC.md`: 3탭 구조 정의(라우터 방식 미지정) | 해시 라우팅(`#record`, `#history`, `#history/:id`, `#account`) | 정적 SPA 단일 진입점(`/`)과 호환(PR #91) |
-| 디자인 시스템 개편 | `docs/design/DESIGN.md`, 이슈 #40·#41 진행 중 | 기능 중심 기본 UI(`style.css`, `shell.css`, `records.css`) 위에서 전체 기능·접근성·반응형 검증 완료 | #40·#41 브랜치 통합은 별도 디자인 작업 범위 |
+| 디자인 시스템·UI 스택 | `docs/design/DESIGN.md`, `SCREEN-SPEC.md` (이슈 #40·#41) | PR #94(`c9892f5`)로 Tailwind CSS v4, `lucide-vue-next`, Pretendard 웹폰트 CDN, 모바일 하단 3탭바·PC 좌측 사이드바·상세 2단 확장·안전 모드 오라·버블형 채팅 UI 전면 반영 완료 | 운영 CSP(`ProductionHeaders`, PR #90)에서 인라인 스타일 및 `https://cdn.jsdelivr.net` 허용으로 정합화 |
 
 ---
 
@@ -348,7 +348,7 @@ sequenceDiagram
 | 진입 인수 | 기본 실행(`local` 프로필만 허용) | `--spring.profiles.active=prod` 단일 인수 필수 |
 | DB 접속 | `127.0.0.1:3307/jinsang_dev` (`jinsang_app`, `compose.yaml`) | `jdbc:mysql://${JG_DB_HOST}:3306/jinsang_prod?sslMode=VERIFY_IDENTITY&...` (`jinsang_service`) |
 | 비밀값 주입 | 루트 `.env` (`application-local.yml` 전용 import) | `configtree:/run/secrets/` (`db-password`, `stt-key`, `analysis-key` 파일 마운트) |
-| 전송·쿠키·헤더 | 로컬 루프백 HTTP 허용, 사설 IP는 HTTPS(`scripts/phone.mjs`) | TLS 1.2/1.3 필수(`8443`), `Secure` 쿠키, `ProductionHeaders`(HSTS·CSP·Permissions-Policy·X-Frame-Options, PR #90) |
+| 전송·쿠키·헤더 | 로컬 루프백 HTTP 허용, 사설 IP는 HTTPS(`scripts/phone.mjs`) | TLS 1.2/1.3 필수(`8443`), `Secure` 쿠키, `ProductionHeaders`(HSTS·CSP[`'self'` + 인라인 스타일 + Pretendard `cdn.jsdelivr.net`]·Permissions-Policy·X-Frame-Options, PR #90) |
 | 원본 저장소 | 기본 DB `LONGBLOB` 청크 스트리밍 | 비공개 S3(`JG_AUDIO_BUCKET`, AES256, SHA-256 무결성 검증, 지연 삭제 재시도) |
 | 요청·음성 보호 | 개발 기본 비활성(테스트/설정으로 선택 활성) | `jg.limits.enabled=true`(분당·동시 + UTC 일일 상한 PR #96), `jg.audio.verify=true`(FFmpeg/FFprobe) 강제 |
 | 컨테이너 격리 | 로컬 Docker Compose DB만 사용 | `deploy/Dockerfile`(non-root `10001`), `deploy/compose.yaml`(`read_only`, `tmpfs /tmp`, `cap_drop: [ALL]`, `mem_limit: 2g`, `pids_limit: 256`) |
