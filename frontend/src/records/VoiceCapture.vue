@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { Mic, Upload, Download } from 'lucide-vue-next'
-import { monitor } from './level.js'
+import { BAR_COUNT, monitor } from './level.js'
 import {
   acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, exceedsDuration, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
   watchCaptureVisibility,
@@ -14,6 +14,12 @@ const phase = ref('idle')
 const error = ref('')
 const elapsed = ref(0)
 const quiet = ref(false)
+const emptyWave = () => new Array(BAR_COUNT).fill(0)
+const waveLevels = ref(emptyWave())
+const liveWaveReady = ref(false)
+const activeVoice = computed(() =>
+  phase.value === 'recording' && liveWaveReady.value && waveLevels.value.some(v => v >= 0.08),
+)
 const timedOut = ref(false)
 const discard = ref(false)
 const consent = ref(false)
@@ -42,6 +48,8 @@ let recorder, stream, timer, unsubscribe
 function release() {
   stopMonitor?.()
   stopMonitor = null
+  waveLevels.value = emptyWave()
+  liveWaveReady.value = false
   clearTimeout(stopFallback)
   lock?.release().catch(() => {})
   lock = null
@@ -205,7 +213,23 @@ async function start() {
       }
     }
     recorder.start(1000)
-    stopMonitor = monitor(stream, value => { quiet.value = value })
+    stopMonitor = monitor(
+      stream,
+      value => { quiet.value = value },
+      globalThis.AudioContext,
+      levels => {
+        if (Array.isArray(levels) && levels.length === BAR_COUNT) {
+          liveWaveReady.value = true
+          waveLevels.value = waveLevels.value.map((prev, i) => {
+            const next = levels[i]
+            return next >= prev ? next : Math.max(0, prev * 0.62 + next * 0.38)
+          })
+        } else {
+          liveWaveReady.value = false
+          waveLevels.value = emptyWave()
+        }
+      },
+    )
     phase.value = 'recording'
     keepAwake(current)
     timer = setInterval(() => {
@@ -266,7 +290,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
           <div class="live-pill" role="status">
             <span class="live-dot"></span>
             <span v-if="phase === 'requesting'">마이크 권한을 확인하고 있어요</span>
-            <span v-else-if="phase === 'recording'">{{ quiet ? '소리가 잘 들리지 않아요' : '녹음 중이에요' }}</span>
+            <span v-else-if="phase === 'recording'">{{ quiet ? '소리가 잘 들리지 않아요' : activeVoice ? '음성 입력 중 · 녹음 중' : '녹음 중이에요' }}</span>
             <span v-else-if="phase === 'finishing'">녹음을 마무리하고 있어요</span>
             <span v-else>녹음 준비됐어요</span>
           </div>
@@ -296,8 +320,17 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
             <Mic v-else :size="38" :stroke-width="2.1" aria-hidden="true" />
           </button>
 
-          <div class="live-bars" aria-hidden="true">
-            <div v-for="n in 13" :key="n" class="live-bar"></div>
+          <div
+            class="live-bars"
+            :class="{ 'is-live-audio': isRecording && liveWaveReady, 'is-fallback': isRecording && !liveWaveReady }"
+            aria-hidden="true"
+          >
+            <div
+              v-for="(level, idx) in waveLevels"
+              :key="idx"
+              class="live-bar"
+              :style="isRecording && liveWaveReady ? { '--bar-level': level } : undefined"
+            ></div>
           </div>
         </div>
 
