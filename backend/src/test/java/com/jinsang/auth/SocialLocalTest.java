@@ -39,6 +39,60 @@ class SocialLocalTest {
         var props = configuration();
         props.setActiveProfiles("test");
         assertThat(new SocialProviders(props).available()).isFalse();
+        props.setActiveProfiles("prod");
+        assertThat(new SocialProviders(props).available()).isFalse();
+    }
+
+    @Test
+    void railwayDemoProfileAllowsOnlyMatchingPublicHttpsDomain() throws Exception {
+        var env = new MockEnvironment()
+                .withProperty("RAILWAY_PUBLIC_DOMAIN", "demo.up.railway.app")
+                .withProperty("JG_OAUTH_ORIGIN", "https://demo.up.railway.app")
+                .withProperty("JG_OAUTH_GOOGLE_ENABLED", "true")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_ID", "synthetic-google-id")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_SECRET", "synthetic-google-secret");
+        env.setActiveProfiles("railway-demo");
+
+        var providers = new SocialProviders(env);
+        assertThat(providers.available()).isTrue();
+        assertThat(providers.findByRegistrationId("google").getRedirectUri())
+                .isEqualTo("https://demo.up.railway.app/api/login/oauth2/code/google");
+
+        var matchingRequest = new MockHttpServletRequest();
+        matchingRequest.setScheme("https");
+        matchingRequest.setServerName("demo.up.railway.app");
+        matchingRequest.setServerPort(443);
+        assertThat(providers.requestMatches(matchingRequest)).isTrue();
+
+        var wrongHostRequest = new MockHttpServletRequest();
+        wrongHostRequest.setScheme("https");
+        wrongHostRequest.setServerName("other.up.railway.app");
+        wrongHostRequest.setServerPort(443);
+        assertThat(providers.requestMatches(wrongHostRequest)).isFalse();
+
+        var mvc = MockMvcBuilders.standaloneSetup(new SocialFlow(providers, mock(SocialAccounts.class))).build();
+        mvc.perform(get("https://demo.up.railway.app:443/api/v1/social/providers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.google").value(true))
+                .andExpect(jsonPath("$.kakao").value(false));
+
+        var mismatchedOrigin = new MockEnvironment()
+                .withProperty("RAILWAY_PUBLIC_DOMAIN", "demo.up.railway.app")
+                .withProperty("JG_OAUTH_ORIGIN", "https://evil.example.invalid")
+                .withProperty("JG_OAUTH_GOOGLE_ENABLED", "true")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_ID", "synthetic-google-id")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_SECRET", "synthetic-google-secret");
+        mismatchedOrigin.setActiveProfiles("railway-demo");
+        assertThat(new SocialProviders(mismatchedOrigin).available()).isFalse();
+
+        var httpOrigin = new MockEnvironment()
+                .withProperty("RAILWAY_PUBLIC_DOMAIN", "demo.up.railway.app")
+                .withProperty("JG_OAUTH_ORIGIN", "http://demo.up.railway.app")
+                .withProperty("JG_OAUTH_GOOGLE_ENABLED", "true")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_ID", "synthetic-google-id")
+                .withProperty("JG_OAUTH_GOOGLE_CLIENT_SECRET", "synthetic-google-secret");
+        httpOrigin.setActiveProfiles("railway-demo");
+        assertThat(new SocialProviders(httpOrigin).available()).isFalse();
     }
 
     @Test

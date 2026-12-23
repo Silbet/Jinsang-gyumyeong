@@ -18,9 +18,9 @@ class SocialProviders implements ClientRegistrationRepository {
     private final Map<String, ClientRegistration> enabled;
 
     SocialProviders(Environment environment) {
-        this.origin = localOrigin(environment.getProperty("JG_OAUTH_ORIGIN"));
+        this.origin = resolveOrigin(environment);
         Map<String, ClientRegistration> registrations = new LinkedHashMap<>();
-        if (origin != null && environment.matchesProfiles("local")) {
+        if (origin != null) {
             for (String provider : List.of("google", "kakao", "naver")) {
                 String prefix = "JG_OAUTH_" + provider.toUpperCase(Locale.ROOT);
                 if (!"true".equals(environment.getProperty(prefix + "_ENABLED"))) continue;
@@ -37,8 +37,16 @@ class SocialProviders implements ClientRegistrationRepository {
     String origin() { return origin; }
 
     boolean requestMatches(jakarta.servlet.http.HttpServletRequest request) {
-        return origin != null && origin.equals(request.getScheme() + "://" + request.getServerName()
-                + ":" + request.getServerPort());
+        return origin != null && origin.equals(requestOrigin(request));
+    }
+
+    static String requestOrigin(jakarta.servlet.http.HttpServletRequest request) {
+        String scheme = request.getScheme();
+        int port = request.getServerPort();
+        boolean defaultPort = ("https".equals(scheme) && port == 443) || ("http".equals(scheme) && port == 80);
+        return defaultPort
+                ? scheme + "://" + request.getServerName()
+                : scheme + "://" + request.getServerName() + ":" + port;
     }
 
     boolean available() { return !enabled.isEmpty(); }
@@ -50,10 +58,30 @@ class SocialProviders implements ClientRegistrationRepository {
         return value != null && value.matches("[A-Za-z0-9._~-]{8,256}");
     }
 
+    private static String resolveOrigin(Environment environment) {
+        String candidate = environment.getProperty("JG_OAUTH_ORIGIN");
+        if (environment.matchesProfiles("local")) {
+            return localOrigin(candidate);
+        }
+        if (environment.matchesProfiles("railway-demo")) {
+            return railwayDemoOrigin(candidate, environment.getProperty("RAILWAY_PUBLIC_DOMAIN"));
+        }
+        return null;
+    }
+
     static String localOrigin(String candidate) {
         if (candidate == null || !candidate.matches("http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}")) return null;
         URI value = URI.create(candidate);
         return value.getPort() <= 65535 ? candidate : null;
+    }
+
+    static String railwayDemoOrigin(String candidate, String publicDomain) {
+        if (candidate == null || publicDomain == null
+                || !publicDomain.matches("[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")) {
+            return null;
+        }
+        String expected = "https://" + publicDomain;
+        return expected.equals(candidate) ? expected : null;
     }
 
     private ClientRegistration registration(String provider, String id, String secret) {
