@@ -7,7 +7,7 @@ import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 import { privacyHints, maskHint } from './privacy.js'
 import {
-  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, customerProfile, difficultyMeta, evaluateSimulator,
+  DIFFICULTY_FILTERS, WORKPLACE_FILTERS, buildDisplayMessages, customerProfile, difficultyMeta, evaluateSimulator,
   fetchScenarios, filterScenarios, moodBadge, outcomeBadge, sendSimulatorTurn, simulatorApi,
   simulatorMessage, tensionTone,
 } from './simulator.js'
@@ -35,6 +35,7 @@ const safetyNotice = ref('')
 const finished = ref(false)
 const oneTurnClear = ref(false)
 const draft = ref('')
+const pendingReply = ref('')
 const confirmed = ref(true)
 const busy = ref(false)
 const evaluating = ref(false)
@@ -55,6 +56,7 @@ const filteredScenarios = computed(() =>
   filterScenarios(catalog.value?.scenarios, workplace.value, difficulty.value),
 )
 const activeProfile = computed(() => customerProfile(activeScenario.value))
+const displayMessages = computed(() => buildDisplayMessages(messages.value, pendingReply.value))
 const hints = computed(() => privacyHints(draft.value))
 const trimmedLen = computed(() => draft.value.trim().length)
 const employeeTurnCount = computed(() => messages.value.filter(m => m.speaker === 'EMPLOYEE').length)
@@ -97,7 +99,10 @@ function startScenario(scenario) {
   finished.value = false
   oneTurnClear.value = false
   draft.value = ''
+  pendingReply.value = ''
   confirmed.value = true
+  busy.value = false
+  evaluating.value = false
   evaluation.value = null
   error.value = ''
 }
@@ -106,6 +111,9 @@ function backToLobby() {
   sessionGen++
   activeScenario.value = null
   messages.value = []
+  pendingReply.value = ''
+  busy.value = false
+  evaluating.value = false
   evaluation.value = null
   error.value = ''
 }
@@ -122,8 +130,16 @@ async function submitReply(text, isQuickChoice = false) {
 
   const gen = sessionGen
   const historyBefore = serializeHistory()
+  const previousDraft = draft.value
+  pendingReply.value = clean
+  if (!isQuickChoice) draft.value = ''
   busy.value = true
   error.value = ''
+  nextTick(() => {
+    if (gen === sessionGen && !abort.signal.aborted) {
+      chatEnd.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    }
+  })
   try {
     const res = await sendSimulatorTurn(api, {
       scenarioCode: activeScenario.value.code,
@@ -134,6 +150,7 @@ async function submitReply(text, isQuickChoice = false) {
       customInput: !isQuickChoice,
     })
     if (gen !== sessionGen || abort.signal.aborted) return
+    pendingReply.value = ''
     messages.value.push({ speaker: 'EMPLOYEE', text: clean, coaching: res.turnCoaching })
     messages.value.push({
       speaker: 'CUSTOMER',
@@ -150,7 +167,7 @@ async function submitReply(text, isQuickChoice = false) {
       safetyMode.value = true
       if (res.safetyNotice) safetyNotice.value = res.safetyNotice
     }
-    draft.value = ''
+    if (isQuickChoice) draft.value = ''
     busy.value = false
     await nextTick()
     chatEnd.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
@@ -159,10 +176,15 @@ async function submitReply(text, isQuickChoice = false) {
     }
   } catch (err) {
     if (gen !== sessionGen || abort.signal.aborted) return
+    pendingReply.value = ''
+    if (!isQuickChoice && !draft.value) draft.value = previousDraft
     if (err?.status === 401) return emit('expired')
     error.value = simulatorMessage(err)
   } finally {
-    if (gen === sessionGen) busy.value = false
+    if (gen === sessionGen) {
+      pendingReply.value = ''
+      busy.value = false
+    }
   }
 }
 
@@ -374,7 +396,7 @@ onBeforeUnmount(() => {
 
         <!-- 대화 로그 (카카오톡 스타일 손님 프로필) -->
         <section class="section-block chat-stage" aria-label="시뮬레이션 대화">
-          <div v-for="(msg, idx) in messages" :key="idx" class="chat-turn" :class="msg.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'">
+          <div v-for="(msg, idx) in displayMessages" :key="idx" class="chat-turn" :class="msg.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'">
             <template v-if="msg.speaker === 'CUSTOMER'">
               <div class="kakao-avatar" :class="{ 'is-safety': activeProfile.isSafety }" aria-hidden="true">
                 <svg
