@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 @Service
 class BehaviorDexService {
     private static final String DISCLAIMER =
-            "진상 도감은 특정 사람을 낙인찍기 위한 분류가 아니라, 갈등을 키우는 문제 행동 패턴을 알아보고 안전하게 대응하기 위한 학습 도감이에요.";
+            "진상 도감은 특정 사람을 낙인찍기 위한 분류가 아니라, 판단기준(rules-v1) 8개 행동 유형의 경계와 안전한 대응법을 고객·직원 동일 기준으로 익히는 학습 도감이에요.";
 
     private final JdbcTemplate jdbc;
     private final BehaviorDexCatalog catalog;
@@ -28,28 +28,38 @@ class BehaviorDexService {
     DexView readDex(long memberId) {
         Map<String, Instant> unlocked = unlockedCodes(memberId);
         Map<String, Integer> unlockedPerCategory = new LinkedHashMap<>();
+        Map<String, Integer> totalPerCategory = new LinkedHashMap<>();
         for (BehaviorDexCatalog.CategoryMeta meta : BehaviorDexCatalog.CATEGORIES) {
             unlockedPerCategory.put(meta.code(), 0);
+            totalPerCategory.put(meta.code(), 0);
         }
 
         List<DexEntryView> items = new ArrayList<>(catalog.all().size());
         int unlockedCount = 0;
         for (BehaviorDexCatalog.BehaviorEntry entry : catalog.all()) {
+            totalPerCategory.merge(entry.categoryCode(), 1, Integer::sum);
             Instant unlockedAt = unlocked.get(entry.code());
             boolean isUnlocked = unlockedAt != null;
             if (isUnlocked) {
                 unlockedCount++;
                 unlockedPerCategory.merge(entry.categoryCode(), 1, Integer::sum);
             }
-            // Spoiler-free: keep detailed guide and tricky case sealed until unlocked via quiz.
+            // Spoiler-free: keep detailed basis, traits, tricky case, and guide sealed until unlocked via quiz.
             items.add(new DexEntryView(
                     entry.code(),
                     entry.categoryCode(),
                     entry.category(),
+                    entry.secondaryCategory(),
                     entry.name(),
                     entry.tagline(),
+                    entry.severityLevel(),
+                    entry.safetyAlert(),
+                    entry.iconKey(),
+                    entry.ruleIds(),
+                    entry.appliesTo(),
                     isUnlocked,
                     unlockedAt,
+                    isUnlocked ? entry.ruleBasis() : null,
                     isUnlocked ? entry.traits() : null,
                     isUnlocked ? entry.trickyCase() : null,
                     isUnlocked ? entry.responseGuide() : null,
@@ -64,7 +74,8 @@ class BehaviorDexService {
         List<CategoryProgress> categories = BehaviorDexCatalog.CATEGORIES.stream()
                 .map(meta -> {
                     int count = unlockedPerCategory.getOrDefault(meta.code(), 0);
-                    return new CategoryProgress(meta.code(), meta.label(), count, 8, percent(count, 8));
+                    int catTotal = totalPerCategory.getOrDefault(meta.code(), meta.expectedCount());
+                    return new CategoryProgress(meta.code(), meta.label(), count, catTotal, percent(count, catTotal));
                 })
                 .toList();
 
@@ -139,8 +150,11 @@ class BehaviorDexService {
 
     public record CategoryProgress(String code, String label, int unlockedCount, int totalCount, int completionPercent) {}
 
-    public record DexEntryView(String code, String categoryCode, String category, String name, String tagline,
-                               boolean unlocked, Instant unlockedAt, List<String> traits,
+    public record DexEntryView(String code, String categoryCode, String category, String secondaryCategory,
+                               String name, String tagline, String severityLevel, boolean safetyAlert,
+                               String iconKey, List<String> ruleIds, String appliesTo,
+                               boolean unlocked, Instant unlockedAt, String ruleBasis,
+                               List<String> traits,
                                BehaviorDexCatalog.TrickyCase trickyCase,
                                BehaviorDexCatalog.ResponseGuide responseGuide,
                                String quizQuestion, List<String> quizOptions, String quizExplanation) {}
