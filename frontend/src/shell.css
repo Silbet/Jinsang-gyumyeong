@@ -398,8 +398,9 @@
 
 /* 계정 관리(내 정보 탭 내부) */
 .account-page {
-  max-width: 560px;
-  padding: 40px 24px 112px;
+  width: 100%;
+  max-width: 640px;
+  padding: 68px 24px 112px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -408,8 +409,9 @@
 
 @media (min-width: 1024px) {
   .account-page {
-    padding: 48px 48px 56px;
-    margin: 0;
+    max-width: 680px;
+    padding: 52px 48px 64px;
+    margin: 0 auto;
   }
 }
 
