@@ -151,11 +151,11 @@ onBeforeUnmount(() => {
       <header class="dex-head">
         <span class="eyebrow-label">
           <BookOpen :size="14" style="color: var(--accent-coral)" aria-hidden="true" />
-          진상 도감 · 판단기준 {{ dex?.totalCount ?? 42 }}종 (8개 공식 유형)
+          진상 도감 · 행동 유형 {{ dex?.totalCount ?? 32 }}종
         </span>
         <h1 class="page-title">사람이 아닌<br />문제 행동 경계를 알아봐요</h1>
         <p class="page-desc">
-          진상규명 판단기준(rules-v1)의 8개 공식 행동 유형과 19개 규칙을 고객·직원 동일 기준으로 익히는 학습 도감이에요. 심각 위험은 캐릭터 대신 안전 경보로 구분해 안내해요.
+          진상규명 판단기준(rules-v1)의 4개 핵심 행동 유형과 32종 패턴을 고객·직원 동일 기준으로 익히는 학습 도감이에요.
         </p>
       </header>
 
@@ -404,7 +404,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 42종 도감 목록 -->
+        <!-- 32종 도감 목록 -->
         <section class="section-block">
           <div class="section-kicker">
             <span>행동 유형 목록</span>

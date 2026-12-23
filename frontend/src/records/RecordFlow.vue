@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Mic, Scale, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
 import { safetyFirst } from './nicknames.js'
+import { unlockFromDetail } from './dexQuiz.js'
 import { clock } from './capture.js'
 import { buildTranscriptHighlights, isPlayableTurn, splitQuote, stopAtEnd } from './evidence.js'
 import { measurement } from './measurement.js'
@@ -13,6 +14,7 @@ import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import ResultReveal from './ResultReveal.vue'
+import WaitingQuiz from './WaitingQuiz.vue'
 import DailyCase from './DailyCase.vue'
 import ToneLaundry from './ToneLaundry.vue'
 import BehaviorDex from './BehaviorDex.vue'
@@ -30,6 +32,31 @@ const qa = location.protocol === 'https:' && window.isSecureContext &&
 const screen = ref('record')
 const active = ref(false)
 const waiting = ref('')
+const STT_MESSAGES = [
+  '대화를 글로 옮기고 있어요',
+  '화자를 분리하고 있어요',
+  '대본을 정리하고 있어요',
+]
+const sttMessageIndex = ref(0)
+let sttMessageTimer = null
+const isSttWaiting = computed(() => waiting.value === '대화를 글로 옮기고 있어요')
+const isAnalysisWaiting = computed(() =>
+  waiting.value === '양측 발언과 근거를 살피고 있어요' ||
+  waiting.value === '양측 발언을 살피고 있어요',
+)
+const displayedWaiting = computed(() =>
+  isSttWaiting.value ? STT_MESSAGES[sttMessageIndex.value] : waiting.value,
+)
+watch(isSttWaiting, activeStt => {
+  clearInterval(sttMessageTimer)
+  sttMessageTimer = null
+  sttMessageIndex.value = 0
+  if (activeStt) {
+    sttMessageTimer = setInterval(() => {
+      sttMessageIndex.value = (sttMessageIndex.value + 1) % STT_MESSAGES.length
+    }, 1800)
+  }
+})
 const error = ref('')
 const reloadSuggested = ref(false)
 const entries = ref([])
@@ -323,8 +350,11 @@ async function refresh(snapshot = null) {
   if (token !== generation) return
   if (data.recordId !== id.value || !Object.hasOwn(states, data.status)) throw new Error('Detail')
   jobs.value = current
-  if (data.status === 'COMPLETED' && data.result && new URLSearchParams(location.search).get('reveal') === '1') {
-    showReveal.value = true
+  if (data.status === 'COMPLETED' && data.result) {
+    unlockFromDetail(props.memberId, data)
+    if (new URLSearchParams(location.search).get('reveal') === '1') {
+      showReveal.value = true
+    }
   }
   detail.value = data
   qa?.result(data)
@@ -449,7 +479,7 @@ function leave() {
 }
 
 defineExpose({ focusPanel, leave, goHome: () => navigate('record') })
-onBeforeUnmount(() => { cancelPending(); abort.abort() })
+onBeforeUnmount(() => { clearInterval(sttMessageTimer); cancelPending(); abort.abort() })
 const player = ref(null)
 
 async function listen(startMs, endMs) {
@@ -1022,10 +1052,13 @@ async function downloadAudio() {
         />
       </Transition>
 
-      <!-- 오브(Orb) 로딩 오버레이 -->
+      <!-- 오브(Orb) 로딩 오버레이 (AI 분석 대기 중에는 진상도감 퀴즈, STT는 단계별 문구 표시) -->
       <div v-if="waiting" class="orb-overlay" role="status">
-        <div class="orb-visual"></div>
-        <div class="orb-text">{{ waiting }}</div>
+        <WaitingQuiz v-if="isAnalysisWaiting" :member-id="props.memberId" :status-text="waiting" />
+        <template v-else>
+          <div class="orb-visual"></div>
+          <div class="orb-text">{{ displayedWaiting }}</div>
+        </template>
       </div>
 
       <!-- 전역 오류 배너 -->

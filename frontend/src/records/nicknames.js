@@ -1,4 +1,4 @@
-const catalog = {
+export const NICKNAME_CATALOG = {
   'v2:A01': { example: '나한테만 규정 빼 줘', type: '보상·특혜 압박', name: '나만예외 대왕', sheet: 'o', box: '5 6 302 302' },
   'v2:A02': { example: '없는 사은품도 내놔', type: '보상·특혜 압박', name: '덤까지 요정', sheet: 'o', box: '309 5 315 307' },
   'v2:A03': { example: '쓴 기록도 지워 줘', type: '보상·특혜 압박', name: '규정 지우개', sheet: 'o', box: '631 4 294 307' },
@@ -41,7 +41,7 @@ const additionalTypes = {
 
 export function nicknameArt(code) {
   const key = String(code ?? '').startsWith('v2:') ? code : `v2:${code}`
-  return Object.hasOwn(catalog, key) ? catalog[key] : null
+  return Object.hasOwn(NICKNAME_CATALOG, key) ? NICKNAME_CATALOG[key] : null
 }
 
 export function safetyFirst(result) {
@@ -58,10 +58,10 @@ export function nicknames({ status, result, transcript }) {
   const used = new Set()
   const turns = new Map(transcript.turns.map(t => [t.turnId, t]))
   result.findings.forEach((f, i) => {
-    if (typeof f.nicknameCode !== 'string' || !Object.hasOwn(catalog, f.nicknameCode) ||
+    if (typeof f.nicknameCode !== 'string' || !Object.hasOwn(NICKNAME_CATALOG, f.nicknameCode) ||
         used.has(f.role) ||
         !['EMPLOYEE', 'CUSTOMER'].includes(f.role)) return
-    const card = catalog[f.nicknameCode]
+    const card = NICKNAME_CATALOG[f.nicknameCode]
     const staff = f.role === 'EMPLOYEE'
     const matches = card.type === f.type || (!!f.type && additionalTypes[f.nicknameCode] === f.type)
     if (!matches || f.level !== 'CAUTION' ||

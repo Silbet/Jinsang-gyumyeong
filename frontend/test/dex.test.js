@@ -16,65 +16,65 @@ test('nicknameArt resolves all 32 original behavior codes A01..D08 with sprite m
       assert.match(art.box, /^\d+ \d+ \d+ \d+$/)
     }
   }
+  assert.equal(nicknameArt('E01'), null)
   assert.equal(nicknameArt('F01'), null)
   assert.equal(nicknameArt('Z99'), null)
 })
 
-test('category shapes, severity badges, and filters cover all 6 categories including safety alerts', () => {
-  assert.equal(DEX_CATEGORIES.length, 7)
+test('category shapes, severity badges, and filters cover all 4 categories (32 entries)', () => {
+  assert.equal(DEX_CATEGORIES.length, 5)
   assert.equal(dexShapeClass('A', false), 'shape-squircle')
   assert.equal(dexShapeClass('B', false), 'shape-circle')
   assert.equal(dexShapeClass('C', false), 'shape-leaf')
   assert.equal(dexShapeClass('D', false), 'shape-sharp')
-  assert.equal(dexShapeClass('E', false), 'shape-badge')
-  assert.equal(dexShapeClass('E', true), 'shape-shield')
-  assert.equal(dexShapeClass('F', true), 'shape-shield')
   assert.equal(severityBadge('SEVERE').tone, 'danger')
   assert.equal(severityBadge('CAUTION_TO_SEVERE').tone, 'escalate')
   assert.equal(severityBadge('CAUTION').tone, 'warn')
 
   const sample = [
     { code: 'A01', categoryCode: 'A', unlocked: true },
-    { code: 'E03', categoryCode: 'E', unlocked: false },
-    { code: 'F01', categoryCode: 'F', unlocked: true },
+    { code: 'B03', categoryCode: 'B', unlocked: false },
+    { code: 'D01', categoryCode: 'D', unlocked: true },
   ]
   assert.equal(filterDexItems(sample, 'ALL', 'ALL').length, 3)
-  assert.equal(filterDexItems(sample, 'F', 'ALL').length, 1)
+  assert.equal(filterDexItems(sample, 'D', 'ALL').length, 1)
   assert.equal(filterDexItems(sample, 'ALL', 'UNLOCKED').length, 2)
-  assert.deepEqual(filterDexItems(sample, 'E', 'LOCKED').map(i => i.code), ['E03'])
+  assert.deepEqual(filterDexItems(sample, 'B', 'LOCKED').map(i => i.code), ['B03'])
 })
 
-test('dexApi sends headers, accepts extended E/F codes, validates schemas, and rejects invalid inputs', async () => {
+test('dexApi sends headers, validates 32-entry codes, and rejects invalid inputs', async () => {
   const calls = []
   const fetcher = async (url, init) => {
     calls.push({ url, init })
     if (url === '/api/v1/behavior-dex') {
       return new Response(JSON.stringify({
-        unlockedCount: 0, totalCount: 42, completionPercent: 0, categories: [], items: [], disclaimer: '학습 도감',
+        unlockedCount: 0, totalCount: 32, completionPercent: 0, categories: [], items: [], disclaimer: '학습 도감',
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
-    if (url === '/api/v1/behavior-dex/F01/quiz') {
+    if (url === '/api/v1/behavior-dex/A01/quiz') {
       return new Response(JSON.stringify({
-        code: 'F01', correct: true, newlyUnlocked: true, unlocked: true, explanation: '안전 최우선',
-        dex: { unlockedCount: 1, totalCount: 42, completionPercent: 2, categories: [], items: [] },
+        code: 'A01', correct: true, newlyUnlocked: true, unlocked: true, explanation: '규정 안내',
+        dex: { unlockedCount: 1, totalCount: 32, completionPercent: 3, categories: [], items: [] },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
     return new Response(null, { status: 404 })
   }
   const api = dexApi(5, new AbortController().signal, fetcher)
   const dex = await fetchBehaviorDex(api)
-  assert.equal(dex.totalCount, 42)
+  assert.equal(dex.totalCount, 32)
   assert.equal(calls[0].init.headers['X-Jinsang-Member'], '5')
   assert.equal(calls[0].init.headers['X-Jinsang-Request'], undefined)
 
-  const quiz = await submitDexQuiz(api, 'F01', 1)
+  const quiz = await submitDexQuiz(api, 'A01', 1)
   assert.equal(quiz.correct, true)
   assert.equal(quiz.dex.unlockedCount, 1)
   assert.equal(calls[1].init.method, 'POST')
   assert.equal(calls[1].init.headers['X-Jinsang-Request'], '1')
 
+  await assert.rejects(() => submitDexQuiz(api, 'E01', 0), err => err.code === 'INVALID_DEX_REQUEST')
+  await assert.rejects(() => submitDexQuiz(api, 'F01', 0), err => err.code === 'INVALID_DEX_REQUEST')
   await assert.rejects(() => submitDexQuiz(api, 'Z99', 0), err => err.code === 'INVALID_DEX_REQUEST')
-  await assert.rejects(() => submitDexQuiz(api, 'F01', 3), err => err.code === 'INVALID_DEX_REQUEST')
-  await assert.rejects(() => submitDexQuiz(async () => ({}), 'F01', 0), /Malformed quiz response/)
+  await assert.rejects(() => submitDexQuiz(api, 'A01', 3), err => err.code === 'INVALID_DEX_REQUEST')
+  await assert.rejects(() => submitDexQuiz(async () => ({}), 'A01', 0), /Malformed quiz response/)
   assert.match(dexMessage({ code: 'INVALID_DEX_REQUEST' }), /선택한 답/)
 })

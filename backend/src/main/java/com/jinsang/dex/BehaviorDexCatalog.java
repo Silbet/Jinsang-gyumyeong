@@ -14,14 +14,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 class BehaviorDexCatalog {
-    static final int EXPECTED_TOTAL = 42;
+    static final int EXPECTED_TOTAL = 32;
     static final List<CategoryMeta> CATEGORIES = List.of(
             new CategoryMeta("A", "보상·특혜 압박", 8),
             new CategoryMeta("B", "폭언·모욕", 8),
             new CategoryMeta("C", "반복 요구·운영 방해", 8),
-            new CategoryMeta("D", "수칙 위반·타인 방해", 8),
-            new CategoryMeta("E", "강요·사생활·권한 경계", 6),
-            new CategoryMeta("F", "안전 경보 · 심각 위험", 4));
+            new CategoryMeta("D", "수칙 위반·타인 방해", 8));
     private static final Set<String> SEVERITY_LEVELS = Set.of("CAUTION", "CAUTION_TO_SEVERE", "SEVERE");
     private static final Set<String> ICON_KEYS = Set.of(
             "sprite", "scale", "eye-off", "ban", "user-x", "hammer",
@@ -69,7 +67,7 @@ class BehaviorDexCatalog {
         Map<String, Integer> perCategory = new LinkedHashMap<>();
         Map<String, BehaviorEntry> seen = new LinkedHashMap<>();
         for (BehaviorEntry entry : loaded) {
-            if (entry.code() == null || !entry.code().matches("^[A-F]0[1-8]$") || seen.containsKey(entry.code())) {
+            if (entry.code() == null || !entry.code().matches("^[A-D]0[1-8]$") || seen.containsKey(entry.code())) {
                 throw new IllegalStateException("Invalid or duplicate dex code: " + entry.code());
             }
             CategoryMeta meta = categoryByCode.get(entry.categoryCode());
