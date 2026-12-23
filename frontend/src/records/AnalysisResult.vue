@@ -75,18 +75,18 @@ const TYPE_FALLBACK_CODE = {
 }
 
 const heroBadge = computed(() => {
-  if (safety.value || !badges.value.size) return null
-  const [index, badge] = badges.value.entries().next().value
-  const finding = props.detail.result?.findings?.[index]
-  return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
-})
-
-const heroFallbackArt = computed(() => {
-  if (safety.value || heroBadge.value) return null
+  if (safety.value) return null
+  if (badges.value.size) {
+    const [index, badge] = badges.value.entries().next().value
+    const finding = props.detail.result?.findings?.[index]
+    return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+  }
   const findings = props.detail.result?.findings ?? []
   const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
   if (!hit) return null
-  return NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]] ?? null
+  const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
+  if (!card) return null
+  return { ...card, roleLabel: hit.role === 'EMPLOYEE' ? '직원' : '고객' }
 })
 
 const turns = computed(() => props.detail.transcript?.turns ?? [])
@@ -216,25 +216,6 @@ async function copyAdvice(text) {
       <h1 v-else-if="safety" class="hero-verdict">
         {{ verdicts[detail.result.verdict] || '안전 대응이 먼저 필요해요' }}
       </h1>
-      <div v-else-if="heroFallbackArt" class="hero-badge-layout">
-        <div class="hero-badge-copy">
-          <h1 class="hero-verdict">
-            {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
-          </h1>
-        </div>
-        <svg
-          :viewBox="heroFallbackArt.box"
-          width="184"
-          height="184"
-          aria-hidden="true"
-          preserveAspectRatio="xMidYMid meet"
-          overflow="hidden"
-          class="hero-badge-art"
-        >
-          <image v-if="heroFallbackArt.sheet === 'o'" :href="firstSheet" width="1254" height="1254" />
-          <image v-else :href="secondSheet" width="1402" height="1122" />
-        </svg>
-      </div>
       <h1 v-else class="hero-verdict">
         {{ verdicts[detail.result.verdict] || '방금 대화, 이렇게 살펴봤어요' }}
       </h1>
