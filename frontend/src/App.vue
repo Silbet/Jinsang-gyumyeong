@@ -53,7 +53,7 @@ const busy = ref(false)
 const emailField = ref(null)
 const passwordField = ref(null)
 const confirmationField = ref(null)
-const heading = computed(() => mode.value === 'signup' ? '계정을 만들어 볼까요?' : '다시 만나 반가워요')
+const heading = computed(() => mode.value === 'signup' ? '계정을 만들어 볼까요?' : '이메일로 로그인해 주세요')
 
 function clearError() {
   error.value = ''
@@ -519,20 +519,20 @@ onMounted(() => {
 
       <div v-else class="auth-grid animate-pop-in">
         <section class="auth-intro">
-          <span class="eyebrow-tag"><span class="brand-dot"></span> AI 대화 돌아보기</span>
+          <span class="eyebrow-tag"><span class="brand-dot"></span> 진상규명 · AI 대화 판정</span>
           <h2>
-            어려웠던 대화,<br />
-            <span class="text-accent-gradient">시원하게</span><br />
-            정리해 드려요
+            방금 그 말,<br />
+            <span class="text-accent-gradient">진상일까</span><br />
+            판정해 드려요
           </h2>
           <p>
-            방금 겪은 대화를 녹음하면 양측 발언을 같은 기준으로 살피고, 근거와 다음 대응 문구까지 한눈에 정리해 드려요.
+            직원도 고객도 같은 기준으로 살펴, 누가 선을 넘었는지 근거와 대응 문구까지 정리해요.
           </p>
         </section>
 
         <section class="auth-panel">
-          <h1>{{ heading }}</h1>
-          <p class="auth-sub">{{ mode === 'signup' ? '이메일과 비밀번호만 있으면 바로 시작해요.' : '이메일로 로그인해 주세요.' }}</p>
+          <h1 class="auth-panel-title">{{ heading }}</h1>
+          <p v-if="mode === 'signup'" class="auth-sub">이메일과 비밀번호만 있으면 바로 시작해요.</p>
           <p v-if="notice" role="status" class="banner-notice">{{ notice }}</p>
           <p v-if="error" id="auth-error" role="alert" class="banner-alert">{{ error }}</p>
 
@@ -600,36 +600,51 @@ onMounted(() => {
             </button>
           </form>
 
+          <div class="account-links auth-link-row">
+            <button v-if="mode === 'login'" type="button" class="inline-link" :disabled="busy" @click="openReset">
+              비밀번호를 잊으셨나요?
+            </button>
+            <span v-else></span>
+            <button type="button" class="inline-link" :disabled="busy" @click="switchMode(mode === 'signup' ? 'login' : 'signup')">
+              {{ mode === 'signup' ? '이미 계정이 있어요' : '처음이신가요?' }}
+            </button>
+          </div>
+
           <div class="social-block">
-            <strong>소셜 계정으로 시작하기</strong>
-            <small>처음이면 가입하고, 이미 사용한 계정이면 바로 로그인해요.</small>
-            <div v-if="socialConfigured" class="account-links">
+            <div class="social-divider"><span>간편 로그인</span></div>
+            <div v-if="socialConfigured" class="social-icon-row">
               <button
                 v-for="(label, provider) in providers"
                 :key="provider"
                 type="button"
-                class="btn-pill-secondary"
+                class="social-icon-btn"
+                :class="'is-' + provider"
                 :disabled="busy || !socialAvailability[provider]"
+                :aria-label="label + '로 계속하기'"
+                :title="label + '로 계속하기'"
                 @click="socialStart(provider, 'login')"
               >
-                {{ label }}로 계속하기
+                <svg v-if="provider === 'google'" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                  <path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-1 2.3-2.1 3v2.5h3.4c2-1.8 3-4.5 3-7.3z" />
+                  <path fill="#34A853" d="M12 22c2.8 0 5.1-.9 6.8-2.5l-3.4-2.5c-.9.6-2.1 1-3.4 1-2.6 0-4.9-1.8-5.7-4.2H2.8v2.6C4.5 19.8 8 22 12 22z" />
+                  <path fill="#FBBC05" d="M6.3 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H2.8C2.1 9 1.8 10.5 1.8 12s.3 3 1 4.4l3.5-2.6z" />
+                  <path fill="#EA4335" d="M12 6c1.5 0 2.9.5 3.9 1.5l2.9-2.9C17.1 3 14.8 2 12 2 8 2 4.5 4.2 2.8 7.6l3.5 2.6C7.1 7.8 9.4 6 12 6z" />
+                </svg>
+                <svg v-else-if="provider === 'kakao'" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                  <path fill="#191919" d="M12 3.5C6.8 3.5 2.5 6.8 2.5 10.9c0 2.6 1.7 4.9 4.3 6.2l-1 3.7c-.1.3.2.5.5.4l4.4-2.9c.4.1.9.1 1.3.1 5.2 0 9.5-3.3 9.5-7.5S17.2 3.5 12 3.5z" />
+                </svg>
+                <svg v-else-if="provider === 'naver'" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path fill="#FFFFFF" d="M15.6 12.6L8.2 3H3v18h5.4v-9.6L15.8 21H21V3h-5.4v9.6z" />
+                </svg>
+                <span v-else>{{ label[0] }}</span>
               </button>
             </div>
-            <small v-if="socialStatus === 'ready' && !socialConfigured">외부 로그인 설정이 없어 이메일 로그인을 사용해 주세요.</small>
-            <small v-if="socialStatus === 'loading'" role="status">소셜 제공자 상태를 확인하고 있어요.</small>
-            <div v-if="socialStatus === 'error'" class="account-links">
-              <small role="status">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
+            <small v-if="socialStatus === 'ready' && !socialConfigured" class="social-hint">외부 로그인 설정이 없어 이메일 로그인을 사용해 주세요.</small>
+            <small v-if="socialStatus === 'loading'" class="social-hint" role="status">간편 로그인 상태를 확인하고 있어요.</small>
+            <div v-if="socialStatus === 'error'" class="social-hint">
+              <small role="status">간편 로그인 상태를 확인하지 못했어요.</small>
               <button class="inline-link" type="button" @click="refreshSocialStatus">다시 확인</button>
             </div>
-          </div>
-
-          <div class="account-links">
-            <button v-if="mode === 'login'" type="button" class="inline-link" :disabled="busy" @click="openReset">
-              비밀번호를 잊으셨나요?
-            </button>
-            <button type="button" class="inline-link" :disabled="busy" @click="switchMode(mode === 'signup' ? 'login' : 'signup')">
-              {{ mode === 'signup' ? '이미 계정이 있어요' : '처음이신가요? 회원가입' }}
-            </button>
           </div>
         </section>
       </div>
