@@ -139,6 +139,42 @@ class JudgmentTest {
         assertThat(AnalysisService.overlaps(a, turn(Speaker.B, null, null))).isFalse();
     }
 
+    @Test
+    void validatesPrimaryEvidenceAndContextEvidenceIdsAndKeepsLegacyJsonCompatible() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var legacy = json.readValue("""
+                {"role":"CUSTOMER","level":"CAUTION","type":"반복 요구·운영 방해","evidenceIds":[12],
+                 "reason":"근거","impact":null,"alternative":null,"ruleId":"R1"}
+                """, Finding.class);
+        assertThat(legacy.primaryEvidence()).isEmpty();
+        assertThat(legacy.contextEvidenceIds()).isEmpty();
+
+        var normal = new Finding("EMPLOYEE", Level.NONE, null, List.of(11L), "안내", null, null, "G1", null);
+        var withPrimaryAndContext = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L),
+                "반복 요구", null, null, "R1", null,
+                List.of(new Judgment.PrimaryEvidence(12L, "문의")),
+                List.of(11L));
+        var valid = new Judgment("READY", List.of(normal, withPrimaryAndContext),
+                "요약", "공감", "조언", "예시", null, null, "v1");
+        valid.validate(input);
+
+        var badPrimaryTurn = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L),
+                "반복 요구", null, null, "R1", null,
+                List.of(new Judgment.PrimaryEvidence(11L, "안내")),
+                List.of());
+        assertThatThrownBy(() -> new Judgment("READY", List.of(normal, badPrimaryTurn),
+                "요약", "공감", "조언", "예시", null, null, "v1").validate(input))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+
+        var overlappingContext = new Finding("CUSTOMER", Level.CAUTION, "반복 요구·운영 방해", List.of(12L),
+                "반복 요구", null, null, "R1", null,
+                List.of(),
+                List.of(12L));
+        assertThatThrownBy(() -> new Judgment("READY", List.of(normal, overlappingContext),
+                "요약", "공감", "조언", "예시", null, null, "v1").validate(input))
+                .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+    }
+
     private Utterance turn(Speaker speaker, Integer start, Integer end) {
         return Utterance.of(1, 1, speaker, "예시", UtteranceOrigin.CORRECTED, ReviewStatus.CONFIRMED,
                 MaskMode.NONE, start, end, null);

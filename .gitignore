@@ -1,5 +1,6 @@
 # Local configuration and generated files
 .env
+/env
 .env.*
 !.env.example
 *.log

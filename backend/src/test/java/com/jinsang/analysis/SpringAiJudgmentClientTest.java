@@ -578,6 +578,103 @@ class SpringAiJudgmentClientTest {
                 JSON.writeValueAsString(contentJson));
     }
 
+    @Test
+    void verifiesPrimaryEvidenceQuotesAndContextEvidenceIdsWithSafeQuoteFallback() throws Exception {
+        var repeatedQuoteConversation = new Conversation(
+                1,
+                "EMPLOYEE",
+                null,
+                List.of(
+                        new Line(101L, "CUSTOMER", "환불해 주세요. 환불해 주세요.", "STT"),
+                        new Line(102L, "EMPLOYEE", "죄송하지만 할인은 어렵습니다.", "STT"),
+                        new Line(103L, "CUSTOMER", "저 단골인데요. 그냥 천 원만 빼달라니까요.", "STT"),
+                        new Line(104L, "EMPLOYEE", "직접 적은 메모", "MANUAL")));
+
+        // 1) 정상 quote + 상대방 맥락 ID는 보존되고, 원문 불일치/모호한 quote는 null로 폴백된다.
+        String readyJson = """
+                {
+                  "status": "READY",
+                  "transcriptVersion": 1,
+                  "ruleVersion": "v1",
+                  "findings": [
+                    {"role": "employee", "evidenceIds": [102], "primaryEvidence": [], "contextEvidenceIds": [], "ruleId": "G1", "level": "NONE", "reason": "정가 안내", "impact": null, "alternative": null},
+                    {"role": "customer", "evidenceIds": [101, 103],
+                     "primaryEvidence": [
+                       {"turnId": 103, "quote": "그냥 천 원만 빼달라니까요."},
+                       {"turnId": 101, "quote": "환불해 주세요."}
+                     ],
+                     "contextEvidenceIds": [102],
+                     "ruleId": "T1", "level": "SEVERE", "reason": "거절 후 반복 요구", "impact": null, "alternative": null}
+                  ],
+                  "summary": "요약",
+                  "empathy": "공감",
+                  "advice": "조언",
+                  "example": "예시"
+                }
+                """;
+        try (MockOpenAiServer mock = new MockOpenAiServer(List.of(
+                toolCallResponse("call-p1", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                contentResponse(readyJson)))) {
+            Judgment result = clientFor(mock).evaluate(repeatedQuoteConversation);
+            var customerFinding = result.findings().get(1);
+            assertThat(customerFinding.primaryEvidence()).containsExactly(
+                    new Judgment.PrimaryEvidence(103L, "그냥 천 원만 빼달라니까요."),
+                    new Judgment.PrimaryEvidence(101L, null));
+            assertThat(customerFinding.contextEvidenceIds()).containsExactly(102L);
+        }
+
+        // 2) 원문에 없는 quote는 실패시키지 않고 null로 폴백한다.
+        String mismatchedQuoteJson = """
+                {
+                  "status": "READY",
+                  "transcriptVersion": 1,
+                  "ruleVersion": "v1",
+                  "findings": [
+                    {"role": "employee", "evidenceIds": [102], "ruleId": "G1", "level": "NONE", "reason": "안내", "impact": null, "alternative": null},
+                    {"role": "customer", "evidenceIds": [103],
+                     "primaryEvidence": [{"turnId": 103, "quote": "존재하지 않는 문구"}],
+                     "ruleId": "T1", "level": "SEVERE", "reason": "위협", "impact": null, "alternative": null}
+                  ],
+                  "summary": "요약",
+                  "empathy": "공감",
+                  "advice": "조언",
+                  "example": "예시"
+                }
+                """;
+        try (MockOpenAiServer mock = new MockOpenAiServer(List.of(
+                toolCallResponse("call-p2", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                contentResponse(mismatchedQuoteJson)))) {
+            Judgment result = clientFor(mock).evaluate(repeatedQuoteConversation);
+            assertThat(result.findings().get(1).primaryEvidence())
+                    .containsExactly(new Judgment.PrimaryEvidence(103L, null));
+        }
+
+        // 3) MANUAL 발언을 contextEvidenceIds에 넣거나 evidenceIds 밖 ID를 primaryEvidence에 넣으면 차단한다.
+        String manualContextJson = """
+                {
+                  "status": "READY",
+                  "transcriptVersion": 1,
+                  "ruleVersion": "v1",
+                  "findings": [
+                    {"role": "employee", "evidenceIds": [102], "ruleId": "G1", "level": "NONE", "reason": "안내", "impact": null, "alternative": null},
+                    {"role": "customer", "evidenceIds": [103],
+                     "contextEvidenceIds": [104],
+                     "ruleId": "T1", "level": "SEVERE", "reason": "위협", "impact": null, "alternative": null}
+                  ],
+                  "summary": "요약",
+                  "empathy": "공감",
+                  "advice": "조언",
+                  "example": "예시"
+                }
+                """;
+        try (MockOpenAiServer mock = new MockOpenAiServer(List.of(
+                toolCallResponse("call-p3", "{\"typeIds\":[\"PHYSICAL\"]}"),
+                contentResponse(manualContextJson)))) {
+            assertThatThrownBy(() -> clientFor(mock).evaluate(repeatedQuoteConversation))
+                    .isInstanceOf(RecordFailure.class).hasMessage("INVALID_ANALYSIS");
+        }
+    }
+
     private static String toolCallResponse(String callId, String argumentsJson) throws Exception {
         return namedToolCallResponse(callId, "getJudgmentRules", argumentsJson);
     }

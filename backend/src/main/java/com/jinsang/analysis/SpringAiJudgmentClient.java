@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.jinsang.analysis.Judgment.Finding;
 import com.jinsang.analysis.Judgment.Level;
+import com.jinsang.analysis.Judgment.PrimaryEvidence;
 import com.jinsang.analysis.rule.JudgmentRule;
 import com.jinsang.analysis.rule.JudgmentRuleRepository;
 import com.jinsang.analysis.rule.JudgmentRuleSet;
@@ -282,6 +283,11 @@ class SpringAiJudgmentClient implements JudgmentClient {
             throw Judgment.invalid();
         }
 
+        Map<Long, Line> turnsById = new LinkedHashMap<>();
+        for (Line turn : conversation.turns()) {
+            turnsById.put(turn.id(), turn);
+        }
+
         List<Finding> findings = new ArrayList<>(raw.findings().size());
         Set<String> seenRoles = new HashSet<>();
         for (RawFinding item : raw.findings()) {
@@ -302,14 +308,19 @@ class SpringAiJudgmentClient implements JudgmentClient {
             }
             // D-4/D-5: MANUAL 발언은 보완 설명이므로 녹취 근거로 인용할 수 없다.
             for (Long evidenceId : item.evidenceIds()) {
-                boolean validTurn = evidenceId != null && conversation.turns().stream().anyMatch(turn ->
-                        turn.id() == evidenceId
-                                && turn.role().equals(role)
-                                && ("STT".equals(turn.origin()) || "CORRECTED".equals(turn.origin())));
+                Line turn = evidenceId == null ? null : turnsById.get(evidenceId);
+                boolean validTurn = turn != null
+                        && turn.role().equals(role)
+                        && ("STT".equals(turn.origin()) || "CORRECTED".equals(turn.origin()));
                 if (!validTurn) {
                     throw Judgment.invalid();
                 }
             }
+            Set<Long> evidenceSet = new HashSet<>(item.evidenceIds());
+            List<PrimaryEvidence> primaryEvidence = verifyPrimaryEvidence(
+                    item.primaryEvidence(), evidenceSet, turnsById);
+            List<Long> contextEvidenceIds = verifyContextEvidenceIds(
+                    item.contextEvidenceIds(), evidenceSet, turnsById);
             if (item.level() == Level.NONE && (item.impact() != null || item.alternative() != null)) {
                 throw Judgment.invalid();
             }
@@ -327,7 +338,9 @@ class SpringAiJudgmentClient implements JudgmentClient {
                     item.impact(),
                     item.alternative(),
                     rule.id(),
-                    item.nicknameCode()));
+                    item.nicknameCode(),
+                    primaryEvidence,
+                    contextEvidenceIds));
         }
         if (!seenRoles.equals(Set.of("EMPLOYEE", "CUSTOMER"))) {
             throw Judgment.invalid();
@@ -345,6 +358,67 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 ruleSet.ruleVersion());
         ready.validate(conversation);
         return ready;
+    }
+
+    private static List<PrimaryEvidence> verifyPrimaryEvidence(
+            List<RawPrimaryEvidence> rawPrimary, Set<Long> evidenceSet, Map<Long, Line> turnsById) {
+        if (rawPrimary == null || rawPrimary.isEmpty()) {
+            return List.of();
+        }
+        if (rawPrimary.size() > 2) {
+            throw Judgment.invalid();
+        }
+        List<PrimaryEvidence> verified = new ArrayList<>(rawPrimary.size());
+        Set<Long> seenIds = new HashSet<>();
+        for (RawPrimaryEvidence item : rawPrimary) {
+            if (item == null || item.turnId() == null || !evidenceSet.contains(item.turnId())
+                    || !seenIds.add(item.turnId())) {
+                throw Judgment.invalid();
+            }
+            Line turn = turnsById.get(item.turnId());
+            String verifiedQuote = sanitizeQuote(item.quote(), turn == null ? null : turn.text());
+            verified.add(new PrimaryEvidence(item.turnId(), verifiedQuote));
+        }
+        return List.copyOf(verified);
+    }
+
+    private static String sanitizeQuote(String rawQuote, String turnText) {
+        if (rawQuote == null || rawQuote.isBlank() || turnText == null || turnText.isBlank()) {
+            return null;
+        }
+        String quote = rawQuote.trim();
+        if (quote.length() > 300) {
+            return null;
+        }
+        int first = turnText.indexOf(quote);
+        if (first < 0) {
+            return null;
+        }
+        // 같은 문구가 한 발언 안에서 여러 번 나오면 위치가 모호하므로 부분 강조를 생략하고 전문을 표시한다.
+        if (turnText.indexOf(quote, first + 1) >= 0) {
+            return null;
+        }
+        return quote;
+    }
+
+    private static List<Long> verifyContextEvidenceIds(
+            List<Long> rawContextIds, Set<Long> evidenceSet, Map<Long, Line> turnsById) {
+        if (rawContextIds == null || rawContextIds.isEmpty()) {
+            return List.of();
+        }
+        if (rawContextIds.size() > 6 || new HashSet<>(rawContextIds).size() != rawContextIds.size()) {
+            throw Judgment.invalid();
+        }
+        for (Long contextId : rawContextIds) {
+            Line turn = contextId == null ? null : turnsById.get(contextId);
+            boolean validTurn = turn != null
+                    && !evidenceSet.contains(contextId)
+                    && ("STT".equals(turn.origin()) || "CORRECTED".equals(turn.origin()));
+            if (!validTurn) {
+                throw Judgment.invalid();
+            }
+        }
+        return List.copyOf(rawContextIds);
     }
 
     private EndpointSpec parseEndpoint() {
@@ -399,8 +473,8 @@ class SpringAiJudgmentClient implements JudgmentClient {
                 3. 조회 이후 추가 도구 호출 없이 한국어 JSON 객체 1개만 반환한다. 조회된 규칙의 조건과 예외를 확인하고, 후보라는 이유로 문제 행동을 붙이지 않는다.
                 4. 음량, 의도, 손해액, 화면 밖 행동을 추정하지 않는다. origin이 MANUAL인 발언과 contextRedacted는 보완 설명이며 녹취 근거(evidenceIds)로 인용하지 않는다. CORRECTED는 수정된 발언이다.
                 5. 결론을 바꿀 핵심 사실이 빠졌다면 {"status":"NEEDS_INFO","reason":"부족한 사실(1000자 이내)","questions":["중립적인 확인 질문(각 500자 이내)"]}만 반환하며 questions는 1~4개로 제한한다. 기술 오류를 정보 부족으로 돌리지 않는다.
-                6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
-                7. findings는 EMPLOYEE와 CUSTOMER를 모두 포함해 전체 2~16개 이내로 작성한다. 각 항목의 evidenceIds는 해당 화자의 STT/CORRECTED 발언 id만 중복 없이 1~12개 넣으며, 반복되거나 같은 성격의 발언은 대표 근거로 묶어 한 평가에 담는다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 한다.
+                6. 판단 가능하면 {"status":"READY","transcriptVersion":입력버전,"ruleVersion":"%s","findings":[{"role":"EMPLOYEE","evidenceIds":[1],"primaryEvidence":[],"contextEvidenceIds":[],"ruleId":"G1","level":"NONE","reason":"정상 범위 이유","impact":null,"alternative":null}],"summary":"관찰 요약(500자 이내)","empathy":"공감 문구(1000자 이내)","advice":"사용자 관점 대응 조언(2000자 이내)","example":"상황에 맞는 대응 문장 예시(1000자 이내)"} 구조를 따른다.
+                7. findings는 EMPLOYEE와 CUSTOMER를 모두 포함해 전체 2~16개 이내로 작성한다. 각 항목의 evidenceIds는 해당 화자의 STT/CORRECTED 발언 id만 중복 없이 1~12개 넣으며, 각 행동 유형을 설명하는 데 꼭 필요한 대표 발언부터 고른다. 한 발언으로 충분하면 단순 인사나 무관한 절차 안내를 근거 수를 채우기 위해 넣지 않고, 반복되거나 같은 성격의 발언만 대표 근거로 묶어 한 평가에 담는다. MILD·CAUTION·SEVERE 항목에는 판단을 가장 잘 보여주는 핵심 발언 1~2개를 primaryEvidence([{"turnId":id,"quote":"원문 연속 문구"}])로 지정한다. quote는 제공된 대본에 실제로 존재하는 연속 문구여야 하며 부정·조건·인용 표현을 잘라 의미를 바꾸지 않는다. 상대방의 거절이나 사전 안내처럼 전후 맥락이 판단에 필요하면 contextEvidenceIds(최대 6개, STT/CORRECTED만, evidenceIds와 중복 금지)에 분리해 넣는다. NONE은 primaryEvidence와 contextEvidenceIds를 빈 배열([])로 둔다. 각 항목의 ruleId와 level은 getJudgmentRules로 실제 조회한 규칙과 정확히 일치해야 한다.
                 8. NONE은 impact·alternative를 null로 두고 정상 이유만 적는다. MILD는 impact와 alternative를 반드시 적는다. CAUTION·SEVERE는 문제가 된 선이나 안전 안내를 적는다. 최종 판정·점수·추가 필드·마크다운은 반환하지 않는다.
                 9. overlapsPrevious=true는 직전 화자와 녹취 구간이 겹친다는 뜻이며 수정된 구간은 근사치다. 말이 겹치거나 대본이 분리된 사실만으로 방해를 추정하지 않고 발언 귀속이 불확실하면 유보한다.
                 10. 판정 후 CAUTION 근거가 아래 세부 행동을 명확히 뒷받침할 때만 역할별 대표 finding 하나에 선택 필드 nicknameCode를 "v2:A01" 형식으로 추가한다. 단어만 일치하면 생략하고 그 외에는 null이다. 어느 쪽이든 SEVERE, 성적 침해, 신체 위협 또는 폭력이 있으면 모든 코드를 생략한다.
@@ -508,9 +582,13 @@ class SpringAiJudgmentClient implements JudgmentClient {
             List<String> questions
     ) {}
 
+    private record RawPrimaryEvidence(Long turnId, String quote) {}
+
     private record RawFinding(
             String role,
             List<Long> evidenceIds,
+            List<RawPrimaryEvidence> primaryEvidence,
+            List<Long> contextEvidenceIds,
             String ruleId,
             Level level,
             String reason,

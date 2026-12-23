@@ -1167,27 +1167,188 @@
   font-weight: 600;
 }
 
-/* PC 우측 대본 패널 */
+/* 결과 상세 언더라인 탭 (모바일 3탭 / PC 우측 2탭) */
+.detail-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 4px;
+}
+
+.detail-tabs-mobile {
+  display: flex;
+}
+
+.detail-tabs-pc {
+  display: none;
+}
+
+.detail-tab-btn {
+  position: relative;
+  min-height: 44px;
+  padding: 10px 2px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.detail-tab-btn:hover {
+  color: var(--ink-primary);
+}
+
+.detail-tab-btn[aria-selected="true"] {
+  color: var(--ink-primary);
+}
+
+.detail-tab-btn[aria-selected="true"]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink-primary);
+}
+
+.is-mobile-hidden {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .detail-tabs-mobile {
+    display: none;
+  }
+
+  .detail-tabs-pc {
+    display: flex;
+  }
+
+  .is-mobile-hidden {
+    display: block;
+  }
+
+  .is-pc-hidden {
+    display: none;
+  }
+}
+
+/* 부분 인용 인라인 하이라이트 (네모 박스 없이 텍스트 강조) */
+.quote-mark {
+  background: rgba(255, 92, 57, 0.14);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.safety-mode .quote-mark {
+  background: rgba(185, 28, 28, 0.12);
+}
+
+/* 전체 대본 (카드리스 플랫 리스트) */
 .transcript-pane {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .transcript-turn {
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.transcript-turn.flagged {
-  background: var(--status-warn-bg);
+.transcript-turn:last-of-type {
+  border-bottom: none;
 }
 
-.safety-mode .transcript-turn.flagged {
-  background: var(--status-danger-bg);
+.transcript-turn.is-primary {
+  padding-left: 14px;
+  border-left: 3px solid var(--accent-coral);
+}
+
+.transcript-turn.is-primary.MILD {
+  border-left-color: var(--accent-amber);
+}
+
+.transcript-turn.is-primary.SEVERE,
+.safety-mode .transcript-turn.is-primary {
+  border-left-color: var(--status-danger-ink);
+}
+
+.transcript-turn.is-direct {
+  padding-left: 12px;
+  border-left: 2px solid rgba(255, 92, 57, 0.38);
+}
+
+.safety-mode .transcript-turn.is-direct {
+  border-left-color: rgba(185, 28, 28, 0.35);
+}
+
+.transcript-turn.is-context {
+  padding-left: 12px;
+  border-left: 2px solid rgba(20, 20, 22, 0.16);
+}
+
+.turn-mark-label {
+  font-weight: 700;
+}
+
+.turn-mark-label.is-primary {
+  color: var(--status-warn-ink);
+}
+
+.turn-mark-label.is-primary.MILD {
+  color: #B45309;
+}
+
+.turn-mark-label.is-primary.SEVERE,
+.safety-mode .turn-mark-label.is-primary {
+  color: var(--status-danger-ink);
+}
+
+.turn-mark-label.is-direct {
+  color: var(--ink-secondary);
+}
+
+.turn-mark-label.is-context {
+  color: var(--ink-muted);
+}
+
+.turn-play-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.turn-play-btn:hover {
+  color: var(--ink-primary);
+}
+
+.turn-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.58;
+  color: var(--ink-primary);
+}
+
+.transcript-turn.is-context .turn-body {
+  color: var(--ink-secondary);
 }
 
 /* QA 측정 패널이 모바일 하단 고정 탭바에 가려지지 않도록 여백 확보 */
