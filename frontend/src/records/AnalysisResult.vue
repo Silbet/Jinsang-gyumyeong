@@ -251,8 +251,6 @@ async function copyAdvice(text) {
           <p v-if="entry.finding.impact" class="finding-sub">{{ entry.finding.impact }}</p>
           <p v-if="entry.finding.alternative" class="finding-alt">다르게 표현하면 “{{ entry.finding.alternative }}”</p>
         </div>
-
-        <p v-if="playbackError" class="rec-alert" role="alert">{{ playbackError }}</p>
       </div>
 
       <!-- 정상 응대 요약 (접힘 기본) -->
@@ -261,7 +259,7 @@ async function copyAdvice(text) {
           <h2 class="section-heading">정상 범위 확인</h2>
         </div>
 
-        <div v-for="entry in normalFindings" :key="entry.index" class="normal-item">
+        <div v-for="entry in normalFindings" :key="entry.index" class="normal-item finding">
           <div class="finding-tags" style="margin-bottom: 6px">
             <span class="speaker-tag">{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</span>
             <span class="level-badge NONE">없음</span>
@@ -304,6 +302,8 @@ async function copyAdvice(text) {
           </div>
         </div>
       </div>
+
+      <p v-if="playbackError" class="rec-alert" role="alert" style="margin-top: 12px">{{ playbackError }}</p>
 
       <!-- 대응 조언 & 예시 문구 (복사 버튼 1개로 통합) -->
       <div v-if="detail.result.response" class="section-block">
