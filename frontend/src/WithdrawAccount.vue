@@ -60,6 +60,7 @@ async function withdraw() {
           v-model="password"
           toggle-label="탈퇴용 비밀번호 표시"
           autocomplete="current-password"
+          :maxlength="128"
           :revision="revision"
           :disabled="pending"
         />

@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { authRequest, authMessage, validPassword } from '../src/auth.js'
+import {
+  authRequest,
+  authMessage,
+  fetchAccountProfile,
+  unlinkSocialProvider,
+  passwordChecks,
+  validPassword,
+} from '../src/auth.js'
 
 test('restores a social-only session without requiring or inventing email', async () => {
   const session = { memberId: 17, email: null }
@@ -42,12 +49,61 @@ test('가입 201과 로그아웃 204는 비어 있는 응답을 허용한다', a
     async () => new Response(null, { status: 204 })), null)
 })
 
-test('가입 비밀번호는 영문과 숫자 및 길이 정책을 따른다', () => {
+test('가입 비밀번호는 공백 없이 8~32자이며 영문과 숫자 정책을 따른다', () => {
   assert.equal(validPassword('onlyletters'), false)
   assert.equal(validPassword('12345678'), false)
   assert.equal(validPassword('abc123'), false)
-  assert.equal(validPassword('a' + '1'.repeat(128)), false)
+  assert.equal(validPassword('a' + '1'.repeat(31)), true)
+  assert.equal(validPassword('a' + '1'.repeat(32)), false)
+  assert.equal(validPassword('abc 12345'), false)
   assert.equal(validPassword('가ab12345'), true)
+  assert.deepEqual(passwordChecks('ab123456'), {
+    length: true,
+    letter: true,
+    number: true,
+    noSpace: true,
+  })
+  assert.deepEqual(passwordChecks('ab 1234'), {
+    length: false,
+    letter: true,
+    number: true,
+    noSpace: false,
+  })
+})
+
+test('계정 프로필 조회와 소셜 연결 해제 요청은 동일 출처 정책과 오류 코드를 처리한다', async () => {
+  const profile = await fetchAccountProfile(async (path, options) => {
+    assert.equal(path, '/api/v1/members/me')
+    assert.equal(options.credentials, 'same-origin')
+    assert.equal(options.cache, 'no-store')
+    return Response.json({
+      memberId: 9,
+      email: 'user@example.invalid',
+      hasPassword: true,
+      createdAt: '2026-12-23T01:00:00Z',
+      linkedProviders: ['google'],
+      recordCount: 3,
+      completedAnalysisCount: 2,
+      unlockedDexCount: 5,
+      totalDexCount: 32,
+      worldcupCount: 1,
+    })
+  })
+  assert.equal(profile.memberId, 9)
+  assert.deepEqual(profile.linkedProviders, ['google'])
+
+  assert.equal(await unlinkSocialProvider('google', async (path, options) => {
+    assert.equal(path, '/api/v1/members/me/social/google')
+    assert.equal(options.method, 'DELETE')
+    assert.equal(options.headers['X-Jinsang-Request'], '1')
+    return new Response(null, { status: 204 })
+  }), null)
+
+  await assert.rejects(
+    unlinkSocialProvider('kakao', async () => Response.json({ code: 'LAST_LOGIN_METHOD' }, { status: 409 })),
+    (err) => err.status === 409 && authMessage(err).includes('유일한 로그인 수단'),
+  )
+  await assert.rejects(unlinkSocialProvider('unknown'), /Unsupported social provider/)
 })
 
 

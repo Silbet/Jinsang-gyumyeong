@@ -179,7 +179,7 @@ class RecordingMySqlTest {
 
     private MockHttpSession login() throws Exception {
         String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
-                "password", "synthetic-" + UUID.randomUUID() + "1"));
+                "password", "synthetic-" + UUID.randomUUID().toString().substring(0, 12) + "1"));
         mvc.perform(post("/api/v1/members").header(HEADER, "1").contentType("application/json")
                 .content(credentials)).andExpect(status().isCreated());
         return (MockHttpSession) mvc.perform(post("/api/v1/sessions").header(HEADER, "1")
@@ -615,7 +615,7 @@ class RecordingMySqlTest {
 
     @Test
     void withdrawsOnlyTheConfirmedOwnerIncludingAnalysisChatAndOriginal() throws Exception {
-        String password = "test-1-" + UUID.randomUUID();
+        String password = "test-1-" + UUID.randomUUID().toString().substring(0, 12);
         String credentials = json.writeValueAsString(Map.of("email", UUID.randomUUID() + "@example.invalid",
                 "password", password));
         mvc.perform(post("/api/v1/members").header(HEADER, "1").contentType("application/json")

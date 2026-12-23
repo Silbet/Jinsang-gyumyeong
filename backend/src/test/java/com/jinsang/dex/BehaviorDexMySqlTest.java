@@ -122,7 +122,7 @@ class BehaviorDexMySqlTest {
 
     private AuthUser signupAndLogin() throws Exception {
         String email = "dex-" + UUID.randomUUID() + "@example.invalid";
-        String password = "Test7-" + UUID.randomUUID();
+        String password = "Test7-" + UUID.randomUUID().toString().substring(0, 12);
         mvc.perform(post("/api/v1/members")
                         .header(HEADER, "1")
                         .contentType(MediaType.APPLICATION_JSON)

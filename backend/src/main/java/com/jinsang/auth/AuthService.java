@@ -10,7 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class AuthService {
-    static final int PASSWORD_MAX = 128;
+    static final int PASSWORD_MIN = 8;
+    static final int PASSWORD_MAX = 32;
+    static final int LOGIN_PASSWORD_MAX = 128;
     private static final Pattern EMAIL = Pattern.compile(
             "[A-Za-z0-9_+%'-]+(?:\\.[A-Za-z0-9_+%'-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}"
                     + "[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+");
@@ -50,7 +52,7 @@ class AuthService {
 
     Optional<AppUser> login(String submittedEmail, String password) {
         String email = normalizeEmail(submittedEmail);
-        if (password == null || password.isEmpty() || password.length() > PASSWORD_MAX) {
+        if (password == null || password.isEmpty() || password.length() > LOGIN_PASSWORD_MAX) {
             return Optional.empty();
         }
         Optional<AppUser> candidate = email == null ? Optional.empty() : users.findByEmail(email);
@@ -78,7 +80,7 @@ class AuthService {
             return PasswordChange.AUTH_REQUIRED;
         }
         var member = user.get();
-        if (current == null || current.isEmpty() || current.length() > PASSWORD_MAX
+        if (current == null || current.isEmpty() || current.length() > LOGIN_PASSWORD_MAX
                 || !hasher.matches(current, member.passwordHash())) {
             return PasswordChange.WRONG_CURRENT_PASSWORD;
         }
@@ -93,7 +95,10 @@ class AuthService {
     }
 
     static boolean validPassword(String password) {
-        return password != null && password.length() >= 8 && password.length() <= PASSWORD_MAX
+        return password != null
+                && password.length() >= PASSWORD_MIN
+                && password.length() <= PASSWORD_MAX
+                && password.chars().noneMatch(Character::isWhitespace)
                 && password.chars().anyMatch(c -> c >= '0' && c <= '9')
                 && password.chars().anyMatch(c -> c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z');
     }
