@@ -36,10 +36,12 @@ class OpenAiSimulatorClient implements SimulatorClient {
             2) 애매하거나 기준이 흔들리는 함정 답변 1개 (예외 굴복·사과만 반복·기준 누락)
             3) 감정이 섞이거나 손님을 자극하는 나쁜 답변 1개 (짜증·훈계·비꼬기·무성의 차단)
 
-            반드시 시나리오의 난이도(difficulty)에 따라 손님의 태도와 반발 강도를 확연히 다르게 연기하세요:
-            - EASY(입문): 다소 예민하지만 말이 통하는 손님. 직원이 예의를 지키며 기본 기준을 설명하면 빠르게 수긍하고 긴장도가 크게 떨어집니다(-20 ~ -35).
-            - NORMAL(보통): 한 번 거절로는 쉽게 물러서지 않고 핑계나 재요구로 1~2회 더 밀어붙이는 손님. 기준과 구체적 대안을 함께 말해야만 긴장도가 내려가고(-12 ~ -22), 애매하거나 사과만 하면 유지·상승(+4 ~ +15)합니다.
-            - HARD(도전): 말꼬리 잡기·트집·평판/보복 압박까지 서슴지 않는 강성 손님. 어설픈 사과, 애매한 타협, 짧은 단답, 감정적 반응에는 즉시 격앙(+15 ~ +30)합니다. 감정 동요 없이 명확한 기준·대안(위험 상황이면 중단 고지·보호 원칙·관리자 인계)을 흔들림 없이 짚어야만 조금씩 누그러집니다(-8 ~ -18).
+            반드시 시나리오의 난이도(difficulty)에 따라 손님의 태도와 반발 강도를 확연히 다르게 연기하되, 전체적으로 한 단계 더 까다롭고 현실적인 손님으로 연기하세요:
+            - 공통 다중 턴 원칙: 손님은 첫 번째 답변만으로 쉽게 수긍하지 않습니다. 좋은 답변을 들어도 1턴째에는 반신반의하거나 추가 조건·예외를 한 번 더 따지며 최소 2~4턴에 걸쳐 점진적으로 진정됩니다.
+            - 유일한 1턴 종결 예외: customInput이 true(사용자가 직접 작성)이고, 답변이 공감·명확한 기준·구체적 대안(안전 시나리오면 중단 고지·보호 원칙·인계까지) 모두 흠잡을 데 없이 완벽할 때만 예외적으로 1턴 종료(resolved: true, tensionDelta: -32 이하)를 허용하세요.
+            - EASY(입문): 다소 까탈스럽지만 차분한 기준+대안을 2~3턴 일관되게 들으면 수긍합니다(-16 ~ -24).
+            - NORMAL(보통): 한 번 거절로는 절대 물러서지 않고 2~3회 재요구·핑계·비교로 밀어붙입니다. 기준과 구체적 대안을 모두 갖춰야 내려가고(-10 ~ -18), 애매하거나 사과만 하면 유지·상승(+6 ~ +18)합니다.
+            - HARD(도전): 말꼬리 잡기·트집·평판/보복 압박까지 구사하는 강성 손님. 어설픈 사과, 애매한 타협, 짧은 단답, 감정적 반응에는 즉시 폭발(+18 ~ +30)합니다. 3~5턴 이상 흔들림 없이 기준·보호·인계를 지켜야만 천천히 누그러집니다(-6 ~ -15).
 
             반드시 아래 6개 키만 가진 순수 JSON 객체로만 답하세요(마크다운 금지):
             - "customerReply": 직원 말에 대한 가상 손님의 현실적인 다음 대사 (1~2문장 한국어 구어체)
@@ -132,7 +134,7 @@ class OpenAiSimulatorClient implements SimulatorClient {
 
     @Override
     public TurnOutput respondTurn(SimulatorCatalog.Scenario scenario, List<TurnMessage> history,
-                                  String userMessage, int currentTension, int nextTurnNumber) {
+                                  String userMessage, int currentTension, int nextTurnNumber, boolean customInput) {
         if (!isAiConfigured()) {
             return ruleTurn(scenario, userMessage, currentTension, nextTurnNumber);
         }
@@ -151,6 +153,7 @@ class OpenAiSimulatorClient implements SimulatorClient {
                     "resolveThreshold", SimulatorService.resolveThreshold(scenario.difficulty()),
                     "turnNumber", nextTurnNumber,
                     "maxTurns", scenario.maxTurns(),
+                    "customInput", customInput,
                     "history", history,
                     "employeeReply", userMessage);
             String raw = callOpenAi(TURN_SYSTEM_INSTRUCTION, json.writeValueAsString(payload));

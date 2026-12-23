@@ -21,9 +21,9 @@ export const DIFFICULTY_FILTERS = [
 ]
 
 const DIFFICULTY_META = {
-  EASY: { label: '입문', hint: '기준 설명에 빠르게 수긍' },
-  NORMAL: { label: '보통', hint: '1~2회 재압박 · 대안 필요' },
-  HARD: { label: '도전', hint: '강성 압박 · 실수 시 급격앙' },
+  EASY: { label: '입문', hint: '2~3턴 공방 · 기준과 예의 연습' },
+  NORMAL: { label: '보통', hint: '3~4턴 공방 · 2회 이상 재압박' },
+  HARD: { label: '도전', hint: '4~6턴 강성 압박 · 실수 시 급격앙' },
 }
 
 const MOOD_META = {
@@ -136,14 +136,24 @@ export async function fetchScenarios(api) {
   return data
 }
 
-export async function sendSimulatorTurn(api, { scenarioCode, history, userMessage, currentTension, confirmed }) {
+export async function sendSimulatorTurn(
+  api,
+  { scenarioCode, history, userMessage, currentTension, confirmed, customInput = false },
+) {
   const trimmed = String(userMessage ?? '').trim()
   if (!confirmed || !scenarioCode || trimmed.length < 2 || trimmed.length > 300) {
     throw Object.assign(new Error('Invalid simulator turn'), { code: 'INVALID_SIMULATOR_INPUT' })
   }
   const data = await api('/turn', {
     method: 'POST',
-    body: { scenarioCode, history, userMessage: trimmed, currentTension, confirmed: true },
+    body: {
+      scenarioCode,
+      history,
+      userMessage: trimmed,
+      currentTension,
+      confirmed: true,
+      customInput: Boolean(customInput),
+    },
   })
   if (!data?.customerReply || typeof data?.nextTension !== 'number' || !Array.isArray(data?.suggestedReplies)) {
     throw Object.assign(new Error('Malformed simulator turn response'), { code: 'INVALID_SIMULATOR_RESPONSE' })
