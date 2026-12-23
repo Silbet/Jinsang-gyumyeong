@@ -71,7 +71,7 @@ const supplementDraft = computed(() => {
 const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
   { key: 'history', label: '내 기록', icon: FolderClock },
-  { key: 'account', label: '내 정보', icon: User },
+  { key: 'account', label: '계정', icon: User },
 ]
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0, generation = 0
@@ -400,16 +400,25 @@ async function downloadAudio() {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell records">
+    <!-- 모바일 미니 상단 바 (브랜드 홈 + 로그아웃) -->
+    <header class="mobile-top-bar">
+      <a href="/" class="brand" @click.prevent="navigate('record')">
+        <span class="brand-dot"></span>
+        <span>진상규명</span>
+      </a>
+      <button type="button" class="mobile-logout-btn" @click="emit('logout')">로그아웃</button>
+    </header>
+
     <!-- PC 좌측 슬림 사이드바 (1024px+) -->
     <aside class="pc-sidebar" aria-label="주 메뉴">
       <div>
-        <button type="button" class="side-brand" @click="navigate('record')">
+        <a href="/" class="side-brand" @click.prevent="navigate('record')">
           <span class="brand-dot"></span>
           <span>진상규명</span>
-        </button>
+        </a>
 
-        <nav class="side-nav">
+        <div class="side-nav">
           <button
             v-for="tab in tabs"
             :key="tab.key"
@@ -422,7 +431,7 @@ async function downloadAudio() {
             <component :is="tab.icon" :size="18" aria-hidden="true" />
             <span>{{ tab.label }}</span>
           </button>
-        </nav>
+        </div>
       </div>
 
       <div class="side-footer">
@@ -509,7 +518,7 @@ async function downloadAudio() {
 
           <div v-if="!waiting && !error && !entries.length" class="section-block" style="text-align: center; padding: 56px 0">
             <p class="page-desc" style="margin-bottom: 18px">
-              {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 필터를 바꿔 보세요.' : '아직 살펴본 대화가 없어요.' }}
+              {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 필터를 바꿔 보세요.' : '저장한 대화가 없어요. 첫 녹음을 시작해 볼까요?' }}
             </p>
             <button v-if="!hasActiveFilter" type="button" class="btn-dark" @click="navigate('record')">
               첫 녹음 시작하기
@@ -521,7 +530,7 @@ async function downloadAudio() {
               v-for="item in entries"
               :key="item.id"
               type="button"
-              class="history-row"
+              class="history-row entry"
               :disabled="!!waiting"
               @click="open(item.id)"
             >
@@ -664,7 +673,7 @@ async function downloadAudio() {
                   </button>
                   <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
                 </template>
-                <p v-else class="page-desc" style="margin-bottom: 0">원본 녹음은 삭제되었어요. 대본과 결과는 계속 볼 수 있어요.</p>
+                <p v-else class="page-desc" style="margin-bottom: 0">녹음 없음 · 대본과 결과는 계속 볼 수 있어요.</p>
               </div>
 
               <div v-if="confirmed && !supplementDraft" class="section-block">
@@ -737,13 +746,13 @@ async function downloadAudio() {
     </main>
 
     <!-- 모바일 하단 미니멀 3탭바 -->
-    <nav v-if="!active" class="mobile-bottom-nav" aria-label="나의 공간">
+    <nav class="mobile-bottom-nav" aria-label="나의 공간">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
         class="mobile-tab-btn"
-        :disabled="!!waiting"
+        :disabled="active || !!waiting"
         :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
         @click="navigate(tab.key)"
       >

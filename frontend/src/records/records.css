@@ -9,6 +9,60 @@
   position: relative;
 }
 
+/* 모바일 미니 상단 바 (브랜드 홈 + 로그아웃, PC에서는 숨김) */
+.mobile-top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 52px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.mobile-top-bar .brand,
+.mobile-top-bar .mobile-logout-btn {
+  pointer-events: auto;
+}
+
+.mobile-top-bar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+.mobile-logout-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+@media (min-width: 1024px) {
+  .mobile-top-bar {
+    display: none;
+  }
+}
+
 /* PC 좌측 슬림 사이드바 (1024px+) */
 .pc-sidebar {
   display: none;

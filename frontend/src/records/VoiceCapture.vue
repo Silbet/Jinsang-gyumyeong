@@ -322,19 +322,19 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
 
           <template v-else-if="phase === 'recording' && !discard">
             <div class="record-action-row">
-              <button type="button" class="btn-ghost-band" @click="discard = true">취소</button>
-              <button type="button" class="btn-solid-band" @click="finish(false)">녹음 마치기</button>
+              <button type="button" class="btn-ghost-band" @click="discard = true">녹음 취소</button>
+              <button type="button" class="btn-solid-band" @click="finish(false)">녹음 완료</button>
             </div>
           </template>
 
           <div v-if="discard" role="group" aria-label="폐기 확인" class="confirm-sheet">
-            <strong>지금 녹음을 지울까요?</strong>
+            <strong>녹음을 폐기할까요?</strong>
             <p>취소하면 지금까지 녹음한 내용은 저장되지 않아요.</p>
             <div class="action-row">
               <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="discard = false">
-                계속 녹음하기
+                계속 녹음
               </button>
-              <button type="button" class="btn-danger" @click="reset()">녹음 버리기</button>
+              <button type="button" class="btn-danger" @click="reset()">폐기하기</button>
             </div>
           </div>
 
@@ -358,7 +358,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
           <span class="eyebrow-label"><span class="brand-dot"></span> 01 · 전송 및 동의 확인</span>
           <h1 v-if="phase === 'expired'" class="page-title">로그인 상태가 바뀌었어요</h1>
           <h1 v-else class="page-title">
-            {{ phase === 'uploading' ? '녹음을 보내고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 서버로 보내지 않았어요' }}
+            {{ phase === 'uploading' ? '녹음을 보내고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}
           </h1>
 
           <p v-if="draft?.imported" class="page-desc tabular-nums">
@@ -417,7 +417,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
             </label>
 
             <button type="button" class="btn-grad" :disabled="!consent || tooLarge" @click="send">
-              {{ sent ? '같은 녹음 다시 보내기' : '동의하고 대본 만들기' }}
+              {{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}
             </button>
 
             <div class="action-row">
@@ -425,7 +425,7 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
                 <Download :size="15" aria-hidden="true" /> 기기에 저장
               </a>
               <button type="button" class="btn-text" @click="discard = true">
-                {{ sent ? '기기 임시본 닫기' : draft.imported ? '파일 선택 취소' : '녹음 버리기' }}
+                {{ sent ? '기기 임시본 닫기' : draft.imported ? '파일 선택 취소' : '녹음 폐기' }}
               </button>
             </div>
           </div>
@@ -436,14 +436,14 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
           </div>
 
           <div v-if="discard" role="group" aria-label="폐기 확인" class="confirm-sheet">
-            <strong>{{ draft?.imported ? '파일 선택을 취소할까요? 기기의 원본은 그대로 남아요.' : '녹음을 버릴까요?' }}</strong>
+            <strong>{{ draft?.imported ? '파일 선택을 취소할까요? 기기의 원본은 그대로 남아요.' : '녹음을 폐기할까요?' }}</strong>
             <p v-if="sent">기기에 남은 임시본만 지워요. 서버 접수 여부는 내 기록에서 확인해 주세요.</p>
             <div class="action-row">
               <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="discard = false">
                 돌아가기
               </button>
               <button type="button" class="btn-danger" @click="reset()">
-                {{ draft?.imported ? '선택 취소하기' : '버리기' }}
+                {{ draft?.imported ? '선택 취소하기' : '폐기하기' }}
               </button>
             </div>
           </div>

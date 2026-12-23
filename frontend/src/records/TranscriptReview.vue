@@ -293,7 +293,7 @@ function edit(action, index) {
               {{ self && turn.speaker === self ? ' · 나' : '' }}
               {{ turn.origin === 'MANUAL' ? ' · 직접 추가' : '' }}
             </strong>
-            <span v-if="overlapsPrevious(turns, i)" style="color: var(--status-warn-ink)">겹친 발언 · 원음 확인</span>
+            <span v-if="overlapsPrevious(turns, i)" style="color: var(--status-warn-ink)">앞 발언과 시간이 겹쳐요 · 원음 확인</span>
             <span class="tabular-nums" style="margin-left: auto">
               <template v-if="turn.startMs != null">{{ clock(turn.startMs) }} · </template>
               {{ turn.redactedText.length.toLocaleString('ko-KR') }}자

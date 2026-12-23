@@ -91,7 +91,7 @@ async function copyAdvice(text) {
         <span>{{ detail.result.findings.length }}건</span>
       </div>
 
-      <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding-item">
+      <div v-for="(finding, i) in detail.result.findings" :key="i" class="finding-item finding">
         <div class="finding-role-line">
           <strong>{{ finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</strong>
           <span>· {{ finding.type || (finding.level === 'MILD' ? '경미한 표현' : '일반적인 대화') }}</span>

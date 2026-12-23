@@ -375,7 +375,7 @@ onMounted(() => {
         <small v-if="socialStatus === 'loading'" role="status" class="field-help">소셜 제공자 상태를 확인하고 있어요.</small>
         <div v-if="socialStatus === 'error'" class="account-links">
           <small role="status" class="field-help">지금은 소셜 제공자 상태를 확인할 수 없어요.</small>
-          <button class="inline-link" type="button" @click="refreshSocialStatus">다시 확인</button>
+          <button class="inline-link" type="button" @click="refreshSocialStatus">제공자 상태 다시 확인</button>
         </div>
 
         <form v-if="socialLink" class="auth-form" @submit.prevent="socialStart(socialLink, 'link')">
