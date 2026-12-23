@@ -39,12 +39,17 @@
 .brand-link {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   font-size: 17px;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--ink-primary);
   text-decoration: none;
+}
+
+.brand-link .brand-dot {
+  width: 18px;
+  height: 18px;
 }
 
 .header-ghost {

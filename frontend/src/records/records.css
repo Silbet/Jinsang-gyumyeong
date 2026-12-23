@@ -32,7 +32,7 @@
 .mobile-top-bar .brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 15px;
   font-weight: 800;
   letter-spacing: -0.03em;
@@ -42,6 +42,11 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.72);
   backdrop-filter: blur(10px);
+}
+
+.mobile-top-bar .brand .brand-dot {
+  width: 16px;
+  height: 16px;
 }
 
 .mobile-logout-btn {
@@ -88,7 +93,7 @@
 .side-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   padding: 0 12px 24px;
   font-size: 17px;
   font-weight: 800;
@@ -97,6 +102,11 @@
   border: none;
   background: transparent;
   cursor: pointer;
+}
+
+.side-brand .brand-dot {
+  width: 18px;
+  height: 18px;
 }
 
 .side-nav {
@@ -1064,12 +1074,11 @@
 }
 
 .orb-visual {
-  width: 64px;
-  height: 64px;
-  border-radius: 999px;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
   background: var(--accent-gradient);
-  filter: blur(1px);
-  animation: orbSpin 1.4s ease-in-out infinite;
+  animation: orbBreathe 1.6s ease-in-out alternate infinite;
 }
 
 .orb-text {
