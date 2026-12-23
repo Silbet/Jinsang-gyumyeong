@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Mic, Scale, Sparkles, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
+import { Mic, Scale, Sparkles, BookOpen, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
@@ -14,6 +14,7 @@ import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import DailyCase from './DailyCase.vue'
 import ToneLaundry from './ToneLaundry.vue'
+import BehaviorDex from './BehaviorDex.vue'
 import IncidentReport from './IncidentReport.vue'
 import RecordChat from './RecordChat.vue'
 import './records.css'
@@ -89,12 +90,14 @@ const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
   { key: 'daily', label: '오늘 사건', icon: Scale },
   { key: 'laundry', label: '말투 세탁소', icon: Sparkles },
+  { key: 'dex', label: '진상 도감', icon: BookOpen },
   { key: 'history', label: '내 기록', icon: FolderClock },
   { key: 'account', label: '계정', icon: User },
 ]
 const loungeTabs = [
   { key: 'daily', label: '오늘 사건' },
   { key: 'laundry', label: '말투 세탁소' },
+  { key: 'dex', label: '진상 도감' },
 ]
 const lastLounge = ref('daily')
 const isLoungeScreen = computed(() => loungeTabs.some(t => t.key === screen.value))
@@ -548,7 +551,7 @@ async function downloadAudio() {
         @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')"
       />
 
-      <!-- 모바일 라운지 서브 내비게이션 (오늘 사건 / 말투 세탁소) -->
+      <!-- 모바일 라운지 서브 내비게이션 (오늘 사건 / 말투 세탁소 / 진상 도감) -->
       <div v-if="isLoungeScreen" class="lounge-mobile-bar" role="group" aria-label="라운지 메뉴">
         <button
           v-for="item in loungeTabs"
@@ -573,6 +576,13 @@ async function downloadAudio() {
       <!-- 2-2. AI 말투 세탁소 (#103) -->
       <ToneLaundry
         v-else-if="screen === 'laundry'"
+        :member-id="props.memberId"
+        @expired="emit('expired')"
+      />
+
+      <!-- 2-3. 진상 도감 (#104) -->
+      <BehaviorDex
+        v-else-if="screen === 'dex'"
         :member-id="props.memberId"
         @expired="emit('expired')"
       />

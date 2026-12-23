@@ -202,7 +202,7 @@ function resetSocialLink() {
 
 async function returnToLogin(message) {
   if (location.hash.startsWith('#history')
-      || ['#account', '#daily', '#laundry'].includes(location.hash)) {
+      || ['#account', '#daily', '#laundry', '#dex'].includes(location.hash)) {
     history.replaceState(null, '', '#record')
   }
   member.value = null
