@@ -26,6 +26,7 @@
 | --- | --- |
 | 휴대폰 HTTPS 녹음·분석 검증 | [시작 방법, 연동 설정과 기기 검증](mobile-recording.md) · [외부 전사 정리](mobile-recording.md#cleanup) · [실측 기록](mobile-recording.md#device-qa) · [서버 재시작 이후 작업 복구](recording-job-recovery.md) |
 | 환경 구성·실행·테스트 | [실행 안내](../README.md) · [JPA와 MyBatis](../README.md#jpa--mybatis의-경계) · [문제 해결](../README.md#문제가-생기면) |
+| Railway 발표용 배포 준비 | [무료 체험 확인과 시연 설정](../deploy/README.md#railway-demo) |
 | 인증 설정·DB 확인 | [소셜 로그인](auth-local.md#optional-social-sign-in) · [비밀번호 재설정](auth-local.md#optional-password-reset-delivery) · [DB 검토](auth-local.md#database-and-review) |
 | 프로젝트 범위·설계 배경 | [MVP와 시나리오](planning/overview.md) · [API·데이터 검토안](planning/interfaces.md) · [회의 기록](planning/meeting-decisions.md) |
 | 프론트엔드 디자인·UX·검수 | [디자인 시스템](design/DESIGN.md) · [UX Writing](design/UX-WRITING.md) · [화면별 시각·상태 명세](design/SCREEN-SPEC.md) · [검수 체크리스트](design/REVIEW-CHECKLIST.md) |

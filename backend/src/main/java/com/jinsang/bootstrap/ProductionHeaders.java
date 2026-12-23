@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
-@Profile("prod")
+@Profile({"prod", "railway-demo"})
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 final class ProductionHeaders extends OncePerRequestFilter {
     @Override
