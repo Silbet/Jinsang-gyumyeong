@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { Check, Copy, Download, FileText, Printer, ShieldAlert } from 'lucide-vue-next'
 import { levels, message, verdicts } from './api.js'
 import {
@@ -19,6 +19,13 @@ const exporting = ref(false)
 const copied = ref(false)
 const error = ref('')
 const report = ref(null)
+let unmounted = false
+let copyTimer = null
+
+onBeforeUnmount(() => {
+  unmounted = true
+  clearTimeout(copyTimer)
+})
 
 async function toggle() {
   if (open.value) {
@@ -34,15 +41,18 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    report.value = await props.api(props.path + '/report')
+    const data = await props.api(props.path + '/report')
+    if (unmounted) return
+    report.value = data
   } catch (err) {
+    if (unmounted) return
     if (err?.status === 401) {
       emit('expired')
       return
     }
     error.value = message(err)
   } finally {
-    loading.value = false
+    if (!unmounted) loading.value = false
   }
 }
 
@@ -69,8 +79,10 @@ async function copyText() {
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(formatReportText(report.value))
+    if (unmounted) return
     copied.value = true
-    setTimeout(() => { copied.value = false }, 1800)
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copied.value = false }, 1800)
   } catch {
     error.value = '복사하지 못했어요. 보고서 내용을 직접 선택해 복사해 주세요.'
   }
