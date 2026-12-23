@@ -54,31 +54,78 @@ async function submit() {
 </script>
 
 <template>
-  <section class="shell-card">
+  <section class="auth-panel centered-panel animate-pop-in">
+    <span class="eyebrow-tag"><span class="brand-dot"></span> 계정 복구</span>
     <h1 ref="heading" tabindex="-1">{{ token ? '새 비밀번호 설정' : '비밀번호 재설정' }}</h1>
-    <p v-if="sent" class="notice" role="status">요청을 받았어요. 가입한 주소라면 메일함에서 링크를 확인해 주세요.</p>
-    <p v-if="error" class="alert" id="reset-error" ref="alert" role="alert" tabindex="-1">{{ error }}</p>
+    <p class="auth-sub">
+      {{ token ? '사용할 새 비밀번호를 입력해 주세요.' : '가입한 이메일을 입력하시면 재설정 링크를 보내드려요.' }}
+    </p>
+
+    <p v-if="sent" class="banner-notice" role="status">
+      요청을 받았어요. 가입한 주소라면 메일함에서 링크를 확인해 주세요.
+    </p>
+    <p v-if="error" class="banner-alert" id="reset-error" ref="alert" role="alert" tabindex="-1">{{ error }}</p>
+
     <form v-if="!sent" class="auth-form" :aria-busy="busy" @submit.prevent="submit">
       <template v-if="token">
-        <label for="reset-new">새 비밀번호</label>
-        <small id="reset-rule">8~128자, 영문과 숫자 각 1개 이상</small>
-        <PasswordField id="reset-new" :invalid="!!error && !validPassword(replacement)"
-          :describedby="error ? 'reset-rule reset-error' : 'reset-rule'" @edit="error = ''" v-model="replacement" :revision="revision"
-          toggle-label="새 비밀번호 표시" autocomplete="new-password" :disabled="busy" />
-        <label for="reset-confirmation">새 비밀번호 확인</label>
-        <PasswordField id="reset-confirmation" :invalid="!!error && replacement !== confirmation"
-          :describedby="error ? 'reset-error' : undefined" @edit="error = ''" v-model="confirmation" :revision="revision"
-          toggle-label="새 비밀번호 확인 표시" autocomplete="new-password" :disabled="busy" />
+        <div class="field-group">
+          <label for="reset-new">새 비밀번호</label>
+          <PasswordField
+            id="reset-new"
+            :invalid="!!error && !validPassword(replacement)"
+            :describedby="error ? 'reset-rule reset-error' : 'reset-rule'"
+            v-model="replacement"
+            :revision="revision"
+            toggle-label="새 비밀번호 표시"
+            autocomplete="new-password"
+            :disabled="busy"
+            @edit="error = ''"
+          />
+          <small id="reset-rule" class="field-help">8~128자, 영문과 숫자 각 1개 이상</small>
+        </div>
+
+        <div class="field-group">
+          <label for="reset-confirmation">새 비밀번호 확인</label>
+          <PasswordField
+            id="reset-confirmation"
+            :invalid="!!error && replacement !== confirmation"
+            :describedby="error ? 'reset-error' : undefined"
+            v-model="confirmation"
+            :revision="revision"
+            toggle-label="새 비밀번호 확인 표시"
+            autocomplete="new-password"
+            :disabled="busy"
+            @edit="error = ''"
+          />
+        </div>
       </template>
-      <template v-else>
+
+      <div v-else class="field-group">
         <label for="reset-email">가입한 이메일</label>
-        <input id="reset-email" v-model="email" type="email" autocomplete="email"
-          maxlength="254" :aria-invalid="error && !email.includes('@') ? 'true' : undefined"
-          :aria-describedby="error ? 'reset-error' : undefined" @input="error = ''" required :disabled="busy" />
-      </template>
-      <button class="primary" type="submit" :disabled="busy">{{ token ? '저장하기' : '링크 요청하기' }}</button>
+        <input
+          id="reset-email"
+          v-model="email"
+          class="field-input"
+          type="email"
+          autocomplete="email"
+          placeholder="name@example.com"
+          maxlength="254"
+          :aria-invalid="error && !email.includes('@') ? 'true' : undefined"
+          :aria-describedby="error ? 'reset-error' : undefined"
+          required
+          :disabled="busy"
+          @input="error = ''"
+        />
+      </div>
+
+      <button class="btn-pill-primary" type="submit" :disabled="busy">
+        {{ token ? '새 비밀번호 저장하기' : '재설정 링크 요청하기' }}
+      </button>
     </form>
-    <button type="button" class="inline-link" :disabled="busy" @click="emit('cancel')">돌아가기</button>
+
+    <button type="button" class="inline-link" style="align-self: flex-start" :disabled="busy" @click="emit('cancel')">
+      로그인으로 돌아가기
+    </button>
   </section>
 </template>
 

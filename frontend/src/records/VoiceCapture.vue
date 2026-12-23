@@ -1,8 +1,7 @@
 <script setup>
-import { monitor } from './level.js'
-const quiet = ref(false)
-let stopMonitor
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { Mic, Upload, Download } from 'lucide-vue-next'
+import { monitor } from './level.js'
 import {
   acceptCaptureStream, finalizeCapture, singleOggAudio, importAudio, exceedsDuration, clock, formatBytes, limit, makeRecorder, maxUploadBytes, releaseAudio,
   watchCaptureVisibility,
@@ -14,6 +13,7 @@ const emit = defineEmits(['stored', 'expired', 'active'])
 const phase = ref('idle')
 const error = ref('')
 const elapsed = ref(0)
+const quiet = ref(false)
 const timedOut = ref(false)
 const discard = ref(false)
 const consent = ref(false)
@@ -21,10 +21,13 @@ const sent = ref(false)
 const draft = shallowRef(null)
 const playback = ref('')
 const tooLarge = computed(() => (draft.value?.audio?.size ?? 0) > maxUploadBytes)
+const isStagePhase = computed(() => ['idle', 'requesting', 'recording', 'finishing'].includes(phase.value))
+const isRecording = computed(() => phase.value === 'recording' || phase.value === 'finishing')
 let revision = 0
-let lock, stopFallback
+let lock, stopFallback, stopMonitor
 const interrupted = ref(false)
 const previewUnavailable = ref(false)
+
 async function keepAwake(current) {
   try {
     const handle = await navigator.wakeLock?.request('screen')
@@ -32,6 +35,7 @@ async function keepAwake(current) {
     else lock = handle
   } catch { /* 절전 모드 등에서 거절돼도 녹음은 가능하다. */ }
 }
+
 let stopProbe
 let recorder, stream, timer, unsubscribe
 
@@ -48,7 +52,7 @@ function release() {
 
 function reset(reason = '') {
   revision++
-  interrupted.value = previewUnavailable.value = false
+  interrupted.value = previewUnavailable.value = quiet.value = false
   stopProbe?.()
   release()
   if (playback.value) URL.revokeObjectURL(playback.value)
@@ -87,7 +91,6 @@ function pickFile(event) {
     error.value = ''
     phase.value = 'checking'
     emit('active', true)
-    // 같은 확장자에도 영상이 들어갈 수 있다. 로컬 URL에서만 트랙을 확인한다.
     const probe = document.createElement('video')
     const chosen = draft.value
     let checkingOgg = false
@@ -228,7 +231,6 @@ async function send() {
   } catch (err) {
     if (current !== revision) return
     if (err.status === 401) {
-      // 세션이 바뀌었을 때는 이전 녹음을 다른 회원에게 다시 보내지 않는다.
       phase.value = 'expired'
       return
     }
@@ -249,90 +251,206 @@ onBeforeUnmount(() => { unsubscribe?.(); reset() })
 </script>
 
 <template>
-  <div class="capture">
-    <div v-if="phase === 'idle'" class="rec-intro">
-      <div class="rec-copy">
-        <span class="marker">새 녹음</span>
-        <h1>대화를 차분히<br>돌아볼까요?</h1>
-        <p>녹음을 마친 뒤 전송 여부를 정할 수 있어요.<br>화면을 열어 둔 채 최대 10분간 녹음해 주세요.</p>
+  <div class="capture-full" :class="{ 'is-recording': isRecording, 'consent-stage': !isStagePhase }">
+    <!-- Headspace 4단 곡선 밴드 -->
+    <template v-if="isStagePhase">
+      <div class="horizon-bg" aria-hidden="true">
+        <div class="band band-1"></div>
+        <div class="band band-2"></div>
+        <div class="band band-3"></div>
+        <div class="band band-4"></div>
       </div>
-      <div class="input-options">
-        <button class="mic" @click="start">
-          <svg width="42" height="48" viewBox="0 0 40 46" fill="none" aria-hidden="true">
-            <rect x="13" y="3" width="14" height="25" rx="7" fill="currentColor" />
-            <path d="M7 20a13 13 0 0 0 26 0M20 34v8m-6 0h12" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-          </svg>
-          녹음 시작
-        </button>
-        <label class="file-choice">
-          녹음 파일 올리기
-          <input type="file" aria-label="녹음 파일 올리기"
-            accept=".m4a,.mp3,.wav,.webm,.ogg,.oga,.mp4,audio/mp4,audio/mpeg,audio/wav,audio/webm,audio/ogg"
-            @change="pickFile" />
-        </label>
-        <small>M4A · MP3 · WAV · WebM · OGG<br>최대 10분 · 25MiB</small>
-      </div>
-    </div>
-    <div v-else-if="phase === 'checking'" class="centered">
-      <p role="status">기기에서 녹음 파일을 확인하고 있어요.</p>
-      <button class="secondary" @click="reset()">파일 확인 취소</button>
-    </div>
-    <div v-else-if="phase === 'requesting'" class="centered">
-      <h1>마이크 권한을 확인하고 있어요</h1>
-      <button class="secondary" @click="reset()">취소</button>
-    </div>
-    <div v-else-if="phase === 'recording' || phase === 'finishing'" class="centered">
-      <strong class="live" role="status">{{ phase === 'recording' ? (quiet ? '소리가 잘 들리지 않아요' : '녹음 중') : '녹음을 마치고 있어요' }}</strong>
-      <div class="time" role="timer">{{ clock(elapsed) }}</div>
-      <progress :value="elapsed" :max="limit" aria-label="녹음 경과 시간" />
-      <div v-if="!discard && phase === 'recording'" class="actions">
-        <button class="secondary" @click="discard = true">녹음 취소</button>
-        <button @click="finish(false)">녹음 완료</button>
-      </div>
-    </div>
-    <div v-else>
-      <span class="marker">01 &nbsp; 전송 확인</span>
-      <h1 v-if="phase === 'expired'">로그인 상태가 바뀌었어요</h1>
-      <h1 v-else>{{ phase === 'uploading' ? '녹음을 전송하고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}</h1>
-      <p v-if="draft?.imported">선택한 녹음 파일 · {{ formatBytes(draft.audio.size) }}
-        <br>{{ draft.useModified ? '파일 수정 시각' : '선택 시각' }}을 기록 시각으로 사용해요.
-        {{ new Date(draft.recordedAt).toLocaleString('ko-KR') }}</p>
-      <p v-else>{{ clock(elapsed) }}<template v-if="draft"> · {{ formatBytes(draft.audio.size) }}</template> · 이 기기에서 녹음한 원본</p>
-      <p v-if="timedOut && phase === 'consent'" role="status">최대 10분에 도달해 녹음을 마쳤어요. 전송 여부를 직접 선택해 주세요.</p>
-      <p v-if="interrupted" role="status">녹음이 중단되어 지금까지 받은 음성만 남겼어요. 먼저 들어 보고 기기에 저장해 주세요.</p>
-      <p v-if="previewUnavailable" role="status">이 기기에서는 Ogg 미리 듣기를 지원하지 않아요. 원본 파일을 확인한 뒤 전송해 주세요.</p>
-      <audio v-else controls :src="playback" preload="metadata" aria-label="녹음 미리 듣기" />
-      <div v-if="phase === 'expired'">
-        <p role="alert">전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.</p>
-        <div class="actions">
-          <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
-          <button class="secondary" @click="emit('expired')">임시본 닫고 로그인</button>
+
+      <div class="record-stage">
+        <header class="record-top">
+          <div class="live-pill" role="status">
+            <span class="live-dot"></span>
+            <span v-if="phase === 'requesting'">마이크 권한을 확인하고 있어요</span>
+            <span v-else-if="phase === 'recording'">{{ quiet ? '소리가 잘 들리지 않아요' : '녹음 중이에요' }}</span>
+            <span v-else-if="phase === 'finishing'">녹음을 마무리하고 있어요</span>
+            <span v-else>녹음 준비됐어요</span>
+          </div>
+
+          <h1 class="record-headline">
+            <template v-if="phase === 'recording'">지금 대화를<br />차분히 담고 있어요</template>
+            <template v-else-if="phase === 'requesting'">마이크를<br />허용해 주세요</template>
+            <template v-else>대화를 바로<br />녹음해 볼까요?</template>
+          </h1>
+
+          <div class="timer-big" role="timer">{{ clock(elapsed) }}</div>
+          <div class="timer-cap">최대 10:00</div>
+        </header>
+
+        <div class="focal-center">
+          <div class="ring-ripple" aria-hidden="true"></div>
+          <div class="ring-ripple delay" aria-hidden="true"></div>
+
+          <button
+            type="button"
+            class="main-mic-btn"
+            :disabled="phase === 'requesting' || phase === 'finishing'"
+            :aria-label="phase === 'recording' ? '녹음 마치기' : '녹음 시작'"
+            @click="phase === 'recording' ? finish(false) : start()"
+          >
+            <div v-if="isRecording" class="stop-square" aria-hidden="true"></div>
+            <Mic v-else :size="38" :stroke-width="2.1" aria-hidden="true" />
+          </button>
+
+          <div class="live-bars" aria-hidden="true">
+            <div v-for="n in 13" :key="n" class="live-bar"></div>
+          </div>
+        </div>
+
+        <div class="record-bottom">
+          <template v-if="phase === 'idle'">
+            <label class="file-upload-pill">
+              <Upload :size="16" aria-hidden="true" />
+              <span>녹음 파일 올리기</span>
+              <input
+                type="file"
+                aria-label="녹음 파일 올리기"
+                accept=".m4a,.mp3,.wav,.webm,.ogg,.oga,.mp4,audio/mp4,audio/mpeg,audio/wav,audio/webm,audio/ogg"
+                @change="pickFile"
+              />
+            </label>
+            <span class="band-subnote">M4A · MP3 · WAV · WebM · OGG (최대 10분 · 25MiB)</span>
+          </template>
+
+          <template v-else-if="phase === 'requesting'">
+            <button type="button" class="btn-ghost-band" @click="reset()">취소</button>
+          </template>
+
+          <template v-else-if="phase === 'recording' && !discard">
+            <div class="record-action-row">
+              <button type="button" class="btn-ghost-band" @click="discard = true">녹음 취소</button>
+              <button type="button" class="btn-solid-band" @click="finish(false)">녹음 완료</button>
+            </div>
+          </template>
+
+          <div v-if="discard" role="group" aria-label="폐기 확인" class="confirm-sheet">
+            <strong>녹음을 폐기할까요?</strong>
+            <p>취소하면 지금까지 녹음한 내용은 저장되지 않아요.</p>
+            <div class="action-row">
+              <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="discard = false">
+                계속 녹음
+              </button>
+              <button type="button" class="btn-danger" @click="reset()">폐기하기</button>
+            </div>
+          </div>
+
+          <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
         </div>
       </div>
-      <div v-else-if="phase === 'retired' && !discard" class="actions">
-        <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
-        <button class="text-action" @click="discard = true">기기 임시본 닫기</button>
-      </div>
-      <div v-else-if="phase === 'consent' && !discard">
-        <p v-if="tooLarge" class="rec-alert" role="alert">25MB를 넘어 서버로 전송할 수 없어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.</p>
-        <p>전송하면 직접 삭제하거나 탈퇴할 때까지 원본을 비공개로 보관하고 AssemblyAI에서 대본을 만들어요. 변환 후 외부 자료 삭제를 요청해요.</p>
-        <p>원본 음성은 가려지지 않아요. 대본을 검토하기 전에는 기록 전체를, 검토한 뒤에는 녹음만 따로 삭제할 수 있어요.</p>
-        <label class="check"><input type="checkbox" v-model="consent" :disabled="tooLarge"> 원본 보관과 AssemblyAI 음성 전송에 동의해요.</label>
-        <button class="wide" :disabled="!consent || tooLarge" @click="send">{{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}</button>
-        <div class="actions">
-          <a :href="playback" :download="'recording.' + draft.extension">기기에 저장</a>
-          <button class="text-action" @click="discard = true">{{ sent ? '기기 임시본 닫기' : draft.imported ? '파일 선택 취소' : '녹음 폐기' }}</button>
+    </template>
+
+    <!-- Luma 에어리 오라: 파일 확인 · 외부 STT 동의 · 업로드 -->
+    <template v-else>
+      <div class="aura-backdrop" aria-hidden="true"></div>
+      <div class="page-wrap animate-pop-in">
+        <div v-if="phase === 'checking'" class="section-block" style="border-top: none">
+          <span class="eyebrow-label"><span class="brand-dot"></span> 파일 확인 중</span>
+          <h1 class="page-title">녹음 파일을 확인하고 있어요</h1>
+          <p class="page-desc" role="status">기기에서 음성 트랙과 길이를 확인하는 중이에요.</p>
+          <button type="button" class="btn-outline" @click="reset()">파일 확인 취소</button>
         </div>
+
+        <template v-else>
+          <span class="eyebrow-label"><span class="brand-dot"></span> 01 · 전송 및 동의 확인</span>
+          <h1 v-if="phase === 'expired'" class="page-title">로그인 상태가 바뀌었어요</h1>
+          <h1 v-else class="page-title">
+            {{ phase === 'uploading' ? '녹음을 보내고 있어요' : sent ? '전송 상태를 확인해 주세요' : '아직 전송하지 않았어요' }}
+          </h1>
+
+          <p v-if="draft?.imported" class="page-desc tabular-nums">
+            선택한 녹음 파일 · {{ formatBytes(draft.audio.size) }}<br />
+            {{ draft.useModified ? '파일 수정 시각' : '선택 시각' }} 기준 · {{ new Date(draft.recordedAt).toLocaleString('ko-KR') }}
+          </p>
+          <p v-else class="page-desc tabular-nums">
+            {{ clock(elapsed) }}<template v-if="draft"> · {{ formatBytes(draft.audio.size) }}</template> · 이 기기에서 녹음한 원본
+          </p>
+
+          <p v-if="timedOut && phase === 'consent'" class="banner-notice" role="status">
+            최대 10분에 도달해 녹음을 마쳤어요. 전송 여부를 직접 선택해 주세요.
+          </p>
+          <p v-if="interrupted" class="banner-notice" role="status">
+            녹음이 중단되어 지금까지 받은 음성만 남겼어요. 먼저 들어 보고 기기에 저장해 주세요.
+          </p>
+
+          <p v-if="previewUnavailable" class="banner-notice" role="status">
+            이 기기에서는 Ogg 미리 듣기를 지원하지 않아요. 원본 파일을 확인한 뒤 전송해 주세요.
+          </p>
+          <audio v-else controls :src="playback" preload="metadata" class="audio-native" aria-label="녹음 미리 듣기" />
+
+          <div v-if="phase === 'expired'" class="section-block">
+            <p role="alert" class="rec-alert">
+              전송을 멈췄어요. 로그인 화면으로 돌아가면 임시 녹음이 사라져요. 필요하면 먼저 기기에 저장해 주세요.
+            </p>
+            <div class="action-row">
+              <a class="btn-outline" :href="playback" :download="'recording.' + draft.extension">
+                <Download :size="15" aria-hidden="true" /> 기기에 저장
+              </a>
+              <button type="button" class="btn-dark" @click="emit('expired')">임시본 닫고 로그인</button>
+            </div>
+          </div>
+
+          <div v-else-if="phase === 'retired' && !discard" class="action-row">
+            <a class="btn-outline" :href="playback" :download="'recording.' + draft.extension">
+              <Download :size="15" aria-hidden="true" /> 기기에 저장
+            </a>
+            <button type="button" class="btn-text" @click="discard = true">기기 임시본 닫기</button>
+          </div>
+
+          <div v-else-if="phase === 'consent' && !discard" class="section-block">
+            <p v-if="tooLarge" class="rec-alert" role="alert">
+              25MiB를 넘어 서버로 전송할 수 없어요. 기기에 저장한 뒤 조금 짧게 녹음해 주세요.
+            </p>
+            <p class="page-desc">
+              대화를 글로 옮기기 위해 원본을 비공개로 보관하고 AssemblyAI 음성 인식 서비스를 사용해요. 변환 후 외부 자료 삭제를 요청해요.
+            </p>
+            <p class="page-desc">
+              원본 음성은 가려지지 않아요. 대본 검토를 마치면 녹음만 따로 삭제할 수 있고, 동의하지 않으면 지금 기기에 파일로 저장하거나 바로 지울 수 있어요.
+            </p>
+
+            <label class="consent-check">
+              <input type="checkbox" v-model="consent" :disabled="tooLarge" />
+              <span>원본 비공개 보관과 AssemblyAI 외부 음성 인식 전송에 동의해요.</span>
+            </label>
+
+            <button type="button" class="btn-grad" :disabled="!consent || tooLarge" @click="send">
+              {{ sent ? '같은 녹음 다시 전송' : '전송하고 대본 만들기' }}
+            </button>
+
+            <div class="action-row">
+              <a class="btn-outline" :href="playback" :download="'recording.' + draft.extension">
+                <Download :size="15" aria-hidden="true" /> 기기에 저장
+              </a>
+              <button type="button" class="btn-text" @click="discard = true">
+                {{ sent ? '기기 임시본 닫기' : draft.imported ? '파일 선택 취소' : '녹음 폐기' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="phase === 'uploading'" class="orb-overlay" role="status">
+            <div class="orb-visual"></div>
+            <div class="orb-text">녹음을 안전하게 보내고 있어요...</div>
+          </div>
+
+          <div v-if="discard" role="group" aria-label="폐기 확인" class="confirm-sheet">
+            <strong>{{ draft?.imported ? '파일 선택을 취소할까요? 기기의 원본은 그대로 남아요.' : '녹음을 폐기할까요?' }}</strong>
+            <p v-if="sent">기기에 남은 임시본만 지워요. 서버 접수 여부는 내 기록에서 확인해 주세요.</p>
+            <div class="action-row">
+              <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="discard = false">
+                돌아가기
+              </button>
+              <button type="button" class="btn-danger" @click="reset()">
+                {{ draft?.imported ? '선택 취소하기' : '폐기하기' }}
+              </button>
+            </div>
+          </div>
+
+          <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
+        </template>
       </div>
-    </div>
-    <div v-if="discard" role="group" aria-label="폐기 확인" class="prompt">
-      <strong>{{ draft?.imported ? '파일 선택을 취소할까요? 기기의 원본은 그대로 남아요.' : '녹음을 폐기할까요?' }}</strong>
-      <p v-if="sent">기기에 남은 임시본만 지워요. 서버 접수 여부는 내 기록에서 확인해 주세요.</p>
-      <div class="actions">
-        <button class="secondary" @vue:mounted="event => event.el.focus()" @click="discard = false">{{ phase === 'recording' ? '계속 녹음' : '돌아가기' }}</button>
-        <button class="danger" @click="reset()">{{ draft?.imported ? '선택 취소하기' : '폐기하기' }}</button>
-      </div>
-    </div>
-    <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
+    </template>
   </div>
 </template>
