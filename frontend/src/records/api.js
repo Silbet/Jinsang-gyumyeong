@@ -49,6 +49,8 @@ const errors = {
   INVALID_FILTER: '조회 조건을 확인해 주세요. 시작일은 종료일과 같거나 이전이어야 해요.',
   REVIEW_TOO_LONG: '발언 1,200개, 한 발언 2,000자, 전체 3만 자까지 가능해요. 원본은 내 기록에서 저장하고 짧게 나눠 녹음해 주세요.',
   REQUEST_ORIGIN_REJECTED: '진상규명에 접속한 주소를 확인해 주세요.',
+  RATE_LIMITED: '요청이 잠시 몰렸어요. 잠시 후 다시 시도해 주세요.',
+  DAILY_LIMIT_REACHED: '오늘 이용 가능한 횟수를 모두 사용했어요. 내일(UTC 기준) 다시 시도해 주세요.',
 }
 
 export const message = error => errors[error?.code] ?? '요청을 완료하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.'
