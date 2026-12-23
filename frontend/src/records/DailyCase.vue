@@ -1,9 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowRight, CheckCircle2, Eye, Scale, Sparkles } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Lock, Scale, Sparkles,
+} from 'lucide-vue-next'
 import { levels, verdicts } from './api.js'
 import {
-  VERDICT_CHOICES, dailyApi, dailyMessage, fetchDailyCase, formatCaseDate, shortDatePill, speakerLabel, submitDailyVote,
+  VERDICT_CHOICES, buildTallyRows, canOpenStep2, dailyApi, dailyMessage, fetchDailyCase,
+  formatCaseDate, initialActiveStep, shortDatePill, speakerLabel, submitDailyVote,
 } from './daily.js'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
@@ -17,9 +20,12 @@ const submitting = ref(false)
 const error = ref('')
 const item = ref(null)
 const selectedDate = ref('')
-const extraOpened = ref(false)
+const activeStep = ref(1)
+const showRecap = ref(false)
+const stepAnchor = ref(null)
 let requestGen = 0
 
+const step2Unlocked = computed(() => canOpenStep2(item.value))
 const isSameAsAi1 = computed(() =>
   item.value?.myStage1Verdict && item.value?.stage1Reveal?.judgment?.verdict === item.value.myStage1Verdict
 )
@@ -29,6 +35,21 @@ const isSameAsAi2 = computed(() =>
 const myVerdictChanged = computed(() =>
   item.value?.myStage1Verdict && item.value?.myStage2Verdict && item.value.myStage1Verdict !== item.value.myStage2Verdict
 )
+const stage1Rows = computed(() =>
+  buildTallyRows(item.value?.stage1Reveal?.tally, item.value?.myStage1Verdict)
+)
+const stage2Rows = computed(() =>
+  buildTallyRows(item.value?.stage2Reveal?.tally, item.value?.myStage2Verdict, item.value?.stage1Reveal?.tally)
+)
+
+function switchStep(step, scroll = false) {
+  if (step === 2 && !step2Unlocked.value) return
+  activeStep.value = step
+  if (step === 1) showRecap.value = false
+  if (scroll) {
+    nextTick(() => stepAnchor.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }))
+  }
+}
 
 async function load(date = '') {
   const gen = ++requestGen
@@ -39,7 +60,8 @@ async function load(date = '') {
     if (gen !== requestGen || abort.signal.aborted) return
     item.value = data
     selectedDate.value = data.caseDate
-    extraOpened.value = Boolean(data.myStage2Verdict)
+    activeStep.value = initialActiveStep(data)
+    showRecap.value = false
   } catch (err) {
     if (gen !== requestGen || abort.signal.aborted) return
     if (err?.status === 401) {
@@ -65,7 +87,7 @@ async function castVote(stage, verdict) {
     })
     if (abort.signal.aborted) return
     item.value = updated
-    if (stage === 2) extraOpened.value = true
+    activeStep.value = stage
   } catch (err) {
     if (abort.signal.aborted) return
     if (err?.status === 401) {
@@ -76,14 +98,6 @@ async function castVote(stage, verdict) {
   } finally {
     submitting.value = false
   }
-}
-
-function deltaLabel(code) {
-  const p1 = item.value?.stage1Reveal?.tally?.percents?.[code] ?? 0
-  const p2 = item.value?.stage2Reveal?.tally?.percents?.[code] ?? 0
-  const diff = p2 - p1
-  if (diff === 0) return '변동 없음'
-  return diff > 0 ? `+${diff}%p` : `${diff}%p`
 }
 
 onMounted(() => load(''))
@@ -99,10 +113,8 @@ onBeforeUnmount(() => abort.abort())
           <Scale :size="14" style="color: var(--accent-coral)" aria-hidden="true" />
           오늘의 진상 사건 · 가상 시나리오
         </span>
-        <h1 class="page-title">같은 상황, 당신의 판정은?</h1>
-        <p class="page-desc">
-          매일 새로운 가상 사건이 올라와요. 먼저 내 생각을 고르면 AI 판정과 다른 이용자들의 선택 비율, 그리고 반전 추가 상황이 열려요.
-        </p>
+        <h1 class="page-title daily-title">같은 상황, 당신의 판정은?</h1>
+        <p class="daily-sub">1차 판정을 고르면 AI 근거·투표 비율과 함께 반전 추가 상황이 열려요.</p>
       </header>
 
       <div v-if="item?.availableDates?.length" class="date-strip" role="group" aria-label="최근 7일 사건 날짜 선택">
@@ -130,36 +142,72 @@ onBeforeUnmount(() => abort.abort())
       <article v-else-if="item" class="daily-article" :aria-busy="loading || submitting">
         <p v-if="error" class="rec-alert" role="alert">{{ error }}</p>
 
-        <!-- 사건 카드리스 헤더 + 1차 상황 -->
-        <section class="section-block daily-first-section">
-          <div class="section-kicker">
-            <span>{{ item.category }}</span>
-            <span class="tabular-nums">{{ formatCaseDate(item.caseDate, item.todayDate) }}</span>
+        <!-- 공통 사건 제목 헤더 + 2단계 전환 스텝 탭 -->
+        <div ref="stepAnchor" class="case-banner">
+          <div class="case-banner-meta">
+            <span class="cat-chip">{{ item.category }}</span>
+            <span class="date-tag tabular-nums">{{ formatCaseDate(item.caseDate, item.todayDate) }}</span>
           </div>
           <h2 class="case-title">{{ item.title }}</h2>
-          <p class="case-scenario">{{ item.initialScenario }}</p>
 
-          <div class="dialogue-list">
-            <div v-for="(line, idx) in item.initialDialogue" :key="idx" class="dialogue-line">
-              <span class="speaker-pill" :class="line.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'">
-                {{ speakerLabel(line.speaker) }}
+          <nav class="step-switcher" role="tablist" aria-label="판정 단계 전환">
+            <button
+              type="button"
+              role="tab"
+              class="step-tab"
+              :class="{ 'is-active': activeStep === 1, 'is-done': Boolean(item.myStage1Verdict) }"
+              :aria-selected="activeStep === 1"
+              @click="switchStep(1)"
+            >
+              <span class="step-num">STEP 1</span>
+              <span class="step-name">1차 판정</span>
+              <span class="step-badge">{{ item.myStage1Verdict ? verdicts[item.myStage1Verdict] : '투표 전' }}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              class="step-tab"
+              :class="{ 'is-active': activeStep === 2, 'is-done': Boolean(item.myStage2Verdict), 'is-locked': !step2Unlocked }"
+              :aria-selected="activeStep === 2"
+              :disabled="!step2Unlocked"
+              @click="switchStep(2)"
+            >
+              <span class="step-num">
+                <Lock v-if="!step2Unlocked" :size="11" aria-hidden="true" />
+                STEP 2
               </span>
-              <blockquote class="evidence-quote">
-                <p>“{{ line.text }}”</p>
-              </blockquote>
+              <span class="step-name">반전 재판정</span>
+              <span class="step-badge">
+                {{ !step2Unlocked ? '1차 후 공개' : item.myStage2Verdict ? verdicts[item.myStage2Verdict] : '열어보기' }}
+              </span>
+            </button>
+          </nav>
+        </div>
+
+        <!-- ==================== STEP 1 ==================== -->
+        <section v-if="activeStep === 1" class="step-panel animate-pop-in" role="tabpanel" aria-label="1차 판정">
+          <div class="scenario-card">
+            <p class="case-scenario">{{ item.initialScenario }}</p>
+            <div class="chat-lines">
+              <div
+                v-for="(line, idx) in item.initialDialogue"
+                :key="idx"
+                class="chat-line"
+                :class="line.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'"
+              >
+                <span class="speaker-tag">{{ speakerLabel(line.speaker) }}</span>
+                <p class="speech-text">“{{ line.text }}”</p>
+              </div>
             </div>
           </div>
-        </section>
 
-        <!-- 1차 선택 (스포일러 비공개 단계) -->
-        <section class="section-block">
-          <div class="section-kicker">
-            <span>STEP 1 · 내 1차 판정</span>
-            <span>{{ item.myStage1Verdict ? '선택 완료' : '선택 전 · 결과 비공개' }}</span>
-          </div>
-
-          <template v-if="!item.myStage1Verdict">
-            <p class="vote-prompt">지금까지의 상황만 봤을 때, 어떤 쪽에 더 가까워 보이나요?</p>
+          <!-- 1차 투표 전 -->
+          <div v-if="!item.myStage1Verdict" class="vote-card">
+            <div class="vote-head">
+              <strong>지금까지의 상황만 보면 어떤 쪽인가요?</strong>
+              <span>선택 후 AI 근거와 투표 비율 공개</span>
+            </div>
             <div class="choice-grid">
               <button
                 v-for="choice in VERDICT_CHOICES"
@@ -173,199 +221,261 @@ onBeforeUnmount(() => abort.abort())
                 <span class="choice-hint">{{ choice.hint }}</span>
               </button>
             </div>
-          </template>
+          </div>
 
-          <!-- 1차 공개: AI 판정 + 근거 + 이용자 비율 -->
-          <div v-else-if="item.stage1Reveal" class="reveal-stack animate-pop-in">
-            <div class="compare-row">
-              <div class="compare-item">
-                <span class="compare-kicker">내 1차 선택</span>
-                <strong class="compare-verdict">{{ verdicts[item.myStage1Verdict] }}</strong>
+          <!-- 1차 투표 완료 결과 대시보드 -->
+          <div v-else-if="item.stage1Reveal" class="result-board animate-pop-in">
+            <div class="verdict-hero">
+              <div class="verdict-pair">
+                <div class="v-cell">
+                  <span class="v-kicker">내 1차 선택</span>
+                  <strong class="v-val">{{ verdicts[item.myStage1Verdict] }}</strong>
+                </div>
+                <div class="v-divider" aria-hidden="true"></div>
+                <div class="v-cell">
+                  <span class="v-kicker">AI 1차 참고 판정</span>
+                  <strong class="v-val is-ai">{{ verdicts[item.stage1Reveal.judgment.verdict] }}</strong>
+                </div>
               </div>
-              <div class="compare-item">
-                <span class="compare-kicker">AI 1차 참고 판정</span>
-                <strong class="compare-verdict is-ai">{{ verdicts[item.stage1Reveal.judgment.verdict] }}</strong>
+              <div class="verdict-meta-row">
+                <span class="match-pill" :class="isSameAsAi1 ? 'is-match' : 'is-diff'">
+                  <CheckCircle2 :size="13" aria-hidden="true" />
+                  {{ isSameAsAi1 ? 'AI와 같은 시각' : 'AI와 다른 시각' }}
+                </span>
+                <div class="level-chips">
+                  <span class="lvl-chip" :class="{ 'is-severe': item.stage1Reveal.judgment.employeeLevel === 'SEVERE' }">
+                    직원 · {{ levels[item.stage1Reveal.judgment.employeeLevel] }}
+                  </span>
+                  <span class="lvl-chip" :class="{ 'is-severe': item.stage1Reveal.judgment.customerLevel === 'SEVERE' }">
+                    고객 · {{ levels[item.stage1Reveal.judgment.customerLevel] }}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <p class="match-note">
-              <CheckCircle2 :size="15" aria-hidden="true" />
-              <span>{{ isSameAsAi1 ? 'AI 1차 참고 판정과 같은 선택이에요.' : 'AI 1차 참고 판정과는 다른 시각이에요. 근거를 함께 살펴보세요.' }}</span>
-            </p>
-
-            <div class="level-row">
-              <span
-                class="status-chip"
-                :class="{ 'is-severe': item.stage1Reveal.judgment.employeeLevel === 'SEVERE' }"
-              >직원 수준 · {{ levels[item.stage1Reveal.judgment.employeeLevel] }}</span>
-              <span
-                class="status-chip"
-                :class="{ 'is-severe': item.stage1Reveal.judgment.customerLevel === 'SEVERE' }"
-              >고객 수준 · {{ levels[item.stage1Reveal.judgment.customerLevel] }}</span>
-            </div>
-
-            <p class="ai-summary-box">{{ item.stage1Reveal.judgment.summary }}</p>
-
-            <ul class="reason-list">
-              <li v-for="(reason, idx) in item.stage1Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
-            </ul>
-
-            <div class="tally-block">
-              <div class="section-kicker">
-                <span>다른 이용자들의 1차 선택 비율</span>
-                <span class="tabular-nums">총 {{ item.stage1Reveal.tally.totalVotes }}명 참여</span>
+            <div class="result-grid">
+              <!-- 좌: AI 핵심 근거 -->
+              <div class="insight-card">
+                <div class="card-kicker">AI 1차 핵심 근거</div>
+                <p class="insight-summary">{{ item.stage1Reveal.judgment.summary }}</p>
+                <ul class="reason-list">
+                  <li v-for="(reason, idx) in item.stage1Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
+                </ul>
               </div>
-              <div class="tally-bars">
-                <div
-                  v-for="choice in VERDICT_CHOICES"
-                  :key="choice.code"
-                  class="tally-row"
-                  :class="{ 'is-mine': item.myStage1Verdict === choice.code }"
-                >
-                  <div class="tally-label-row">
-                    <span>
-                      {{ choice.label }}
-                      <em v-if="item.myStage1Verdict === choice.code" class="mine-tag">내 선택</em>
+
+              <!-- 우: 다른 이용자 1차 투표 비율 -->
+              <div class="tally-card">
+                <div class="card-kicker-row">
+                  <span class="card-kicker">1차 이용자 투표</span>
+                  <span class="total-votes tabular-nums">총 {{ item.stage1Reveal.tally.totalVotes }}명</span>
+                </div>
+
+                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage1Reveal.tally.totalVotes}명 1차 투표 분포`">
+                  <div
+                    v-for="row in stage1Rows"
+                    :key="row.code"
+                    class="stacked-seg"
+                    :class="`seg-${row.code.toLowerCase()}`"
+                    :style="{ width: row.percent + '%' }"
+                  ></div>
+                </div>
+
+                <div class="compact-tally-list">
+                  <div v-for="row in stage1Rows" :key="row.code" class="ct-row" :class="{ 'is-mine': row.isMine }">
+                    <span class="ct-name">
+                      <span class="ct-dot" :class="`seg-${row.code.toLowerCase()}`" aria-hidden="true"></span>
+                      <span>{{ row.label }}</span>
+                      <em v-if="row.isMine" class="mine-tag">내 선택</em>
                     </span>
-                    <span class="tabular-nums">
-                      {{ item.stage1Reveal.tally.percents[choice.code] ?? 0 }}%
-                      ({{ item.stage1Reveal.tally.counts[choice.code] ?? 0 }}명)
+                    <span class="ct-stat tabular-nums">
+                      <strong>{{ row.percent }}%</strong>
+                      <small>({{ row.count }}명)</small>
                     </span>
-                  </div>
-                  <div class="tally-track" aria-hidden="true">
-                    <div
-                      class="tally-fill"
-                      :style="{ width: (item.stage1Reveal.tally.percents[choice.code] ?? 0) + '%' }"
-                    ></div>
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div v-if="step2Unlocked" class="step-cta-bar">
+              <div class="step-cta-copy">
+                <Sparkles :size="15" style="color: var(--accent-coral); flex-shrink: 0" aria-hidden="true" />
+                <span>
+                  {{ item.myStage2Verdict ? '반전 추가 상황과 2차 최종 판정 결과를 확인해 보세요.' : '아직 공개되지 않은 반전 추가 상황이 있어요!' }}
+                </span>
+              </div>
+              <button type="button" class="btn-grad step-cta-btn" @click="switchStep(2, true)">
+                <span>{{ item.myStage2Verdict ? '2차 최종 결과 보기' : '반전 상황 보고 2차 판정하기' }}</span>
+                <ArrowRight :size="15" aria-hidden="true" />
+              </button>
             </div>
           </div>
         </section>
 
-        <!-- STEP 2: 추가 상황 공개 및 재판정 -->
-        <section v-if="item.extraContext" class="section-block">
-          <div class="section-kicker">
-            <span>STEP 2 · 추가 상황 공개</span>
-            <span>{{ item.myStage2Verdict ? '재판정 완료' : extraOpened ? '재판정 대기' : '숨겨진 맥락 있음' }}</span>
-          </div>
-
-          <div v-if="!extraOpened && !item.myStage2Verdict" class="extra-gate">
-            <p class="vote-prompt">사실 이 대화 앞뒤에는 아직 공개되지 않은 추가 상황이 있어요. 확인하고 다시 판정해 볼까요?</p>
-            <button type="button" class="btn-grad" @click="extraOpened = true">
-              <Eye :size="16" aria-hidden="true" />
-              <span>추가 상황 열어보기</span>
+        <!-- ==================== STEP 2 ==================== -->
+        <section v-else-if="activeStep === 2 && item.extraContext" class="step-panel animate-pop-in" role="tabpanel" aria-label="2차 반전 재판정">
+          <!-- 접이식 1차 상황 요약 -->
+          <div class="recap-wrap">
+            <button
+              type="button"
+              class="recap-toggle"
+              :aria-expanded="showRecap"
+              @click="showRecap = !showRecap"
+            >
+              <span>1차 상황 다시 보기 (내 1차 선택: {{ verdicts[item.myStage1Verdict] }})</span>
+              <ChevronUp v-if="showRecap" :size="15" aria-hidden="true" />
+              <ChevronDown v-else :size="15" aria-hidden="true" />
             </button>
+            <div v-if="showRecap" class="recap-body">
+              <p class="case-scenario is-sm">{{ item.initialScenario }}</p>
+              <div class="chat-lines">
+                <div
+                  v-for="(line, idx) in item.initialDialogue"
+                  :key="idx"
+                  class="chat-line is-sm"
+                  :class="line.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'"
+                >
+                  <span class="speaker-tag">{{ speakerLabel(line.speaker) }}</span>
+                  <p class="speech-text">“{{ line.text }}”</p>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div v-else class="reveal-stack animate-pop-in">
-            <div class="extra-box">
-              <span class="extra-badge"><Sparkles :size="13" aria-hidden="true" /> 추가 공개된 맥락</span>
-              <p class="case-scenario" style="margin: 0">{{ item.extraContext.summary }}</p>
-            </div>
-
-            <div class="dialogue-list">
-              <div v-for="(line, idx) in item.extraContext.dialogue" :key="idx" class="dialogue-line">
-                <span class="speaker-pill" :class="line.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'">
-                  {{ speakerLabel(line.speaker) }}
-                </span>
-                <blockquote class="evidence-quote">
-                  <p>“{{ line.text }}”</p>
-                </blockquote>
+          <!-- 반전 추가 상황 카드 -->
+          <div class="scenario-card is-twist">
+            <span class="extra-badge"><Sparkles :size="13" aria-hidden="true" /> 반전 · 추가 공개된 상황</span>
+            <p class="case-scenario">{{ item.extraContext.summary }}</p>
+            <div class="chat-lines">
+              <div
+                v-for="(line, idx) in item.extraContext.dialogue"
+                :key="idx"
+                class="chat-line"
+                :class="line.speaker === 'EMPLOYEE' ? 'is-emp' : 'is-cust'"
+              >
+                <span class="speaker-tag">{{ speakerLabel(line.speaker) }}</span>
+                <p class="speech-text">“{{ line.text }}”</p>
               </div>
             </div>
+          </div>
 
-            <template v-if="!item.myStage2Verdict">
-              <p class="vote-prompt">추가 상황을 알고 난 뒤, 지금 다시 판정한다면 어떤 쪽인가요?</p>
-              <div class="choice-grid">
-                <button
-                  v-for="choice in VERDICT_CHOICES"
-                  :key="choice.code"
-                  type="button"
-                  class="choice-btn"
-                  :disabled="submitting"
-                  @click="castVote(2, choice.code)"
-                >
+          <!-- 2차 재판정 투표 전 -->
+          <div v-if="!item.myStage2Verdict" class="vote-card">
+            <div class="vote-head">
+              <strong>추가 상황을 본 지금, 최종 판정은 어떤 쪽인가요?</strong>
+              <span>1차 선택: {{ verdicts[item.myStage1Verdict] }}</span>
+            </div>
+            <div class="choice-grid">
+              <button
+                v-for="choice in VERDICT_CHOICES"
+                :key="choice.code"
+                type="button"
+                class="choice-btn"
+                :class="{ 'was-stage1': item.myStage1Verdict === choice.code }"
+                :disabled="submitting"
+                @click="castVote(2, choice.code)"
+              >
+                <span class="choice-label-row">
                   <span class="choice-label">{{ choice.label }}</span>
-                  <span class="choice-hint">{{ choice.hint }}</span>
-                </button>
-              </div>
-            </template>
+                  <span v-if="item.myStage1Verdict === choice.code" class="prev-tag">1차 선택</span>
+                </span>
+                <span class="choice-hint">{{ choice.hint }}</span>
+              </button>
+            </div>
+          </div>
 
-            <div v-else-if="item.stage2Reveal" class="reveal-stack animate-pop-in">
-              <div class="compare-row">
-                <div class="compare-item">
-                  <span class="compare-kicker">내 판정 변화</span>
-                  <strong class="compare-verdict">
+          <!-- 2차 최종 결과 대시보드 -->
+          <div v-else-if="item.stage2Reveal" class="result-board animate-pop-in">
+            <div class="verdict-hero">
+              <div class="verdict-pair">
+                <div class="v-cell">
+                  <span class="v-kicker">내 판정 변화</span>
+                  <strong class="v-val">
                     {{ verdicts[item.myStage1Verdict] }}
-                    <ArrowRight :size="15" style="display: inline; vertical-align: -2px" aria-hidden="true" />
+                    <ArrowRight :size="14" class="inline-arrow" aria-hidden="true" />
                     {{ verdicts[item.myStage2Verdict] }}
                   </strong>
                 </div>
-                <div class="compare-item">
-                  <span class="compare-kicker">AI 최종 참고 판정</span>
-                  <strong class="compare-verdict is-ai">{{ verdicts[item.stage2Reveal.judgment.verdict] }}</strong>
+                <div class="v-divider" aria-hidden="true"></div>
+                <div class="v-cell">
+                  <span class="v-kicker">AI 최종 참고 판정</span>
+                  <strong class="v-val is-ai">{{ verdicts[item.stage2Reveal.judgment.verdict] }}</strong>
                 </div>
               </div>
-
-              <p class="match-note">
-                <CheckCircle2 :size="15" aria-hidden="true" />
-                <span>
-                  {{ myVerdictChanged ? '추가 상황을 보고 판단이 바뀌었어요.' : '추가 상황을 보고도 처음 판단을 유지했어요.' }}
-                  {{ isSameAsAi2 ? ' AI 최종 참고 판정과 일치해요.' : '' }}
+              <div class="verdict-meta-row">
+                <span class="match-pill" :class="isSameAsAi2 ? 'is-match' : 'is-diff'">
+                  <CheckCircle2 :size="13" aria-hidden="true" />
+                  {{ myVerdictChanged ? '판정 변경' : '판정 유지' }}
+                  · {{ isSameAsAi2 ? 'AI 최종 일치' : 'AI와 다른 시각' }}
                 </span>
-              </p>
+                <div class="level-chips">
+                  <span class="lvl-chip" :class="{ 'is-severe': item.stage2Reveal.judgment.employeeLevel === 'SEVERE' }">
+                    직원 최종 · {{ levels[item.stage2Reveal.judgment.employeeLevel] }}
+                  </span>
+                  <span class="lvl-chip" :class="{ 'is-severe': item.stage2Reveal.judgment.customerLevel === 'SEVERE' }">
+                    고객 최종 · {{ levels[item.stage2Reveal.judgment.customerLevel] }}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-              <div class="level-row">
-                <span
-                  class="status-chip"
-                  :class="{ 'is-severe': item.stage2Reveal.judgment.employeeLevel === 'SEVERE' }"
-                >직원 최종 수준 · {{ levels[item.stage2Reveal.judgment.employeeLevel] }}</span>
-                <span
-                  class="status-chip"
-                  :class="{ 'is-severe': item.stage2Reveal.judgment.customerLevel === 'SEVERE' }"
-                >고객 최종 수준 · {{ levels[item.stage2Reveal.judgment.customerLevel] }}</span>
+            <div class="result-grid">
+              <!-- 좌: AI 최종 근거 + 변화 포인트 -->
+              <div class="insight-card">
+                <div class="card-kicker">AI 최종 근거 및 변화 포인트</div>
+                <p class="insight-summary">{{ item.stage2Reveal.judgment.summary }}</p>
+                <p class="change-callout">
+                  <strong>판정 변화 포인트</strong>
+                  <span>{{ item.stage2Reveal.judgment.changeNote }}</span>
+                </p>
+                <ul class="reason-list">
+                  <li v-for="(reason, idx) in item.stage2Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
+                </ul>
               </div>
 
-              <p class="ai-summary-box">{{ item.stage2Reveal.judgment.summary }}</p>
-              <p class="change-note"><strong>판정 변화 포인트</strong> · {{ item.stage2Reveal.judgment.changeNote }}</p>
-
-              <ul class="reason-list">
-                <li v-for="(reason, idx) in item.stage2Reveal.judgment.reasons" :key="idx">{{ reason }}</li>
-              </ul>
-
-              <div class="tally-block">
-                <div class="section-kicker">
-                  <span>추가 상황 공개 후 2차 선택 비율</span>
-                  <span class="tabular-nums">총 {{ item.stage2Reveal.tally.totalVotes }}명 재판정</span>
+              <!-- 우: 2차 최종 투표 비율 + 1차 대비 변동 -->
+              <div class="tally-card">
+                <div class="card-kicker-row">
+                  <span class="card-kicker">2차 최종 투표</span>
+                  <span class="total-votes tabular-nums">총 {{ item.stage2Reveal.tally.totalVotes }}명</span>
                 </div>
-                <div class="tally-bars">
+
+                <div class="stacked-bar" role="img" :aria-label="`총 ${item.stage2Reveal.tally.totalVotes}명 2차 투표 분포`">
                   <div
-                    v-for="choice in VERDICT_CHOICES"
-                    :key="choice.code"
-                    class="tally-row"
-                    :class="{ 'is-mine': item.myStage2Verdict === choice.code }"
-                  >
-                    <div class="tally-label-row">
-                      <span>
-                        {{ choice.label }}
-                        <em v-if="item.myStage2Verdict === choice.code" class="mine-tag">내 최종</em>
+                    v-for="row in stage2Rows"
+                    :key="row.code"
+                    class="stacked-seg"
+                    :class="`seg-${row.code.toLowerCase()}`"
+                    :style="{ width: row.percent + '%' }"
+                  ></div>
+                </div>
+
+                <div class="compact-tally-list">
+                  <div v-for="row in stage2Rows" :key="row.code" class="ct-row" :class="{ 'is-mine': row.isMine }">
+                    <span class="ct-name">
+                      <span class="ct-dot" :class="`seg-${row.code.toLowerCase()}`" aria-hidden="true"></span>
+                      <span>{{ row.label }}</span>
+                      <em v-if="row.isMine" class="mine-tag">내 최종</em>
+                    </span>
+                    <span class="ct-stat tabular-nums">
+                      <strong>{{ row.percent }}%</strong>
+                      <small>({{ row.count }}명)</small>
+                      <span
+                        class="delta-chip"
+                        :class="row.diff > 0 ? 'is-up' : row.diff < 0 ? 'is-down' : 'is-flat'"
+                      >
+                        {{ row.deltaText }}
                       </span>
-                      <span class="tabular-nums">
-                        {{ item.stage2Reveal.tally.percents[choice.code] ?? 0 }}%
-                        ({{ item.stage2Reveal.tally.counts[choice.code] ?? 0 }}명 · 1차 대비 {{ deltaLabel(choice.code) }})
-                      </span>
-                    </div>
-                    <div class="tally-track" aria-hidden="true">
-                      <div
-                        class="tally-fill is-stage2"
-                        :style="{ width: (item.stage2Reveal.tally.percents[choice.code] ?? 0) + '%' }"
-                      ></div>
-                    </div>
+                    </span>
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div class="step-footer-nav">
+              <button type="button" class="btn-outline step-back-btn" @click="switchStep(1, true)">
+                <ArrowLeft :size="14" aria-hidden="true" />
+                <span>1차 판정 결과 다시 보기</span>
+              </button>
             </div>
           </div>
         </section>
@@ -377,321 +487,247 @@ onBeforeUnmount(() => abort.abort())
 </template>
 
 <style scoped>
-.daily-root {
-  position: relative;
-  flex: 1;
-}
-.daily-head {
-  margin-bottom: 18px;
-}
-.date-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 20px;
-}
+.daily-root { position: relative; flex: 1; }
+.daily-head { margin-bottom: 14px; }
+.daily-title { margin-bottom: 6px; }
+.daily-sub { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-secondary); }
+
+.date-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
 .date-pill {
-  min-height: 36px;
-  padding: 0 13px;
-  border-radius: 999px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-white);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-secondary);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  min-height: 34px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--hairline); background: var(--surface-white);
+  font-family: inherit; font-size: 12.5px; font-weight: 700; color: var(--ink-secondary);
+  cursor: pointer; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.date-pill.is-active {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-  color: #FFFFFF;
+.date-pill.is-active { background: var(--ink-primary); border-color: var(--ink-primary); color: #FFFFFF; }
+.date-pill:disabled { opacity: 0.5; cursor: default; }
+
+.daily-article { display: flex; flex-direction: column; gap: 14px; }
+
+/* 공통 사건 헤더 + 2단계 스텝 바 */
+.case-banner {
+  padding: 16px 18px; border-radius: 20px; background: var(--surface-white);
+  border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 10px;
 }
-.date-pill:disabled {
-  opacity: 0.5;
-  cursor: default;
+.case-banner-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cat-chip {
+  padding: 3px 10px; border-radius: 999px; background: var(--surface-subtle);
+  font-size: 12px; font-weight: 700; color: var(--ink-secondary);
 }
-.daily-article {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.daily-first-section {
-  padding-top: 20px;
-}
+.date-tag { font-size: 12px; font-weight: 700; color: var(--ink-muted); }
 .case-title {
-  margin: 0 0 10px;
-  font-size: 21px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  line-height: 1.35;
-  color: var(--ink-primary);
+  margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.025em;
+  line-height: 1.35; color: var(--ink-primary);
 }
-.case-scenario {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.65;
-  color: var(--ink-primary);
+
+.step-switcher {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  padding: 5px; border-radius: 14px; background: var(--surface-subtle);
 }
-.dialogue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.step-tab {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px;
+  padding: 9px 12px; border-radius: 10px; border: 1px solid transparent;
+  background: transparent; font-family: inherit; cursor: pointer; text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.dialogue-line {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.step-tab.is-active {
+  background: #FFFFFF; border-color: rgba(20, 20, 22, 0.12);
+  box-shadow: 0 2px 8px rgba(20, 20, 22, 0.06);
 }
-.speaker-pill {
-  align-self: flex-start;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
+.step-tab.is-locked { opacity: 0.52; cursor: not-allowed; }
+.step-num {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 800; color: var(--accent-coral); letter-spacing: 0.02em;
 }
-.speaker-pill.is-cust {
-  background: var(--status-warn-bg);
-  color: var(--status-warn-ink);
+.step-tab.is-locked .step-num { color: var(--ink-muted); }
+.step-name { font-size: 13.5px; font-weight: 800; color: var(--ink-primary); margin-right: auto; }
+.step-badge {
+  padding: 2px 8px; border-radius: 999px; background: var(--surface-subtle);
+  font-size: 11px; font-weight: 700; color: var(--ink-secondary);
 }
-.speaker-pill.is-emp {
-  background: var(--surface-subtle);
-  color: var(--ink-primary);
+.step-tab.is-done .step-badge { background: rgba(16, 185, 129, 0.12); color: #047857; }
+.step-tab.is-active:not(.is-done) .step-badge { background: var(--status-warn-bg); color: var(--status-warn-ink); }
+
+/* 스텝 본문 */
+.step-panel { display: flex; flex-direction: column; gap: 14px; }
+
+.scenario-card {
+  padding: 16px 18px; border-radius: 18px; background: var(--surface-white);
+  border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 12px;
 }
-.vote-prompt {
-  margin: 0 0 14px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.55;
-  color: var(--ink-secondary);
-}
-.choice-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-@media (min-width: 560px) {
-  .choice-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-.choice-btn {
-  min-height: 60px;
-  padding: 13px 16px;
-  border-radius: 18px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-white);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
-}
-.choice-btn:hover:not(:disabled) {
-  border-color: var(--ink-primary);
-  background: var(--surface-subtle);
-  transform: translateY(-1px);
-}
-.choice-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.choice-label {
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--ink-primary);
-}
-.choice-hint {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--ink-muted);
-}
-.reveal-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.compare-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 18px;
-  background: var(--surface-subtle);
-}
-@media (max-width: 360px) {
-  .compare-row {
-    grid-template-columns: 1fr;
-  }
-}
-.compare-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.compare-kicker {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ink-muted);
-}
-.compare-verdict {
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--ink-primary);
-}
-.compare-verdict.is-ai {
-  color: var(--status-warn-ink);
-}
-.match-note {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-secondary);
-}
-.level-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.status-chip.is-severe {
-  background: var(--status-danger-bg);
-  color: var(--status-danger-ink);
-}
-.ai-summary-box {
-  margin: 0;
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: var(--surface-subtle);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.62;
-  color: var(--ink-primary);
-}
-.change-note {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.58;
-  color: var(--ink-secondary);
-}
-.change-note strong {
-  color: var(--ink-primary);
-}
-.reason-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.reason-list li {
-  position: relative;
-  padding-left: 14px;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
-}
-.reason-list li::before {
-  content: '·';
-  position: absolute;
-  left: 0;
-  font-weight: 800;
-  color: var(--ink-primary);
-}
-.tally-block {
-  padding-top: 14px;
-  border-top: 1px solid var(--hairline);
-}
-.tally-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.tally-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.tally-label-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 4px 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-secondary);
-}
-.tally-row.is-mine .tally-label-row {
-  color: var(--ink-primary);
-}
-.mine-tag {
-  font-style: normal;
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--status-warn-bg);
-  color: var(--status-warn-ink);
-  font-size: 11px;
-  font-weight: 700;
-}
-.tally-track {
-  width: 100%;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
-  overflow: hidden;
-}
-.tally-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--ink-primary);
-  transition: width 0.35s ease;
-}
-.tally-row.is-mine .tally-fill {
-  background: var(--accent-gradient);
-}
-.tally-fill.is-stage2 {
-  background: var(--ink-secondary);
-}
-.tally-row.is-mine .tally-fill.is-stage2 {
-  background: var(--accent-gradient);
-}
-.extra-gate {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.extra-box {
-  padding: 16px;
-  border-radius: 18px;
-  background: var(--status-warn-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.scenario-card.is-twist {
+  background: #FFF9F5; border-color: rgba(234, 88, 12, 0.24);
 }
 .extra-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--status-warn-ink);
+  display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+  padding: 3px 10px; border-radius: 999px; background: var(--status-warn-bg);
+  font-size: 12px; font-weight: 800; color: var(--status-warn-ink);
 }
-.daily-disclaimer {
-  margin: 12px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-muted);
+.case-scenario { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.58; color: var(--ink-primary); }
+.case-scenario.is-sm { font-size: 13.5px; color: var(--ink-secondary); }
+
+/* 콤팩트 메신저형 대화 */
+.chat-lines { display: flex; flex-direction: column; gap: 8px; }
+.chat-line {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 13px; background: var(--surface-subtle);
 }
+.chat-line.is-cust { background: #FFF4EE; }
+.chat-line.is-sm { padding: 8px 10px; }
+.speaker-tag {
+  flex-shrink: 0; margin-top: 2px; padding: 2px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 800; background: #FFFFFF; color: var(--ink-primary);
+  border: 1px solid var(--hairline);
+}
+.chat-line.is-cust .speaker-tag { background: #FFFFFF; color: var(--status-warn-ink); border-color: rgba(234, 88, 12, 0.22); }
+.speech-text { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ink-primary); }
+
+/* 접이식 1차 상황 다시 보기 */
+.recap-wrap {
+  border-radius: 14px; border: 1px solid var(--hairline); background: var(--surface-white); overflow: hidden;
+}
+.recap-toggle {
+  width: 100%; padding: 11px 14px; border: none; background: transparent;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-family: inherit; font-size: 13px; font-weight: 700; color: var(--ink-secondary); cursor: pointer;
+}
+.recap-toggle:hover { background: var(--surface-subtle); color: var(--ink-primary); }
+.recap-body {
+  padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px;
+  border-top: 1px solid var(--hairline); padding-top: 12px;
+}
+
+/* 투표 카드 */
+.vote-card {
+  padding: 16px 18px; border-radius: 18px; background: var(--surface-white);
+  border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 12px;
+}
+.vote-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px;
+}
+.vote-head strong { font-size: 15px; font-weight: 800; color: var(--ink-primary); }
+.vote-head span { font-size: 12px; font-weight: 600; color: var(--ink-muted); }
+
+.choice-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@media (min-width: 560px) { .choice-grid { grid-template-columns: 1fr 1fr; } }
+.choice-btn {
+  min-height: 58px; padding: 12px 14px; border-radius: 14px;
+  border: 1px solid var(--hairline); background: var(--surface-white);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  text-align: left; font-family: inherit; cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.choice-btn:hover:not(:disabled) { border-color: var(--ink-primary); background: var(--surface-subtle); transform: translateY(-1px); }
+.choice-btn.was-stage1 { border-color: rgba(234, 88, 12, 0.35); background: #FFFBF8; }
+.choice-btn:disabled { opacity: 0.55; cursor: default; }
+.choice-label-row { display: flex; align-items: center; gap: 6px; }
+.choice-label { font-size: 14.5px; font-weight: 800; color: var(--ink-primary); }
+.prev-tag {
+  padding: 1px 7px; border-radius: 999px; background: var(--status-warn-bg);
+  color: var(--status-warn-ink); font-size: 11px; font-weight: 700;
+}
+.choice-hint { font-size: 12px; font-weight: 500; line-height: 1.38; color: var(--ink-muted); }
+
+/* 통합 결과 대시보드 */
+.result-board { display: flex; flex-direction: column; gap: 12px; }
+.verdict-hero {
+  padding: 14px 16px; border-radius: 18px; background: var(--surface-subtle);
+  border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 10px;
+}
+.verdict-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.v-divider { width: 1px; height: 34px; background: var(--hairline); }
+.v-cell { display: flex; flex-direction: column; gap: 2px; }
+.v-kicker { font-size: 11.5px; font-weight: 700; color: var(--ink-muted); }
+.v-val { font-size: 16.5px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink-primary); }
+.v-val.is-ai { color: var(--status-warn-ink); }
+.inline-arrow { display: inline; vertical-align: -2px; margin: 0 2px; color: var(--ink-muted); }
+
+.verdict-meta-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 9px; border-top: 1px solid var(--hairline);
+}
+.match-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700;
+}
+.match-pill.is-match { background: rgba(16, 185, 129, 0.12); color: #047857; }
+.match-pill.is-diff { background: #FFFFFF; color: var(--ink-secondary); border: 1px solid var(--hairline); }
+.level-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lvl-chip {
+  padding: 3px 9px; border-radius: 999px; background: #FFFFFF; border: 1px solid var(--hairline);
+  font-size: 11.5px; font-weight: 700; color: var(--ink-secondary);
+}
+.lvl-chip.is-severe { background: var(--status-danger-bg); border-color: transparent; color: var(--status-danger-ink); }
+
+/* PC 2단 분할 결과 그리드 */
+.result-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 720px) { .result-grid { grid-template-columns: 1.15fr 1fr; align-items: start; } }
+
+.insight-card, .tally-card {
+  padding: 15px 16px; border-radius: 18px; background: var(--surface-white);
+  border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 10px;
+}
+.card-kicker-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-kicker { font-size: 12px; font-weight: 800; color: var(--ink-muted); }
+.total-votes { font-size: 12px; font-weight: 700; color: var(--ink-secondary); }
+
+.insight-summary { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.55; color: var(--ink-primary); }
+.change-callout {
+  margin: 0; padding: 9px 11px; border-radius: 12px; background: #FFF7ED;
+  display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; line-height: 1.48; color: var(--ink-secondary);
+}
+.change-callout strong { font-size: 11.5px; font-weight: 800; color: var(--status-warn-ink); }
+.reason-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.reason-list li { position: relative; padding-left: 12px; font-size: 13px; line-height: 1.5; color: var(--ink-secondary); }
+.reason-list li::before { content: '·'; position: absolute; left: 0; font-weight: 800; color: var(--ink-primary); }
+
+/* 단일 누적 분포 바 + 콤팩트 비율 리스트 */
+.stacked-bar {
+  display: flex; width: 100%; height: 10px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-subtle); gap: 2px;
+}
+.stacked-seg { height: 100%; transition: width 0.35s ease; }
+.seg-customer { background: #F97316; }
+.seg-employee { background: #2563EB; }
+.seg-both { background: #8B5CF6; }
+.seg-neither { background: #10B981; }
+
+.compact-tally-list { display: flex; flex-direction: column; gap: 6px; }
+.ct-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 10px; font-size: 13px; color: var(--ink-secondary);
+}
+.ct-row.is-mine { background: var(--surface-subtle); color: var(--ink-primary); }
+.ct-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; }
+.ct-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+.mine-tag {
+  font-style: normal; padding: 1px 6px; border-radius: 999px;
+  background: var(--status-warn-bg); color: var(--status-warn-ink); font-size: 10.5px; font-weight: 800;
+}
+.ct-stat { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
+.ct-stat strong { font-weight: 800; color: var(--ink-primary); }
+.ct-stat small { color: var(--ink-muted); font-weight: 600; }
+.delta-chip {
+  padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+}
+.delta-chip.is-up { background: rgba(234, 88, 12, 0.12); color: #C2410C; }
+.delta-chip.is-down { background: rgba(37, 99, 235, 0.1); color: #1D4ED8; }
+.delta-chip.is-flat { background: var(--surface-subtle); color: var(--ink-muted); }
+
+/* 2단계 전환 CTA */
+.step-cta-bar {
+  padding: 14px 16px; border-radius: 18px; background: #FFF9F5;
+  border: 1px solid rgba(234, 88, 12, 0.24);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+}
+.step-cta-copy {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 13.5px; font-weight: 700; color: var(--ink-primary);
+}
+.step-cta-btn { width: auto; min-height: 42px; padding: 0 18px; font-size: 13.5px; }
+
+.step-footer-nav { display: flex; justify-content: flex-start; }
+.step-back-btn { min-height: 38px; padding: 0 14px; font-size: 13px; }
+
+.daily-disclaimer { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-muted); }
 </style>
