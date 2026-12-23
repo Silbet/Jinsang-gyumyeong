@@ -22,8 +22,9 @@ const emit = defineEmits(['confirm', 'discard', 'cancel', 'listen', 'step-change
 const isSupplement = computed(() => props.mode === 'supplement')
 const turns = ref(draftTurns(props.transcript.utterances))
 const employee = ref(props.transcript.employeeSpeaker || '')
-const self = ref(props.transcript.userSpeaker || '')
-const step = ref(props.mode === 'supplement' || (employee.value && self.value) ? 2 : 1)
+// 진상규명 사용자는 항상 직원(나)이므로 선택한 화자를 직원·본인 화자로 함께 설정한다.
+const self = computed(() => employee.value)
+const step = ref(props.mode === 'supplement' || Boolean(employee.value) ? 2 : 1)
 watch(step, value => emit('step-change', value), { immediate: true })
 const context = ref(props.transcript.contextRedacted ?? '')
 const showContext = ref(Boolean((props.transcript.contextRedacted ?? '').trim()) || props.mode === 'supplement')
@@ -47,29 +48,15 @@ const samplesBySpeaker = computed(() => {
 
 const customerSpeaker = computed(() => (employee.value === 'A' ? 'B' : employee.value === 'B' ? 'A' : ''))
 
-function selectEmployee(speaker) {
+function selectMySpeaker(speaker) {
   if (props.busy) return
-  const prevSelfWasEmployee = employee.value && self.value === employee.value
-  const prevSelfWasCustomer = employee.value && self.value === customerSpeaker.value
   employee.value = speaker
-  if (prevSelfWasEmployee) self.value = speaker
-  else if (prevSelfWasCustomer) self.value = speaker === 'A' ? 'B' : 'A'
-}
-
-function selectSelfRole(role) {
-  if (props.busy) return
-  if (employee.value) {
-    self.value = role === 'EMPLOYEE' ? employee.value : customerSpeaker.value
-  } else {
-    self.value = role === 'EMPLOYEE' ? 'A' : 'B'
-  }
 }
 
 function speakerDisplay(speaker) {
   if (!speaker) return '화자 선택'
   if (employee.value) {
-    const role = speaker === employee.value ? '직원' : '고객'
-    return self.value === speaker ? `${role}(나)` : role
+    return speaker === employee.value ? '직원(나)' : '고객'
   }
   return speaker === 'A' ? '화자 A' : '화자 B'
 }
@@ -310,18 +297,18 @@ function edit(action, index) {
 <template>
   <form @submit.prevent="submitForm">
     <fieldset class="review-form" :disabled="busy">
-      <!-- 1단계: 화자 역할 지정 전용 화면 -->
+      <!-- 1단계: 내 화자(직원) 선택 전용 화면 -->
       <section v-if="step === 1" class="rv-role-section">
         <div class="rv-step-head">
-          <span class="rv-step-pill">1 / 2단계 · 화자 역할 지정</span>
-          <h2 class="section-heading">누가 직원이고, 나는 누구인가요?</h2>
+          <span class="rv-step-pill">1 / 2단계 · 내 목소리 확인</span>
+          <h2 class="section-heading">어느 쪽이 나(직원)인가요?</h2>
           <p class="rv-step-desc">
-            각 화자의 첫 발언을 보고 역할을 골라 주세요. 다음 화면에서 대본을 직원·고객으로 바로 보여드려요.
+            각 화자의 첫 발언을 보고 내 목소리를 골라 주세요. 상대방은 자동으로 고객으로 표시돼요.
           </p>
         </div>
 
-        <div class="rv-role-group" role="group" aria-label="직원 화자">
-          <span class="rv-role-label">직원인 화자</span>
+        <div class="rv-role-group" role="group" aria-label="나(직원) 화자">
+          <span class="rv-role-label">나(직원)인 화자</span>
           <div class="rv-seg-grid">
             <button
               v-for="sp in ['A', 'B']"
@@ -330,7 +317,7 @@ function edit(action, index) {
               class="rv-seg-btn"
               :class="{ active: employee === sp }"
               :aria-pressed="employee === sp"
-              @click="selectEmployee(sp)"
+              @click="selectMySpeaker(sp)"
             >
               <span class="rv-seg-top">
                 <span class="rv-sp-dot" :class="'is-' + sp" aria-hidden="true"></span>
@@ -346,37 +333,11 @@ function edit(action, index) {
           </div>
         </div>
 
-        <div class="rv-role-group" role="group" aria-label="본인 화자">
-          <span class="rv-role-label">이 중 나는 누구인가요?</span>
-          <div class="rv-seg-grid is-compact">
-            <button
-              type="button"
-              class="rv-seg-btn is-compact"
-              :class="{ active: employee ? self === employee : self === 'A' }"
-              :aria-pressed="employee ? self === employee : self === 'A'"
-              @click="selectSelfRole('EMPLOYEE')"
-            >
-              <strong>{{ employee ? '직원 (나)' : '화자 A (나)' }}</strong>
-              <Check v-if="employee ? self === employee : self === 'A'" :size="15" class="rv-seg-check" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              class="rv-seg-btn is-compact"
-              :class="{ active: employee ? self === customerSpeaker : self === 'B' }"
-              :aria-pressed="employee ? self === customerSpeaker : self === 'B'"
-              @click="selectSelfRole('CUSTOMER')"
-            >
-              <strong>{{ employee ? '고객 (나)' : '화자 B (나)' }}</strong>
-              <Check v-if="employee ? self === customerSpeaker : self === 'B'" :size="15" class="rv-seg-check" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
         <button
           type="button"
           class="btn-grad"
           style="margin-top: 8px"
-          :disabled="!employee || !self"
+          :disabled="!employee"
           @click="step = 2"
         >
           <span>다음: 대본 확인하기</span>
@@ -397,7 +358,7 @@ function edit(action, index) {
             <span>화자 다시 고르기</span>
           </button>
           <span class="rv-role-summary">
-            직원: 화자 {{ employee }} · 나: {{ self === employee ? '직원' : '고객' }}
+            나(직원): 화자 {{ employee }} · 고객: 화자 {{ customerSpeaker }}
           </span>
         </div>
 
@@ -634,7 +595,7 @@ function edit(action, index) {
 
       <p v-if="warning" class="rec-alert" role="alert">{{ warning }}</p>
       <p v-else-if="noChange" class="rv-notice-line" role="status">발언, 화자 또는 상황 설명을 수정하면 보완할 수 있어요.</p>
-      <p v-else-if="!body" class="rv-notice-line">위에서 직원과 본인을 고르고, 빈 발언이 없는지 확인해 주세요.</p>
+      <p v-else-if="!body" class="rv-notice-line">위에서 나(직원)인 화자를 고르고, 빈 발언이 없는지 확인해 주세요.</p>
 
       <label class="rv-consent">
         <input type="checkbox" v-model="checked" :disabled="!body" />
@@ -742,13 +703,6 @@ function edit(action, index) {
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
-}
-.rv-seg-btn.is-compact {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 46px;
-  padding: 10px 14px;
 }
 .rv-seg-btn:hover {
   border-color: rgba(20, 20, 22, 0.28);

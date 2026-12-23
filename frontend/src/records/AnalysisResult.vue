@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronUp, Copy, Play, ShieldAlert, Sparkles } from
 import { NICKNAME_CATALOG, nicknames, safetyFirst } from './nicknames.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
-import { levels, verdicts } from './api.js'
+import { levels, resolveUserRole, roleLabel, turnSpeakerLabel, verdicts } from './api.js'
 import { clock } from './capture.js'
 import { copyExample, isPlayableTurn, resolveFindingEvidence, splitQuote } from './evidence.js'
 
@@ -26,11 +26,7 @@ const expandedNormals = reactive(new Set())
 const showHero = computed(() => props.section === 'all' || props.section === 'hero')
 const showBody = computed(() => props.section === 'all' || props.section === 'body')
 
-const userRole = computed(() => {
-  const t = props.detail.transcript
-  if (!t?.userSpeaker || !t?.employeeSpeaker) return null
-  return t.userSpeaker === t.employeeSpeaker ? 'EMPLOYEE' : 'CUSTOMER'
-})
+const userRole = computed(() => resolveUserRole(props.detail.transcript))
 
 function isSevereForRole(role) {
   const res = props.detail.result
@@ -79,14 +75,14 @@ const heroBadge = computed(() => {
   if (badges.value.size) {
     const [index, badge] = badges.value.entries().next().value
     const finding = props.detail.result?.findings?.[index]
-    return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+    return { ...badge, roleLabel: roleLabel(finding?.role, props.detail.transcript) }
   }
   const findings = props.detail.result?.findings ?? []
   const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
   if (!hit) return null
   const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
   if (!card) return null
-  return { ...card, roleLabel: hit.role === 'EMPLOYEE' ? '직원' : '고객' }
+  return { ...card, roleLabel: roleLabel(hit.role, props.detail.transcript) }
 })
 
 const turns = computed(() => props.detail.transcript?.turns ?? [])
@@ -134,7 +130,7 @@ const improvementItems = computed(() =>
 )
 
 function speakerLabel(turn) {
-  return turn?.speaker === props.detail.transcript?.employeeSpeaker ? '직원' : '고객'
+  return turnSpeakerLabel(turn?.speaker, props.detail.transcript)
 }
 
 function originLabel(origin) {
@@ -233,7 +229,7 @@ async function copyAdvice(text) {
         >
           <span class="level-dot" :class="detail.result[side + 'Level']" aria-hidden="true"></span>
           <strong>
-            {{ side === 'employee' ? '직원' : '고객' }}{{ (detail.transcript?.userSpeaker === detail.transcript?.employeeSpeaker) === (side === 'employee') ? '(나)' : '' }}
+            {{ roleLabel(side === 'employee' ? 'EMPLOYEE' : 'CUSTOMER', detail.transcript) }}
           </strong>
           <span class="level-text">{{ levels[detail.result[side + 'Level']] }}</span>
         </span>
@@ -432,7 +428,7 @@ async function copyAdvice(text) {
           <h3 class="improve-subheading">표현별 개선 포인트</h3>
           <div v-for="entry in improvementItems" :key="'imp-' + entry.index" class="improve-item">
             <div class="improve-tag-row">
-              <span class="speaker-tag">{{ entry.finding.role === 'EMPLOYEE' ? '직원' : '고객' }}</span>
+              <span class="speaker-tag">{{ roleLabel(entry.finding.role, detail.transcript) }}</span>
               <span class="section-meta">· {{ entry.finding.type || '경미한 표현' }}</span>
             </div>
             <p v-if="entry.finding.impact" class="improve-impact">

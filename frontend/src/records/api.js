@@ -5,7 +5,7 @@ const errors = {
   INVALID_RECORD_STATE: '기록 상태가 바뀌었어요. 기록을 다시 열어 주세요.',
   INVALID_UTTERANCE: '발언 내용과 길이를 확인해 주세요.',
   INVALID_SPEAKER: '각 발언의 화자를 확인해 주세요.',
-  INVALID_ROLE_MAPPING: '직원과 본인 화자를 다시 지정해 주세요.',
+  INVALID_ROLE_MAPPING: '나(직원) 화자를 다시 지정해 주세요.',
   EMPTY_TRANSCRIPT: '대본에 발언을 입력해 주세요.',
   INVALID_MASK_MODE: '가림 상태를 확인한 뒤 다시 저장해 주세요.',
   INVALID_UPLOAD: '녹음 파일과 녹음 시각을 확인해 주세요.',
@@ -60,6 +60,25 @@ export const states = {
 }
 export const verdicts = { NEITHER: '진상 없음', BOTH: '막상막하', EMPLOYEE: '직원 진상', CUSTOMER: '고객 진상' }
 export const levels = { NONE: '없음', MILD: '경미', CAUTION: '주의', SEVERE: '심각' }
+
+export function resolveUserRole(transcript) {
+  if (!transcript?.employeeSpeaker || !transcript?.userSpeaker) return 'EMPLOYEE'
+  return transcript.userSpeaker === transcript.employeeSpeaker ? 'EMPLOYEE' : 'CUSTOMER'
+}
+
+export function roleLabel(role, transcript = null) {
+  const selfRole = resolveUserRole(transcript)
+  const base = role === 'EMPLOYEE' ? '직원' : '고객'
+  return role === selfRole ? `${base}(나)` : base
+}
+
+export function turnSpeakerLabel(speaker, transcript) {
+  if (!speaker || !transcript?.employeeSpeaker) {
+    return speaker === 'A' ? '화자 A' : speaker === 'B' ? '화자 B' : '화자 선택'
+  }
+  const role = speaker === transcript.employeeSpeaker ? 'EMPLOYEE' : 'CUSTOMER'
+  return roleLabel(role, transcript)
+}
 
 const HISTORY_FALLBACK_TITLES = {
   STORED: '음성 변환 전 녹음 대화',

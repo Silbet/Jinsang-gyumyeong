@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Copy, Check, Volume2 } from 'lucide-vue-next'
 import { clock } from './capture.js'
+import { turnSpeakerLabel } from './api.js'
 import { evidenceTurns, copyExample } from './evidence.js'
 
 const props = defineProps({ detail: Object, playbackError: String })
@@ -55,7 +56,7 @@ async function copy() {
           @click="emit('listen', turn.startMs, turn.endMs)"
         >
           <strong class="tabular-nums">
-            {{ clock(turn.startMs) }} · {{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }} 발언 듣기
+            {{ clock(turn.startMs) }} · {{ turnSpeakerLabel(turn.speaker, detail.transcript) }} 발언 듣기
           </strong>
           <span class="clip-text">{{ turn.redactedText }}</span>
           <small v-if="turn.origin === 'CORRECTED'" class="clip-origin">직접 수정한 대본이에요.</small>

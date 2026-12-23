@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ShieldAlert } from 'lucide-vue-next'
 import { NICKNAME_CATALOG, nicknames, safetyFirst } from './nicknames.js'
-import { levels, verdicts } from './api.js'
+import { levels, roleLabel, verdicts } from './api.js'
 import firstSheet from './art/o.webp'
 import secondSheet from './art/n.webp'
 
@@ -29,14 +29,14 @@ const heroBadge = computed(() => {
   if (badges.value.size) {
     const [index, badge] = badges.value.entries().next().value
     const finding = props.detail.result?.findings?.[index]
-    return { ...badge, roleLabel: finding?.role === 'EMPLOYEE' ? '직원' : '고객' }
+    return { ...badge, roleLabel: roleLabel(finding?.role, props.detail.transcript) }
   }
   const findings = props.detail.result?.findings ?? []
   const hit = findings.find(f => f?.level === 'CAUTION' && Object.hasOwn(TYPE_FALLBACK_CODE, f.type))
   if (!hit) return null
   const card = NICKNAME_CATALOG[TYPE_FALLBACK_CODE[hit.type]]
   if (!card) return null
-  return { ...card, roleLabel: hit.role === 'EMPLOYEE' ? '직원' : '고객' }
+  return { ...card, roleLabel: roleLabel(hit.role, props.detail.transcript) }
 })
 
 let timer = null
@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
         >
           <span class="reveal-dot" :class="detail.result[side + 'Level']" aria-hidden="true"></span>
           <strong>
-            {{ side === 'employee' ? '직원' : '고객' }}{{ (detail.transcript?.userSpeaker === detail.transcript?.employeeSpeaker) === (side === 'employee') ? '(나)' : '' }}
+            {{ roleLabel(side === 'employee' ? 'EMPLOYEE' : 'CUSTOMER', detail.transcript) }}
           </strong>
           <span class="reveal-level-text">{{ levels[detail.result[side + 'Level']] }}</span>
         </span>
