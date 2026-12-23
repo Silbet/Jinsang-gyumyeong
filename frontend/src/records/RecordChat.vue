@@ -17,9 +17,10 @@ const error = ref('')
 let token = crypto.randomUUID()
 
 const suggestions = [
-  '다음에 비슷한 상황이 오면 어떻게 말할까요?',
-  '방금 제 응대에서 아쉬웠던 점이 있나요?',
-  '관리자나 주변에 도움을 요청해야 할 상황인가요?',
+  '그때 너무 당황하고 속상했는데, 어떻게 마음을 추스르면 좋을까요?',
+  '다음에 비슷한 상황이 오면 부담 없이 어떻게 말하면 좋을까요?',
+  '방금 제 응대에서 잘한 점과 아쉬웠던 점을 편하게 짚어줄래요?',
+  '관리자나 주변에 도움을 요청해도 되는 상황인가요?',
 ]
 
 watch(question, () => { token = crypto.randomUUID() }, { flush: 'sync' })
@@ -126,7 +127,7 @@ onBeforeUnmount(() => {
       <div v-if="!history.length && !pendingQuestion && ready" class="chat-msg is-ai">
         <span class="chat-sender">진상규명 AI</span>
         <div class="chat-bubble-box is-ai">
-          방금 분석한 대화를 기준으로 더 궁금한 점을 물어보세요. 대응 멘트나 상황 정리를 도와드릴게요.
+          그 상황 겪으시느라 정말 많이 지치고 답답하셨죠. 방금 분석한 대화를 바탕으로 속상했던 마음부터 다음에 바로 써볼 수 있는 현실적인 말까지 편하게 같이 이야기해 봐요.
         </div>
         <div class="chat-suggestions">
           <button
