@@ -6,7 +6,7 @@ export async function recordJob(api, path, body, signal, wait = ms => new Promis
     if (receipt.jobId !== jobId || '/' + receipt.recordId !== path) throw Error('Wrong job')
     if (receipt.status === 'DONE') return receipt
     if (receipt.status !== 'PENDING') throw Object.assign(Error('Job failed'), { code: receipt.code })
-    await wait(n < 4 ? 500 : 2000)
+    await wait(n < 10 ? 500 : 800)
     signal.throwIfAborted()
     try {
       receipt = await api(path + '/jobs/' + jobId)

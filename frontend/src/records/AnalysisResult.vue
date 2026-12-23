@@ -185,8 +185,8 @@ async function copyAdvice(text) {
         </div>
         <svg
           :viewBox="heroBadge.box"
-          width="96"
-          height="96"
+          width="184"
+          height="184"
           aria-hidden="true"
           preserveAspectRatio="xMidYMid meet"
           overflow="hidden"
@@ -474,9 +474,9 @@ async function copyAdvice(text) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
 }
-.hero-badge-copy { min-width: 0; }
+.hero-badge-copy { min-width: 0; flex: 1; }
 .hero-badge-tagline {
   margin: 8px 0 0;
   font-size: 14px;
@@ -485,9 +485,20 @@ async function copyAdvice(text) {
 }
 .hero-badge-art {
   flex-shrink: 0;
-  width: 92px;
-  height: 92px;
-  filter: drop-shadow(0 6px 14px rgba(20, 20, 22, 0.08));
+  width: clamp(132px, 34vw, 184px);
+  height: clamp(132px, 34vw, 184px);
+  filter: drop-shadow(0 8px 18px rgba(20, 20, 22, 0.09));
+}
+@media (max-width: 420px) {
+  .hero-badge-layout {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .hero-badge-art {
+    width: 156px;
+    height: 156px;
+  }
 }
 .hero-verdict {
   margin: 0;
