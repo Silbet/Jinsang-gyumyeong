@@ -96,6 +96,23 @@ class ToneLaundryTest {
     }
 
     @Test
+    void distinguishesUrgencyAndRoutineReviewsFromPressureAndThreats() {
+        var service = new ToneLaundryService(new OpenAiToneRewriteClient(json, "", "", ""));
+        for (String channel : List.of("SPOKEN", "WRITTEN")) {
+            var wait = OpenAiToneRewriteClient.ruleRewrite("급해도 빨리빨리 재촉하지 마세요", "WAIT", channel);
+            assertThat(wait.firm()).contains("순서");
+            var refund = OpenAiToneRewriteClient.ruleRewrite("리뷰에 환불 불가라고 답해야 해요", "REFUND", channel);
+            assertThat(refund.firm()).contains("환불");
+            for (String text : List.of("죽일 거라고 해요", "때릴 거라고 해요", "칼로 찌를 거래요")) {
+                var result = service.rewrite(new ToneLaundryService.ToneRewriteRequest(text, "WAIT", channel, true));
+                assertThat(result.safetyMode()).isTrue();
+                assertThat(result.safetyNotice()).isNotBlank();
+                assertThat(result.deescalate()).contains("안전");
+            }
+        }
+    }
+
+    @Test
     void supportsAiClientOutputAndDetectsSafetyRisk() {
         ToneRewriteClient aiClient = new ToneRewriteClient() {
             @Override public boolean isAiConfigured() { return true; }

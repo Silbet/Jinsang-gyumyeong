@@ -61,7 +61,8 @@ class ToneLaundryService {
     static boolean detectSafetyRisk(String raw) {
         String compact = raw.replaceAll("\\s+", "");
         for (String token : new String[] {
-                "죽이", "죽여", "때리", "폭행", "찌르", "불지르", "성추행", "성희롱", "스토킹", "협박", "가만안둬", "가만안두"
+                "죽이", "죽여", "죽일", "때리", "때릴", "폭행", "찌르", "찌를", "불지르", "불지를",
+                "성추행", "성희롱", "스토킹", "협박", "가만안둬", "가만안두", "가만두지않"
         }) {
             if (compact.contains(token)) {
                 return true;

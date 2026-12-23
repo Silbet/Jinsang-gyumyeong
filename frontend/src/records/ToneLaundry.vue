@@ -34,11 +34,15 @@ watch(rawText, () => {
   error.value = ''
 })
 
+watch([rawText, situation, channel], () => {
+  result.value = null
+  copiedKey.value = ''
+  error.value = ''
+})
+
 function applyExample(example) {
   rawText.value = example.text
   situation.value = example.situation
-  result.value = null
-  error.value = ''
 }
 
 async function submit() {
