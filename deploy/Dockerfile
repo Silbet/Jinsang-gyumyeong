@@ -8,13 +8,16 @@ RUN npm run build
 
 FROM eclipse-temurin:21-jdk-jammy AS build
 # The wrapper pins the ZIP checksum and falls back to tar.gz without unzip.
-RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
+# Prefer curl with refreshed CA certificates because Cloudflare intermittently blocks jammy wget.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && apt-get purge -y wget && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY backend/.mvn ./.mvn
 COPY backend/mvnw backend/pom.xml ./
 COPY backend/src/main ./src/main
 COPY --from=web /web/dist ./src/main/resources/static
-RUN (sh mvnw --version || (sleep 5 && sh mvnw --version) || (sleep 15 && sh mvnw --version)) && sh mvnw -B -Dmaven.test.skip=true package
+RUN (MVNW_VERBOSE=true sh mvnw --version || (sleep 5 && MVNW_VERBOSE=true sh mvnw --version) || (sleep 15 && MVNW_VERBOSE=true sh mvnw --version)) \
+    && sh mvnw -B -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:21-jre-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates && rm -rf /var/lib/apt/lists/*
