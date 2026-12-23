@@ -67,7 +67,7 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-[http://127.0.0.1:5173](http://127.0.0.1:5173)의 연결 상태 링크(또는 `/?view=health`)에서 **개발 환경이 준비됐어요**가 보이면 성공입니다. 첫 번째 창에서 `node scripts/smoke.mjs`도 실행하세요. Vue HTML, 백엔드 직통, Vite 프록시 경유 API 3개가 모두 `OK`여야 합니다.
+로컬 개발 서버의 [http://127.0.0.1:5173/?view=health](http://127.0.0.1:5173/?view=health)에서 **개발 환경이 준비됐어요**가 보이면 성공입니다. 첫 번째 창에서 `node scripts/smoke.mjs`도 실행하세요. Vue HTML, 백엔드 직통, Vite 프록시 경유 API 3개가 모두 `OK`여야 합니다.
 
 macOS·Linux에서는 `npm.cmd` 대신 `npm`, `.\mvnw.cmd` 대신 `./mvnw`를 씁니다. 실행 권한이 없는 압축 사본에서는 `sh mvnw`도 가능합니다.
 

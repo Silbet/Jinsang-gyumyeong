@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { checkHealth } from '../src/health.js'
 
@@ -25,4 +26,11 @@ test('프록시 실패·잘못된 응답·시간 초과 시 연결 성공으로 
     assert.equal(await checkHealth(async () => response), 'api')
   }
   assert.equal(await checkHealth(() => Promise.reject(new Error('timeout'))), 'api')
+})
+
+test('홈 화면 헤더에 연결 상태 링크를 노출하지 않고 개발 모드에서만 진단 화면을 허용한다', () => {
+  const appVue = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(appVue, /href=["']\/\?view=health["']/)
+  assert.doesNotMatch(appVue, />\s*연결\s*상태\s*</)
+  assert.match(appVue, /import\.meta\.env\.DEV[\s\S]*view['"]?\)\s*===\s*['"]health['"]/)
 })

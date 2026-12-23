@@ -16,7 +16,8 @@ import {
   validPassword,
 } from './auth.js'
 
-const diagnostic = new URLSearchParams(window.location.search).get('view') === 'health'
+const diagnostic = import.meta.env.DEV
+  && new URLSearchParams(window.location.search).get('view') === 'health'
 const member = ref(null)
 const accountProfile = ref(null)
 const profileLoading = ref(false)
