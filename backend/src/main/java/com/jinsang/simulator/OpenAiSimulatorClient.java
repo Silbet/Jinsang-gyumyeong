@@ -404,9 +404,9 @@ class OpenAiSimulatorClient implements SimulatorClient {
 
     private static String difficultyGuide(String difficulty) {
         return switch (difficulty) {
-            case "EASY" -> "입문 난이도: 기본 예의와 기준 설명만 들어도 비교적 빠르게 수긍하는 온순한 손님";
-            case "HARD" -> "도전 난이도: 말꼬리·트집·보복 압박을 끝까지 밀어붙이는 강성 손님. 어설픈 대응엔 즉시 격앙";
-            default -> "보통 난이도: 한 번 거절로는 안 물러서고 1~2회 재요구·핑계로 밀어붙이는 현실적 손님";
+            case "EASY" -> "입문 난이도: 다소 까탈스럽지만 차분한 기준+대안을 2~3턴 일관되게 들으면 수긍하는 손님";
+            case "HARD" -> "도전 난이도: 말꼬리·트집·보복 압박을 3~5턴 이상 끝까지 밀어붙이는 강성 손님. 어설픈 대응엔 즉시 격앙";
+            default -> "보통 난이도: 한 번 거절로는 절대 안 물러서고 2~3회 재요구·핑계로 밀어붙이는 현실적 손님";
         };
     }
 

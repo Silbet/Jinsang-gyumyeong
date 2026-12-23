@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 class SimulatorService {
     static final int MIN_MESSAGE_LENGTH = 2;
     static final int MAX_MESSAGE_LENGTH = 300;
-    static final int MAX_HISTORY_TURNS = 12;
+    static final int MAX_HISTORY_TURNS = 14;
     private static final Set<String> VALID_SPEAKERS = Set.of("CUSTOMER", "EMPLOYEE");
     private static final String DISCLAIMER =
             "진상 대응 시뮬레이터는 100% 가상 상황 연습용이며, 입력한 대화는 DB에 저장되지 않아요. 실제 위협 상황에서는 현장 안전 확보가 최우선이에요.";
@@ -163,7 +163,8 @@ class SimulatorService {
         if (scenario.safetyScenario() && !OpenAiSimulatorClient.hasSafetyCue(compact)) {
             return false;
         }
-        int requiredDelta = "HARD".equals(scenario.difficulty()) ? -26 : -22;
+        int requiredDelta = scenario.safetyScenario() ? -26
+                : "HARD".equals(scenario.difficulty()) ? -24 : -22;
         return rawDelta <= requiredDelta;
     }
 

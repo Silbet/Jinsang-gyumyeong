@@ -377,5 +377,39 @@ class SimulatorTest {
         assertThat(hardPerfect).isNotNull();
         assertThat(hardPerfect.finished()).isTrue();
         assertThat(hardPerfect.oneTurnClear()).isTrue();
+
+        // 도전 6턴 완주(오프닝 1 + 직원 6 + 손님 6 = 총 13개 메시지) 후 평가 API가 정상 동작해야 함
+        var hardNonSafety = catalog.findByCode("SIM-CAFE-02").orElseThrow();
+        var fullHistory = new java.util.ArrayList<SimulatorService.TurnInput>();
+        fullHistory.add(new SimulatorService.TurnInput("CUSTOMER", hardNonSafety.openingLine()));
+        int runningTension = hardNonSafety.initialTension();
+        SimulatorService.TurnResponse lastTurn = null;
+        for (int t = 1; t <= hardNonSafety.maxTurns(); t++) {
+            String msg = "손님, 영업 마감 시간이라 포스 종료 기준상 더 머무르시기 어려워요.";
+            lastTurn = controller.turn(new SimulatorService.TurnRequest(
+                    hardNonSafety.code(),
+                    List.copyOf(fullHistory),
+                    msg,
+                    runningTension,
+                    true,
+                    false), validReq).getBody();
+            assertThat(lastTurn).isNotNull();
+            fullHistory.add(new SimulatorService.TurnInput("EMPLOYEE", msg));
+            fullHistory.add(new SimulatorService.TurnInput("CUSTOMER", lastTurn.customerReply()));
+            runningTension = lastTurn.nextTension();
+            if (lastTurn.finished()) {
+                break;
+            }
+        }
+        assertThat(lastTurn).isNotNull();
+        assertThat(lastTurn.finished()).isTrue();
+        assertThat(fullHistory.size()).isEqualTo(1 + hardNonSafety.maxTurns() * 2);
+        var fullEval = controller.evaluate(new SimulatorService.EvaluateRequest(
+                hardNonSafety.code(),
+                List.copyOf(fullHistory),
+                runningTension,
+                true), validReq).getBody();
+        assertThat(fullEval).isNotNull();
+        assertThat(fullEval.score()).isBetween(5, 99);
     }
 }
