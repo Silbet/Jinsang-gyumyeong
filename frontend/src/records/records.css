@@ -1144,3 +1144,14 @@
 .safety-mode .transcript-turn.flagged {
   background: var(--status-danger-bg);
 }
+
+/* QA 측정 패널이 모바일 하단 고정 탭바에 가려지지 않도록 여백 확보 */
+.qa {
+  margin: 0 24px 104px;
+}
+
+@media (min-width: 1024px) {
+  .qa {
+    margin: 0 48px 40px;
+  }
+}
