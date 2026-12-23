@@ -23,5 +23,6 @@ class SocialIdentity {
     }
 
     long ownerId() { return memberId; }
+    String provider() { return provider; }
     String subject() { return subject; }
 }

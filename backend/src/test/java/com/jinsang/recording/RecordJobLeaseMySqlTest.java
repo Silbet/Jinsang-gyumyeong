@@ -221,7 +221,7 @@ class RecordJobLeaseMySqlTest {
     private Fixture upload() throws Exception {
         String email = UUID.randomUUID() + "@example.invalid";
         String credentials = json.writeValueAsString(Map.of(
-                "email", email, "password", "synthetic-" + UUID.randomUUID() + "1"));
+                "email", email, "password", "synthetic-" + UUID.randomUUID().toString().substring(0, 12) + "1"));
         mvc.perform(post("/api/v1/members").header(HEADER, "1").contentType("application/json")
                 .content(credentials)).andExpect(status().isCreated());
         MockHttpSession session = (MockHttpSession) mvc.perform(post("/api/v1/sessions").header(HEADER, "1")

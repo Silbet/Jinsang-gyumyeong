@@ -329,14 +329,14 @@ function navigate(tab, recordId) {
   if (waiting.value || active.value || chatBusy.value) return
   if (((draft.value && touched) || supplementing.value)
     && !window.confirm('수정 중인 내용은 사라져요. 저장된 원본과 대본은 내 기록에 남아요. 이동할까요?')) return
-  emit('navigate')
+  const target = recordId ? 'detail' : (tab === 'lounge' ? lastLounge.value : tab)
+  emit('navigate', target)
   qa?.reset()
   const fromDetail = screen.value === 'detail'
   clear()
   if (tab !== 'history' || !fromDetail) clearFilters()
   else syncFilterInputs()
   if (recordId) return open(recordId)
-  const target = tab === 'lounge' ? lastLounge.value : tab
   if (loungeTabs.some(t => t.key === target)) lastLounge.value = target
   screen.value = target
   syncAddress()

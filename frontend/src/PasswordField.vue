@@ -11,6 +11,7 @@ const props = defineProps({
   invalid: Boolean,
   describedby: { type: String, default: undefined },
   minlength: { type: Number, default: undefined },
+  maxlength: { type: Number, default: 32 },
 })
 const emit = defineEmits(['edit'])
 const value = defineModel({ type: String, required: true })
@@ -30,7 +31,7 @@ defineExpose({ focus: () => input.value?.focus() })
       :autocomplete="autocomplete"
       :disabled="disabled"
       :minlength="minlength"
-      maxlength="128"
+      :maxlength="maxlength"
       :aria-invalid="invalid ? 'true' : undefined"
       :aria-describedby="describedby"
       required
