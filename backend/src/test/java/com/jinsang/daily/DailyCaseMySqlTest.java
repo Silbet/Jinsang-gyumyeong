@@ -131,7 +131,9 @@ class DailyCaseMySqlTest {
                         .header(HEADER, "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "currentPassword", user1.password, "confirmation", "회원 탈퇴"))))
+                                "memberId", user1.memberId,
+                                "currentPassword", user1.password,
+                                "confirmation", "회원 탈퇴"))))
                 .andExpect(status().isNoContent());
 
         Integer afterWithdraw = jdbc.queryForObject(
