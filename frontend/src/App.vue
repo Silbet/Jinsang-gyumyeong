@@ -201,7 +201,9 @@ function resetSocialLink() {
 }
 
 async function returnToLogin(message) {
-  if (location.hash.startsWith('#history') || location.hash === '#account') history.replaceState(null, '', '#record')
+  if (location.hash.startsWith('#history') || location.hash === '#account' || location.hash === '#daily') {
+    history.replaceState(null, '', '#record')
+  }
   member.value = null
   email.value = remember.value ? readRememberedEmail() : ''
   await changeView(false)

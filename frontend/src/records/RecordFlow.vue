@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Mic, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft } from 'lucide-vue-next'
+import { Mic, Scale, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
@@ -12,6 +12,7 @@ import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import ResultActions from './ResultActions.vue'
+import DailyCase from './DailyCase.vue'
 import RecordChat from './RecordChat.vue'
 import './records.css'
 
@@ -75,6 +76,7 @@ const supplementDraft = computed(() => {
 })
 const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
+  { key: 'daily', label: '오늘 사건', icon: Scale },
   { key: 'history', label: '내 기록', icon: FolderClock },
   { key: 'account', label: '계정', icon: User },
 ]
@@ -518,7 +520,14 @@ async function downloadAudio() {
         @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')"
       />
 
-      <!-- 2. 내 정보 -->
+      <!-- 2. 오늘의 진상 사건 (#99) -->
+      <DailyCase
+        v-else-if="screen === 'daily'"
+        :member-id="props.memberId"
+        @expired="emit('expired')"
+      />
+
+      <!-- 3. 내 정보 -->
       <div v-else-if="screen === 'account'" style="position: relative; flex: 1">
         <div class="aura-backdrop" aria-hidden="true"></div>
         <div style="position: relative; z-index: 1">
