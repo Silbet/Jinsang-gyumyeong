@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Mic, Scale, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
+import { Mic, Scale, Sparkles, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft, Play } from 'lucide-vue-next'
 import { recordJob } from './jobs.js'
 import { route, activeJobs } from './router.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
@@ -13,6 +13,7 @@ import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import DailyCase from './DailyCase.vue'
+import ToneLaundry from './ToneLaundry.vue'
 import IncidentReport from './IncidentReport.vue'
 import RecordChat from './RecordChat.vue'
 import './records.css'
@@ -87,6 +88,19 @@ const supplementDraft = computed(() => {
 const tabs = [
   { key: 'record', label: '녹음', icon: Mic },
   { key: 'daily', label: '오늘 사건', icon: Scale },
+  { key: 'laundry', label: '말투 세탁소', icon: Sparkles },
+  { key: 'history', label: '내 기록', icon: FolderClock },
+  { key: 'account', label: '계정', icon: User },
+]
+const loungeTabs = [
+  { key: 'daily', label: '오늘 사건' },
+  { key: 'laundry', label: '말투 세탁소' },
+]
+const lastLounge = ref('daily')
+const isLoungeScreen = computed(() => loungeTabs.some(t => t.key === screen.value))
+const mobileTabs = [
+  { key: 'record', label: '녹음', icon: Mic },
+  { key: 'lounge', label: '라운지', icon: Scale },
   { key: 'history', label: '내 기록', icon: FolderClock },
   { key: 'account', label: '계정', icon: User },
 ]
@@ -283,9 +297,11 @@ function navigate(tab, recordId) {
   if (tab !== 'history' || !fromDetail) clearFilters()
   else syncFilterInputs()
   if (recordId) return open(recordId)
-  screen.value = tab
+  const target = tab === 'lounge' ? lastLounge.value : tab
+  if (loungeTabs.some(t => t.key === target)) lastLounge.value = target
+  screen.value = target
   syncAddress()
-  if (tab === 'history') perform('기록을 불러오고 있어요', list)
+  if (target === 'history') perform('기록을 불러오고 있어요', list)
   focusPanel()
 }
 
@@ -532,9 +548,31 @@ async function downloadAudio() {
         @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')"
       />
 
+      <!-- 모바일 라운지 서브 내비게이션 (오늘 사건 / 말투 세탁소) -->
+      <div v-if="isLoungeScreen" class="lounge-mobile-bar" role="group" aria-label="라운지 메뉴">
+        <button
+          v-for="item in loungeTabs"
+          :key="item.key"
+          type="button"
+          class="lounge-pill"
+          :class="{ 'is-active': screen === item.key }"
+          :aria-pressed="screen === item.key"
+          @click="navigate(item.key)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
       <!-- 2. 오늘의 진상 사건 (#99) -->
       <DailyCase
-        v-else-if="screen === 'daily'"
+        v-if="screen === 'daily'"
+        :member-id="props.memberId"
+        @expired="emit('expired')"
+      />
+
+      <!-- 2-2. AI 말투 세탁소 (#103) -->
+      <ToneLaundry
+        v-else-if="screen === 'laundry'"
         :member-id="props.memberId"
         @expired="emit('expired')"
       />
@@ -957,15 +995,15 @@ async function downloadAudio() {
       <MeasurementPanel v-if="qa" :runs="runs" :current="measured" :draft="draft" @compare="qa.compare" />
     </main>
 
-    <!-- 모바일 하단 미니멀 3탭바 -->
+    <!-- 모바일 하단 미니멀 4탭바 -->
     <nav class="mobile-bottom-nav" aria-label="나의 공간">
       <button
-        v-for="tab in tabs"
+        v-for="tab in mobileTabs"
         :key="tab.key"
         type="button"
         class="mobile-tab-btn"
         :disabled="active || !!waiting || chatBusy"
-        :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
+        :aria-current="(tab.key === screen || (tab.key === 'lounge' && isLoungeScreen) || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
         @click="navigate(tab.key)"
       >
         <component :is="tab.icon" :size="20" aria-hidden="true" />

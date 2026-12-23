@@ -96,7 +96,8 @@ final class RequestLimits extends OncePerRequestFilter {
         boolean login = path.equals("/api/v1/sessions");
         boolean signup = path.equals("/api/v1/members");
         boolean audio = path.equals("/api/v1/records");
-        boolean ai = path.matches("/api/v1/records/[0-9]+/(stt|analyses|chat|jobs)");
+        boolean ai = path.matches("/api/v1/records/[0-9]+/(stt|analyses|chat|jobs)")
+                || path.equals("/api/v1/tone-laundry/rewrite");
         if (!"POST".equals(req.getMethod()) || !(login || signup || audio || ai)) {
             chain.doFilter(req, res);
             return;

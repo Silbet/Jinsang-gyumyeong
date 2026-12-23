@@ -204,6 +204,49 @@
   }
 }
 
+.lounge-mobile-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 60px 24px 0;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+@media (max-width: 1023px) {
+  .lounge-mobile-bar + * .page-wrap {
+    padding-top: 18px;
+  }
+}
+
+.lounge-pill {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-white);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.lounge-pill.is-active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: #FFFFFF;
+}
+
+@media (min-width: 1024px) {
+  .lounge-mobile-bar {
+    display: none;
+  }
+}
+
 .mobile-tab-btn {
   border: none;
   background: transparent;
@@ -1323,6 +1366,7 @@
   .pc-sidebar,
   .mobile-top-bar,
   .mobile-bottom-nav,
+  .lounge-mobile-bar,
   .aura-backdrop,
   .qa,
   .audio-native,

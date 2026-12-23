@@ -66,11 +66,14 @@ class RequestLimitsTest {
         assertThat(upload2.getContentAsString()).isEqualTo("{\"code\":\"DAILY_LIMIT_REACHED\"}");
 
         // AI quota is tracked independently from uploads, and rejected uploads did not leak IP/concurrency slots.
-        for (int i = 0; i < 2; i++) {
-            var aiRes = new MockHttpServletResponse();
-            filter.doFilter(post("/api/v1/records/1/chat"), aiRes, new MockFilterChain());
-            assertThat(aiRes.getStatus()).isEqualTo(200);
-        }
+        var chatRes = new MockHttpServletResponse();
+        filter.doFilter(post("/api/v1/records/1/chat"), chatRes, new MockFilterChain());
+        assertThat(chatRes.getStatus()).isEqualTo(200);
+
+        var laundryRes = new MockHttpServletResponse();
+        filter.doFilter(post("/api/v1/tone-laundry/rewrite"), laundryRes, new MockFilterChain());
+        assertThat(laundryRes.getStatus()).isEqualTo(200);
+
         var aiBlocked = new MockHttpServletResponse();
         filter.doFilter(post("/api/v1/records/1/jobs"), aiBlocked, new MockFilterChain());
         assertThat(aiBlocked.getStatus()).isEqualTo(429);
