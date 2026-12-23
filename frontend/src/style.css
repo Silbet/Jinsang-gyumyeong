@@ -1,7 +1,179 @@
+@import "tailwindcss";
+
 :root {
-  font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
-  color: #192e30;
-  background: #f4f7f4;
-  word-break: keep-all;
+  /* Ink */
+  --ink-primary: #141416;
+  --ink-secondary: #52525B;
+  --ink-muted: #8E8E98;
+
+  /* Surface */
+  --surface-white: #FFFFFF;
+  --surface-subtle: #F7F7F9;
+  --surface-sidebar: #FAFAFB;
+  --hairline: rgba(20, 20, 22, 0.08);
+
+  /* Brand Accent (유쾌·주의 포인트) */
+  --accent-magenta: #E63973;
+  --accent-coral: #FF5C39;
+  --accent-amber: #FF9F1C;
+  --accent-gradient: linear-gradient(100deg, #E63973 0%, #FF5C39 52%, #FF9F1C 100%);
+
+  /* Recording Horizon Bands */
+  --band-idle-1: #FFF4E4;
+  --band-idle-2: #FFE4B8;
+  --band-idle-3: #FFD093;
+  --band-idle-4: #FF8C5A;
+
+  --band-live-1: #FFF0E0;
+  --band-live-2: #FFD699;
+  --band-live-3: #FFB070;
+  --band-live-4: #FF6B42;
+
+  /* Status & Safety */
+  --status-live: #E53935;
+  --status-warn-bg: rgba(255, 92, 57, 0.11);
+  --status-warn-ink: #D9381E;
+  --status-danger-bg: rgba(185, 28, 28, 0.10);
+  --status-danger-ink: #B91C1C;
+  --status-safe-bg: rgba(20, 20, 22, 0.05);
+
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
-body { margin: 0; }
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--surface-white);
+  color: var(--ink-primary);
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
+  min-height: 100dvh;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Luma 에어리 오라 배경 (PC 초광폭에서도 하단 경계선 없이 순백 페이드) */
+.aura-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 380px;
+  background:
+    radial-gradient(ellipse 48% 68% at 18% 12%, rgba(255, 138, 174, 0.34) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 72% at 52% 6%, rgba(255, 193, 128, 0.38) 0%, transparent 74%),
+    radial-gradient(ellipse 46% 66% at 84% 16%, rgba(132, 210, 255, 0.30) 0%, transparent 72%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 35%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 35%, transparent 100%);
+  pointer-events: none;
+  z-index: 0;
+  transition: background 0.6s ease;
+}
+
+.aura-backdrop.safety-mode {
+  background:
+    radial-gradient(ellipse 68% 72% at 50% 0%, rgba(148, 163, 184, 0.24) 0%, transparent 74%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 35%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 35%, transparent 100%);
+}
+
+/* 브랜드 시그니처 닷 */
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--accent-gradient);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* 포인트 그라데이션 텍스트 */
+.text-accent-gradient {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Headspace 유기적 곡선 밴드 애니메이션 */
+@keyframes breathe1 {
+  0%, 100% { transform: translateY(0) scaleX(1); }
+  50% { transform: translateY(-10px) scaleX(1.03); }
+}
+@keyframes breathe2 {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(12px); }
+}
+@keyframes breathe3 {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+@keyframes waveActive1 {
+  0%, 100% { transform: translateY(0) rotate(-0.6deg); }
+  50% { transform: translateY(-18px) rotate(0.8deg); }
+}
+@keyframes waveActive2 {
+  0%, 100% { transform: translateY(0) rotate(0.8deg); }
+  50% { transform: translateY(16px) rotate(-0.8deg); }
+}
+@keyframes waveActive3 {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14px); }
+}
+@keyframes pulseDot {
+  0% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(229, 57, 53, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0); }
+}
+@keyframes rippleOut {
+  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.45; }
+  100% { transform: translate(-50%, -50%) scale(1.95); opacity: 0; }
+}
+@keyframes soundBar {
+  0% { height: 6px; }
+  100% { height: 34px; }
+}
+@keyframes orbSpin {
+  0%, 100% { transform: scale(0.92) rotate(0deg); }
+  50% { transform: scale(1.12) rotate(180deg); }
+}
+@keyframes popIn {
+  0% { opacity: 0; transform: translateY(12px) scale(0.98); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.animate-pop-in {
+  animation: popIn 0.55s var(--ease-spring) both;
+}
+
+/* 포커스 접근성 */
+:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* 모션 축소 접근성 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

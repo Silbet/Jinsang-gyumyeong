@@ -1,19 +1,21 @@
 <script setup>
-import { recordJob } from './jobs.js'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { Mic, FolderClock, User, ChevronRight, Download, SlidersHorizontal, ArrowLeft } from 'lucide-vue-next'
+import { recordJob } from './jobs.js'
 import { recordApi, states, verdicts, message, validId, historyQuery } from './api.js'
+import { safetyFirst } from './nicknames.js'
+import { stopAtEnd } from './evidence.js'
 import { measurement } from './measurement.js'
 import MeasurementPanel from './MeasurementPanel.vue'
 import VoiceCapture from './VoiceCapture.vue'
 import TranscriptReview from './TranscriptReview.vue'
 import AnalysisResult from './AnalysisResult.vue'
 import ResultActions from './ResultActions.vue'
-import { stopAtEnd } from './evidence.js'
 import RecordChat from './RecordChat.vue'
 import './records.css'
 
 const props = defineProps({ memberId: { type: Number, required: true } })
-const emit = defineEmits(['expired', 'navigate'])
+const emit = defineEmits(['expired', 'navigate', 'logout'])
 const abort = new AbortController()
 const api = recordApi(props.memberId, abort.signal)
 const runs = ref([])
@@ -26,6 +28,7 @@ const error = ref('')
 const reloadSuggested = ref(false)
 const entries = ref([])
 const before = ref(null)
+const showFilters = ref(false)
 const emptyFilters = () => ({ fromDate: '', untilDate: '', status: '', verdict: '' })
 const filterFrom = ref('')
 const filterUntil = ref('')
@@ -47,6 +50,12 @@ const path = computed(() => '/' + id.value)
 const working = computed(() => ['TRANSCRIBING', 'PROCESSING'].includes(detail.value?.status))
 const confirmed = computed(() => !!detail.value?.transcript)
 const canAnalyse = computed(() => confirmed.value && ['FAILED', 'PENDING_REVIEW'].includes(detail.value.status))
+const isSevereDetail = computed(() => safetyFirst(detail.value?.result))
+const flaggedTurnIds = computed(() => {
+  const set = new Set()
+  detail.value?.result?.findings?.forEach(f => f.evidenceIds?.forEach(eid => set.add(eid)))
+  return set
+})
 const supplementDraft = computed(() => {
   if (!supplementing.value || !detail.value?.transcript) return null
   const t = detail.value.transcript
@@ -59,26 +68,32 @@ const supplementDraft = computed(() => {
     utterances: t.turns,
   }
 })
-const tabs = { record: '녹음', history: '내 기록', account: '계정' }
+const tabs = [
+  { key: 'record', label: '녹음', icon: Mic },
+  { key: 'history', label: '내 기록', icon: FolderClock },
+  { key: 'account', label: '계정', icon: User },
+]
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 let poll, attempts = 0, generation = 0
 const playbackError = ref('')
 const downloadError = ref('')
 const downloading = ref(false)
 let seek
+let completedAfterRetry = null
+
 function dateLabel(value, utc = false) {
   if (typeof value !== 'string' || !value) return '시각 정보 없음'
   const hasZone = /(?:Z|[+-]\d\d:\d\d)$/.test(value)
   const date = new Date(utc && !hasZone ? value + 'Z' : value)
   return Number.isFinite(date.getTime()) ? dates.format(date) : '시각 정보 없음'
 }
+
 function cancelPending() {
   generation++
   clearTimeout(poll)
   seek?.abort()
   playbackError.value = downloadError.value = ''
 }
-let completedAfterRetry = null
 
 function focusPanel() {
   nextTick(() => title.value?.focus({ preventScroll: false }))
@@ -124,7 +139,6 @@ async function perform(label, work) {
       return
     }
     if (id.value && !draft.value && !supplementing.value && err.status !== 404) {
-      // 전사나 분석의 응답을 잃어도 동일한 건의 서버 상태부터 확인한다.
       try {
         await refresh()
         if ((!err.status || err.status >= 500) && completedAfterRetry?.()) error.value = ''
@@ -258,7 +272,7 @@ function open(recordId, start = false) {
   active.value = false
   screen.value = 'detail'
   id.value = recordId
-  perform(start ? '녹음을 대본으로 바꾸고 있어요' : '기록을 열고 있어요', start ? transcribe : refresh)
+  perform(start ? '대화를 글로 옮기고 있어요' : '기록을 열고 있어요', start ? transcribe : refresh)
   focusPanel()
 }
 
@@ -266,7 +280,7 @@ async function analyse(versionNo) {
   if (!validId(versionNo)) throw new Error('Invalid version')
   completedAfterRetry = () => detail.value?.transcript?.version === versionNo &&
     ['COMPLETED', 'NEEDS_INFO'].includes(detail.value.status)
-  waiting.value = '양쪽의 발언과 근거를 확인하고 있어요'
+  waiting.value = '양측 발언과 근거를 살피고 있어요'
   const request = () => recordJob(api, path.value, { phase: 'ANALYSIS', versionNo }, abort.signal)
   await (qa ? qa.measure('analysis', request) : request())
   await refresh()
@@ -291,7 +305,6 @@ function submitSupplement({ body, key }) {
       throw new Error('Not reviewed')
     }
     supplementing.value = false
-    // 같은 키 재시도는 이전 보완본을 반환할 수 있다. 사용자가 확인한 현재 버전만 분석한다.
     await refresh()
     if (detail.value.status === 'PENDING_REVIEW' && detail.value.transcript?.version === response.versionNo) {
       await analyse(response.versionNo)
@@ -302,6 +315,7 @@ function submitSupplement({ body, key }) {
 function confirmReload() {
   return window.confirm('저장되지 않은 편집 내용이 사라질 수 있어요. 최신 기록을 열까요?')
 }
+
 function remove() {
   const audioOnly = removal.value === 'audio'
   removal.value = ''
@@ -322,9 +336,11 @@ function leave() {
   return !(active.value || draft.value || supplementing.value)
     || window.confirm('저장하지 않은 녹음이나 수정 내용이 사라져요. 로그아웃할까요?')
 }
+
 defineExpose({ focusPanel, leave, goHome: () => navigate('record') })
 onBeforeUnmount(() => { cancelPending(); abort.abort() })
 const player = ref(null)
+
 async function listen(startMs, endMs) {
   const audio = player.value
   if (!audio) return
@@ -384,136 +400,365 @@ async function downloadAudio() {
 </script>
 
 <template>
-  <div class="records">
-    <nav aria-label="나의 공간">
-      <button v-for="(name, tab) in tabs" :key="tab" :disabled="active || !!waiting"
-        :aria-current="(tab === screen || (screen === 'detail' && tab === 'history')) ? 'page' : undefined"
-        @click="navigate(tab)">{{ name }}</button>
-    </nav>
-    <div class="rec-panel" ref="title" tabindex="-1" :aria-busy="!!waiting">
-      <VoiceCapture v-if="screen === 'record'" :api="api" :qa="qa" @active="active = $event" @expired="emit('expired')"
-        @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')" />
-      <slot v-else-if="screen === 'account'" />
-      <template v-else-if="screen === 'history'">
-        <span class="marker">내 기록</span>
-        <h1>저장한 대화</h1>
-        <form class="history-filters" aria-label="기록 필터" @submit.prevent="applyFilters">
-          <div class="filter-grid">
-            <label>시작일
-              <input type="date" v-model="filterFrom" aria-label="시작일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
-            </label>
-            <label>종료일
-              <input type="date" v-model="filterUntil" aria-label="종료일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
-            </label>
-            <label>상태
-              <select v-model="filterStatus" aria-label="상태 필터" :disabled="!!waiting" @change="onStatusFilterChange">
-                <option value="">전체 상태</option>
-                <option v-for="code in filterStatuses" :key="code" :value="code">{{ states[code] }}</option>
-              </select>
-            </label>
-            <label>최종 판정
-              <select v-model="filterVerdict" aria-label="최종 판정 필터"
-                :disabled="!!waiting || (!!filterStatus && filterStatus !== 'COMPLETED')" @change="onVerdictFilterChange">
-                <option value="">전체 판정</option>
-                <option v-for="(label, code) in verdicts" :key="code" :value="code">{{ label }}</option>
-              </select>
-            </label>
-          </div>
-          <p v-if="filterRangeInvalid" class="rec-alert" role="alert">종료일은 시작일과 같거나 이후여야 해요.</p>
-          <div class="filter-actions">
-            <button type="submit" class="secondary" :disabled="!!waiting || filterRangeInvalid">필터 적용</button>
-            <button v-if="hasFilterInput || hasActiveFilter" type="button" class="text-action"
-              :disabled="!!waiting" @click="resetFilters">필터 초기화</button>
-          </div>
-        </form>
-        <p v-if="!waiting && !error && !entries.length">
-          {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 기간이나 상태 필터를 바꿔 보세요.' : '저장한 대화가 없어요. 전송에 동의한 녹음만 이곳에 남아요.' }}
-        </p>
-        <button class="entry" v-for="item in entries" :key="item.id" :disabled="!!waiting" @click="open(item.id)">
-          <span>{{ dateLabel(item.savedAtUtc, true) }}
-            <small>{{ item.hasAudio ? '원본 보관 중' : '녹음 없음' }}</small>
-          </span>
-          <span>{{ verdicts[item.finalVerdict] || states[item.status] }}　›</span>
-        </button>
-        <button v-if="before" class="secondary wide" :disabled="!!waiting" @click="perform('기록을 불러오고 있어요', list)">더 보기</button>
-      </template>
-      <template v-else-if="screen === 'detail' && detail">
-        <template v-if="!waiting">
-          <template v-if="supplementDraft">
-            <span class="marker">02 &nbsp; 대본·상황 보완</span>
-            <h1>빠진 맥락을 보완해 주세요</h1>
-            <div v-if="detail.missing" class="comfort">
-              <strong>AI가 추가로 확인하고 싶은 내용</strong>
-              <p>{{ detail.missing.reason }}</p>
-              <p v-for="(q, index) in detail.missing.questions" :key="index">{{ q }}</p>
-            </div>
-          </template>
-          <AnalysisResult v-else-if="detail.result || detail.status === 'NEEDS_INFO'" :detail="detail"
-            :busy="!!waiting || !!removal" @supplement="removal = ''; supplementing = true; focusPanel()" />
-          <template v-else-if="draft">
-            <span class="marker">02 &nbsp; 대본 검토</span>
-            <h1>대화 내용을 확인해 주세요</h1>
-          </template>
-          <template v-else>
-            <span class="marker">{{ states[detail.status] }}</span>
-            <h1>{{ detail.status === 'FAILED' ? (confirmed ? '대본 분석에 실패했어요' : '음성 변환에 실패했어요') : working ? '대화를 정리하고 있어요' : confirmed ? '검토한 대본이 있어요' : '원본을 저장했어요' }}</h1>
-            <p v-if="working">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
-          </template>
-        </template>
-        <ResultActions v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result"
-          :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
-        <RecordChat v-if="detail.status === 'COMPLETED' && detail.result" :key="id" :api="api" :path="path" />
-        <p class="metadata">{{ dateLabel(detail.recordedAt) }} · {{ detail.hasAudio ? '원본 보관 중' : '녹음 없음' }}</p>
-        <template v-if="detail.hasAudio">
-          <audio ref="player" @playing="measured && (measured.played = true)" :key="id" controls preload="none" :src="'/api/v1/records' + path + '/audio'" aria-label="녹음 원본" />
-          <button type="button" class="text-action" :disabled="downloading" @click="downloadAudio">
-            {{ downloading ? '다운로드 준비 중…' : '원본 다운로드' }}
+  <div class="app-shell records">
+    <!-- 모바일 미니 상단 바 (브랜드 홈 + 로그아웃) -->
+    <header class="mobile-top-bar">
+      <a href="/" class="brand" @click.prevent="navigate('record')">
+        <span class="brand-dot"></span>
+        <span>진상규명</span>
+      </a>
+      <button type="button" class="mobile-logout-btn" @click="emit('logout')">로그아웃</button>
+    </header>
+
+    <!-- PC 좌측 슬림 사이드바 (1024px+) -->
+    <aside class="pc-sidebar" aria-label="주 메뉴">
+      <div>
+        <a href="/" class="side-brand" @click.prevent="navigate('record')">
+          <span class="brand-dot"></span>
+          <span>진상규명</span>
+        </a>
+
+        <div class="side-nav">
+          <button
+            v-for="tab in tabs"
+            :key="tab.key"
+            type="button"
+            class="side-nav-btn"
+            :disabled="active || !!waiting"
+            :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
+            @click="navigate(tab.key)"
+          >
+            <component :is="tab.icon" :size="18" aria-hidden="true" />
+            <span>{{ tab.label }}</span>
           </button>
-          <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
-        </template>
-        <details v-if="confirmed && !supplementDraft" class="reviewed">
-          <summary>검토한 대본 보기 (v{{ detail.transcript.version }})</summary>
-          <p v-for="turn in detail.transcript.turns" :key="turn.turnId">
-            <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
-            {{ turn.redactedText }}
-            <small v-if="turn.origin === 'MANUAL'"> (직접 추가)</small>
-            <small v-else-if="turn.origin === 'CORRECTED'"> (수정됨)</small>
-          </p>
-          <p v-if="detail.transcript.contextRedacted">사용자 추가 상황 설명 (녹취 원문 아님) · {{ detail.transcript.contextRedacted }}</p>
-        </details>
-        <template v-if="!waiting && !removal && !supplementDraft">
-          <button v-if="working" class="secondary wide" @click="attempts = 0; perform('상태를 확인하고 있어요', refresh)">지금 상태 확인</button>
-          <button v-else-if="canAnalyse" class="wide" @click="perform('분석하고 있어요', () => analyse(detail.transcript.version))">검토한 대본으로 분석하기</button>
-          <button v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio" class="wide"
-            @click="perform('녹음을 대본으로 바꾸고 있어요', transcribe)">대본 변환 재시도</button>
-          <div v-if="!working && !draft" class="actions">
-            <button v-if="confirmed && detail.hasAudio" class="text-action" @click="removal = 'audio'">녹음만 삭제</button>
-            <button class="text-action" @click="removal = 'all'">기록 전체 삭제</button>
+        </div>
+      </div>
+
+      <div class="side-footer">
+        <p>양측 대화를 같은 기준으로 살피고 근거와 대응을 도와드려요.</p>
+        <button type="button" class="side-logout" @click="emit('logout')">로그아웃</button>
+      </div>
+    </aside>
+
+    <!-- 메인 캔버스 -->
+    <main id="main-content" class="app-canvas" ref="title" tabindex="-1" :aria-busy="!!waiting">
+      <!-- 1. 녹음 홈 -->
+      <VoiceCapture
+        v-if="screen === 'record'"
+        :api="api"
+        :qa="qa"
+        @active="active = $event"
+        @expired="emit('expired')"
+        @stored="receipt => open(receipt.recordId, receipt.status === 'STORED')"
+      />
+
+      <!-- 2. 내 정보 -->
+      <div v-else-if="screen === 'account'" style="position: relative; flex: 1">
+        <div class="aura-backdrop" aria-hidden="true"></div>
+        <div style="position: relative; z-index: 1">
+          <slot />
+        </div>
+      </div>
+
+      <!-- 3. 내 기록 목록 -->
+      <div v-else-if="screen === 'history'" style="position: relative; flex: 1">
+        <div class="aura-backdrop" aria-hidden="true"></div>
+        <div class="page-wrap animate-pop-in">
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 18px">
+            <div>
+              <span class="eyebrow-label"><span class="brand-dot"></span> 내 기록</span>
+              <h1 class="page-title" style="margin-bottom: 0">살펴본 대화들</h1>
+            </div>
+            <button type="button" class="btn-outline" @click="showFilters = !showFilters">
+              <SlidersHorizontal :size="15" aria-hidden="true" />
+              <span>{{ hasActiveFilter ? '필터 적용 중' : '필터' }}</span>
+            </button>
           </div>
-        </template>
-        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-if="draft" v-show="!removal" :key="draft.revisionId" :transcript="draft"
-          :busy="!!waiting" @confirm="confirmReview" @discard="removal = 'all'" />
-        <TranscriptReview :playback-error="playbackError" :has-audio="detail.hasAudio" @listen="listen" v-else-if="supplementDraft" :key="supplementDraft.revisionId" :transcript="supplementDraft"
-          mode="supplement" :busy="!!waiting" @confirm="submitSupplement" @cancel="supplementing = false; focusPanel()" />
-        <div v-if="removal" class="prompt" role="group" aria-label="삭제 확인">
-          <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
-          <p>삭제하면 되돌릴 수 없어요.</p>
-          <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
-          <div class="actions">
-            <button class="secondary" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
-            <button class="danger" @click="remove">삭제하기</button>
+
+          <form v-if="showFilters || hasActiveFilter" class="filter-bar" aria-label="기록 필터" @submit.prevent="applyFilters">
+            <div class="filter-grid">
+              <label>시작일
+                <input type="date" v-model="filterFrom" aria-label="시작일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
+              </label>
+              <label>종료일
+                <input type="date" v-model="filterUntil" aria-label="종료일" min="2020-01-01" max="9999-12-30" :disabled="!!waiting" />
+              </label>
+              <label>상태
+                <select v-model="filterStatus" aria-label="상태 필터" :disabled="!!waiting" @change="onStatusFilterChange">
+                  <option value="">전체 상태</option>
+                  <option v-for="code in filterStatuses" :key="code" :value="code">{{ states[code] }}</option>
+                </select>
+              </label>
+              <label>최종 판정
+                <select
+                  v-model="filterVerdict"
+                  aria-label="최종 판정 필터"
+                  :disabled="!!waiting || (!!filterStatus && filterStatus !== 'COMPLETED')"
+                  @change="onVerdictFilterChange"
+                >
+                  <option value="">전체 판정</option>
+                  <option v-for="(label, code) in verdicts" :key="code" :value="code">{{ label }}</option>
+                </select>
+              </label>
+            </div>
+            <p v-if="filterRangeInvalid" class="rec-alert" role="alert">종료일은 시작일과 같거나 이후여야 해요.</p>
+            <div class="action-row" style="margin-top: 4px">
+              <button type="submit" class="btn-dark" :disabled="!!waiting || filterRangeInvalid">필터 적용</button>
+              <button
+                v-if="hasFilterInput || hasActiveFilter"
+                type="button"
+                class="btn-text"
+                :disabled="!!waiting"
+                @click="resetFilters"
+              >
+                초기화
+              </button>
+            </div>
+          </form>
+
+          <div v-if="!waiting && !error && !entries.length" class="section-block" style="text-align: center; padding: 56px 0">
+            <p class="page-desc" style="margin-bottom: 18px">
+              {{ hasActiveFilter ? '조건에 맞는 기록이 없어요. 필터를 바꿔 보세요.' : '저장한 대화가 없어요. 첫 녹음을 시작해 볼까요?' }}
+            </p>
+            <button v-if="!hasActiveFilter" type="button" class="btn-dark" @click="navigate('record')">
+              첫 녹음 시작하기
+            </button>
+          </div>
+
+          <div v-else class="history-list">
+            <button
+              v-for="item in entries"
+              :key="item.id"
+              type="button"
+              class="history-row entry"
+              :disabled="!!waiting"
+              @click="open(item.id)"
+            >
+              <div class="history-meta">
+                <span class="history-date">{{ dateLabel(item.savedAtUtc, true) }}</span>
+                <span class="history-sub">{{ item.hasAudio ? '원본 보관 중' : '녹음 원본 삭제됨' }}</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span class="status-chip">{{ verdicts[item.finalVerdict] || states[item.status] }}</span>
+                <ChevronRight :size="16" style="color: var(--ink-muted)" aria-hidden="true" />
+              </div>
+            </button>
+          </div>
+
+          <div v-if="before" style="margin-top: 20px">
+            <button type="button" class="btn-outline" style="width: 100%" :disabled="!!waiting" @click="perform('기록을 불러오고 있어요', list)">
+              기록 더 보기
+            </button>
           </div>
         </div>
-      </template>
-      <div v-if="waiting" class="progress-note" role="status">{{ waiting }}</div>
-      <div v-if="error" class="rec-alert" role="alert">
-        {{ error }}
-        <button v-if="id && ((!draft && !supplementing) || reloadSuggested)" class="text-action" @click="(!draft || confirmReload()) && open(id)">
-          {{ reloadSuggested ? '최신 기록 다시 열기' : '기록 다시 열기' }}
-        </button>
-        <button v-if="screen === 'history'" class="text-action" @click="reloadHistory">다시 확인</button>
       </div>
-    </div>
-    <MeasurementPanel v-if="qa" :runs="runs" :current="measured" :draft="draft" @compare="qa.compare" />
+
+      <!-- 4. 상세 (대본 검토 / 분석 결과 / AI 추가 질문 — PC 2단 확장) -->
+      <div v-else-if="screen === 'detail' && detail" style="position: relative; flex: 1" :class="{ 'safety-mode': isSevereDetail }">
+        <div class="aura-backdrop" :class="{ 'safety-mode': isSevereDetail }" aria-hidden="true"></div>
+        <div class="page-wrap">
+          <button
+            type="button"
+            class="btn-text"
+            style="display: inline-flex; align-items: center; gap: 4px; text-decoration: none; margin-bottom: 12px"
+            @click="navigate('history')"
+          >
+            <ArrowLeft :size="16" aria-hidden="true" /> 내 기록으로
+          </button>
+
+          <div :class="{ 'detail-two-col': (detail.result || detail.status === 'NEEDS_INFO') && !supplementDraft && !draft }">
+            <!-- 좌측(모바일 메인) 컬럼 -->
+            <div>
+              <template v-if="!waiting">
+                <template v-if="supplementDraft">
+                  <span class="eyebrow-label"><span class="brand-dot"></span> 02 · 대본·상황 보완</span>
+                  <h1 class="page-title">빠진 맥락을 보완해 주세요</h1>
+                </template>
+                <AnalysisResult
+                  v-else-if="detail.result || detail.status === 'NEEDS_INFO'"
+                  :detail="detail"
+                  :busy="!!waiting || !!removal"
+                  @supplement="removal = ''; supplementing = true; focusPanel()"
+                />
+                <template v-else-if="draft">
+                  <span class="eyebrow-label"><span class="brand-dot"></span> 02 · 대본 검토</span>
+                  <h1 class="page-title">대화 내용을 확인해 주세요</h1>
+                </template>
+                <template v-else>
+                  <span class="eyebrow-label"><span class="brand-dot"></span> {{ states[detail.status] }}</span>
+                  <h1 class="page-title">
+                    {{ working ? '대화를 정리하고 있어요' : confirmed ? '검토한 대본이 있어요' : '원본을 저장했어요' }}
+                  </h1>
+                  <p v-if="working" class="page-desc">이 화면에서 결과를 확인하거나 내 기록에서 다시 열 수 있어요.</p>
+                </template>
+              </template>
+
+              <!-- 근거 원음 바로 듣기 & 대응 문장 복사 (#80) -->
+              <div v-if="!waiting && !removal && detail.status === 'COMPLETED' && detail.result" class="section-block">
+                <ResultActions :key="'actions-' + id" :detail="detail" :playback-error="playbackError" @listen="listen" />
+              </div>
+
+              <!-- 완료 기록 AI 추가 질문 (#58, #79) -->
+              <div v-if="detail.status === 'COMPLETED' && detail.result" class="section-block">
+                <RecordChat :key="id" :api="api" :path="path" />
+              </div>
+
+              <template v-if="!waiting && !removal && !supplementDraft">
+                <div v-if="working || canAnalyse || (!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio)" style="margin-top: 16px">
+                  <button v-if="working" type="button" class="btn-outline" style="width: 100%" @click="attempts = 0; perform('상태를 확인하고 있어요', refresh)">
+                    지금 상태 확인하기
+                  </button>
+                  <button v-else-if="canAnalyse" type="button" class="btn-grad" @click="perform('양측 발언을 살피고 있어요', () => analyse(detail.transcript.version))">
+                    검토한 대본으로 분석하기
+                  </button>
+                  <button
+                    v-else-if="!confirmed && ['STORED', 'FAILED'].includes(detail.status) && detail.hasAudio"
+                    type="button"
+                    class="btn-grad"
+                    @click="perform('대화를 글로 옮기고 있어요', transcribe)"
+                  >
+                    대본 변환 다시 시도하기
+                  </button>
+                </div>
+              </template>
+
+              <TranscriptReview
+                v-if="draft"
+                v-show="!removal"
+                :key="draft.revisionId"
+                :playback-error="playbackError"
+                :has-audio="detail.hasAudio"
+                :transcript="draft"
+                :busy="!!waiting"
+                @listen="listen"
+                @confirm="confirmReview"
+                @discard="removal = 'all'"
+              />
+              <TranscriptReview
+                v-else-if="supplementDraft"
+                :key="supplementDraft.revisionId"
+                :playback-error="playbackError"
+                :has-audio="detail.hasAudio"
+                :transcript="supplementDraft"
+                mode="supplement"
+                :busy="!!waiting"
+                @listen="listen"
+                @confirm="submitSupplement"
+                @cancel="supplementing = false; focusPanel()"
+              />
+            </div>
+
+            <!-- 우측(PC 2단 확장 시 대본·원본 관리 패널) -->
+            <div>
+              <div class="section-block" style="padding-top: 16px">
+                <div class="section-kicker">
+                  <span>녹음 정보 및 원본</span>
+                  <span class="tabular-nums">{{ dateLabel(detail.recordedAt) }}</span>
+                </div>
+
+                <template v-if="detail.hasAudio">
+                  <audio
+                    ref="player"
+                    :key="id"
+                    controls
+                    preload="none"
+                    class="audio-native"
+                    :src="'/api/v1/records' + path + '/audio'"
+                    aria-label="녹음 원본"
+                    @playing="measured && (measured.played = true)"
+                  />
+                  <button type="button" class="btn-outline" :disabled="downloading" @click="downloadAudio">
+                    <Download :size="15" aria-hidden="true" />
+                    <span>{{ downloading ? '다운로드 준비 중…' : '원본 다운로드' }}</span>
+                  </button>
+                  <p v-if="downloadError" class="rec-alert" role="alert">{{ downloadError }}</p>
+                </template>
+                <p v-else class="page-desc" style="margin-bottom: 0">녹음 없음 · 대본과 결과는 계속 볼 수 있어요.</p>
+              </div>
+
+              <div v-if="confirmed && !supplementDraft" class="section-block">
+                <div class="section-kicker">
+                  <span>대화 대본 · 근거 하이라이트</span>
+                  <span>v{{ detail.transcript.version }}</span>
+                </div>
+                <div class="transcript-pane">
+                  <div
+                    v-for="turn in detail.transcript.turns"
+                    :key="turn.turnId"
+                    class="transcript-turn"
+                    :class="{ flagged: flaggedTurnIds.has(turn.turnId) }"
+                  >
+                    <div class="turn-head">
+                      <strong>{{ turn.speaker === detail.transcript.employeeSpeaker ? '직원' : '고객' }}</strong>
+                      <span v-if="flaggedTurnIds.has(turn.turnId)" style="color: var(--status-warn-ink); font-weight: 700">· 근거 발언</span>
+                      <span v-if="turn.origin === 'MANUAL'">· 직접 추가</span>
+                      <span v-else-if="turn.origin === 'CORRECTED'">· 수정됨</span>
+                    </div>
+                    <p style="margin: 0; font-size: 14px; line-height: 1.55">{{ turn.redactedText }}</p>
+                  </div>
+                  <p v-if="detail.transcript.contextRedacted" class="banner-notice" style="margin-top: 8px">
+                    사용자 추가 상황 설명 (녹취 원문 아님): {{ detail.transcript.contextRedacted }}
+                  </p>
+                </div>
+              </div>
+
+              <div v-if="!waiting && !removal && !supplementDraft && !working && !draft" class="action-row">
+                <button v-if="confirmed && detail.hasAudio" type="button" class="btn-text" @click="removal = 'audio'">
+                  녹음만 삭제
+                </button>
+                <button type="button" class="btn-text" style="color: var(--status-danger-ink)" @click="removal = 'all'">
+                  기록 전체 삭제
+                </button>
+              </div>
+
+              <div v-if="removal" class="confirm-sheet" role="group" aria-label="삭제 확인">
+                <strong>{{ removal === 'audio' ? '대본과 결과는 남기고 녹음만 삭제할까요?' : '녹음과 대본, 결과를 모두 삭제할까요?' }}</strong>
+                <p>삭제하면 되돌릴 수 없어요.</p>
+                <p v-if="detail.hasAudio">삭제 후에는 원음을 열 수 없어요. 외부 저장소를 쓰는 경우 파일 정리까지 시간이 걸릴 수 있어요.</p>
+                <div class="action-row">
+                  <button type="button" class="btn-outline" @vue:mounted="event => event.el.focus()" @click="removal = ''; focusPanel()">취소</button>
+                  <button type="button" class="btn-danger" @click="remove">삭제하기</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 오브(Orb) 로딩 오버레이 -->
+      <div v-if="waiting" class="orb-overlay" role="status">
+        <div class="orb-visual"></div>
+        <div class="orb-text">{{ waiting }}</div>
+      </div>
+
+      <!-- 전역 오류 배너 -->
+      <div v-if="error" class="page-wrap" style="padding-top: 0">
+        <div class="rec-alert" role="alert">
+          <span>{{ error }}</span>
+          <button v-if="id && ((!draft && !supplementing) || reloadSuggested)" type="button" class="btn-text" @click="(!draft || confirmReload()) && open(id)">
+            {{ reloadSuggested ? '최신 기록 다시 열기' : '기록 다시 열기' }}
+          </button>
+          <button v-if="screen === 'history'" type="button" class="btn-text" @click="reloadHistory">다시 확인</button>
+        </div>
+      </div>
+
+      <MeasurementPanel v-if="qa" :runs="runs" :current="measured" :draft="draft" @compare="qa.compare" />
+    </main>
+
+    <!-- 모바일 하단 미니멀 3탭바 -->
+    <nav class="mobile-bottom-nav" aria-label="나의 공간">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        class="mobile-tab-btn"
+        :disabled="active || !!waiting"
+        :aria-current="(tab.key === screen || (screen === 'detail' && tab.key === 'history')) ? 'page' : undefined"
+        @click="navigate(tab.key)"
+      >
+        <component :is="tab.icon" :size="20" aria-hidden="true" />
+        <span>{{ tab.label }}</span>
+      </button>
+    </nav>
   </div>
 </template>
